@@ -1,0 +1,130 @@
+# Operations
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/operations.md.
+
+Sections: Example, Rules, Answers, See also.
+
+## Example
+
+`Room` and `Chat` come from [Start](https://frondruntime.dev/docs/start). `join` writes `$joined` and `$viewers` in one `context.update`, and `send` appends a message to `$messages`. A second `join` while one runs shares its answer, and a second `send` queues behind the first.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+export class Room extends Frond.Node(
+  {
+    name: "Room",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<{ title: string; $joined: Box<boolean>; $viewers: Box<number> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({
+          title: `Room ${context.key.roomId}`,
+          $joined: Box.make(context.realm, false),
+          $viewers: Box.make(context.realm, 0),
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      join: Frond.Operation(
+        function* (context) {
+          context.update((read, write) => {
+            write(context.result.$joined, true);
+            write(context.result.$viewers, read(context.result.$viewers) + 1);
+          });
+        },
+        // A second click while the first join runs shares its answer.
+        { admission: "join", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+export class Chat extends Frond.Node(
+  {
+    name: "Chat",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<{ $messages: Box<readonly string[]> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({
+          $messages: Box.make(context.realm, [] as ReadonlyArray<string>),
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      send: Frond.Operation(
+        function* (context, text: string) {
+          context.update((read, write) => {
+            write(context.result.$messages, [...read(context.result.$messages), text]);
+          });
+          return text;
+        },
+        { admission: "queue", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+A component handler or any code outside Effect runs a call with `Frond.runEffect`, which answers an `Outcome` and ends the call with `Aborted` when its signal aborts.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Chat } from "./start";
+
+export function sendFromHost(runtime: Frond.Runtime, text: string, signal: AbortSignal) {
+  const chat = runtime.handle(Chat, { roomId: "general" });
+  return Frond.runEffect(chat.operations.send(text), { signal });
+}
+```
+
+## Rules
+
+- Write a result's boxes with `context.update`. Its writes land together once the body succeeds, before the caller is answered, so a reader never sees `$joined` without `$viewers`.
+- A call that fails, times out, is interrupted or superseded, or whose incarnation ends lands none of its `context.update` writes. The boxes stay as the call found them.
+- A `context.update` recipe runs when called and again as the stage lands, over the realm's values then. Keep it a function of its `read`: a value captured outside it is stale by landing.
+- A write through `Realm.update` outside `context.update` shows at once and stays after a failed call. Use it for progress a reader should see, and for UI state such as a draft, from a method of the node class.
+- A node runs one call at a time across all its operations. Admission compares only calls of one operation name, so `send` never supersedes `join`.
+- Plain-data input is taken as a frozen copy and matched by its contents. Any other input, such as a `Blob` or a function, reaches the body as given and matches only the same object.
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
+| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none), and takes `failures` ([Failures](https://frondruntime.dev/docs/failures/failures)). |
+| `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `node`, `update`, `publish` ([Live work](live.md)), and `validity` ([Validity](validity.md)). |
+| `context.update(recipe)` | Stages the writes `recipe(read, write)` makes and returns nothing. Another call adds to the same stage. |
+| `Admission` `"queue"` | A later call waits its turn. |
+| `Admission` `"reject"` | A later call is refused while a call of its name runs or waits. It answers `Interrupted` with reason `Rejected`. |
+| `Admission` `"join"` | A later call with the same input joins the call of its name, running or queued, and shares its answer. Another input queues. |
+| `Admission` `"latest"` | A later call supersedes the calls of its name, aborting the running body's signal. They answer `Interrupted` with reason `Superseded`. The same input as the newest call joins it. |
+| `handle.operations` | One function per operation, taking its input and answering an Effect of its output. A call on an `Idle` node acquires first; on a failed node it answers the failure. |
+| `handle.busy` | A Sorus computed boolean, true through an acquire and from a call's or refresh's admission until it settles. |
+| `Frond.runEffect(effect, { signal })` | Runs an Effect of a handle to a promise of its `Outcome`. The promise never rejects. |
+| `OperationInput<Node, "name">`, `OperationOutput<Node, "name">` | The input and output types of a node class's operation. |
+| `OperationsOf<Node>` | The type of a node class's `handle.operations`, one function per operation, for code that takes them apart from the handle. |
+
+## See also
+
+- [Failures](https://frondruntime.dev/docs/failures/failures): what a failed call answers
+- [Validity](validity.md): marking a value stale or current from a call
+- [Params and refresh](https://frondruntime.dev/docs/nodes/refresh): a refresh runs in the same lane
+- [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime): the scope a call body runs in
+- [Error catalogue](https://frondruntime.dev/docs/reference/errors#interruption-reasons): every interruption reason

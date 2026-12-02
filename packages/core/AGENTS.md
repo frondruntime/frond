@@ -1,0 +1,270 @@
+# Using Frond: rules for agents
+
+For an agent writing an application on Frond, a runtime of nodes that load,
+hold, and change state, built on Effect and on Sorus (`@frondruntime/sorus`),
+whose realm and boxes hold every value a node shows. Import the namespace
+with `import { Frond } from "@frondruntime/core"`: every call of core is a
+member of it, such as `Frond.Runtime.start` and `Frond.Key.structure`. Test
+runtimes come from `@frondruntime/core/testing` as `Testing`, and the hooks
+from `@frondruntime/react`. The full documentation is at
+<https://frondruntime.dev/docs/start>; this page is what to keep in mind
+while writing code.
+
+The same rules, split by task, install as agent skills with
+`npx skills add frondruntime/frond`.
+
+## Where each call lives
+
+Every call is a member of `Frond`, a field of a handle, a runtime, or the
+`context` a body is handed, a hook, a testing helper, or an export of the
+devtools or the hub; there is no other entry. Pages are under
+<https://frondruntime.dev/docs/>.
+
+| Module | Members | Page |
+| --- | --- | --- |
+| `Frond.Node` | the base of a node class, `Frond.Node(declaration, behavior)`: `name`, `key`, `result`, `dependencies`, `params`, `resultValidity`, then `acquire`, `operations`, `refresh`, `live` | `nodes/nodes` |
+| `Frond.Result`, `Frond.Acquire`, `Frond.Operation`, `Frond.Refresh`, `Frond.Live` | `Frond.Result.type`, and each body's declaration, its body first and its options after | `nodes/nodes` |
+| `Frond.Key` | `Frond.Key.singleton`, `Frond.Key.structure`, `Frond.Key.none` | `nodes/nodes` |
+| `Frond.Dependency` | `Frond.Dependency.on` | `nodes/dependencies` |
+| `Frond.Params` | `Frond.Params.keep` | `nodes/refresh` |
+| `Frond.Runtime` | `Frond.Runtime.start` | `failures/lifetime` |
+| `Frond.Channel` | `Frond.Channel.define` | `work/live` |
+| `Frond.Workflow` | `Frond.Workflow.define` | `work/workflows` |
+| `Frond.Outcome` | `Frond.Outcome.getOrThrow`, `Frond.Outcome.all` | `failures/failures` |
+| `Frond.Report` | `Frond.Report.from`, `Frond.Report.toError`, `Frond.Report.tags` | `tools/observability` |
+| `Frond.Sensitive` | `Frond.Sensitive.seal`, `Frond.Sensitive.unseal`, `Frond.Sensitive.wipe`, `Frond.Sensitive.isSealed` | `tools/observability` |
+| Functions | `Frond.runEffect`, `Frond.fromPromise`, `Frond.timeout`, `Frond.metaOf` | `work/operations`, `nodes/nodes`, `failures/failures` |
+| Failures | `Frond.TimedOut`, `Frond.PromiseError`, `Frond.DependencyFailed`, `Frond.DependencyCycle` | `reference/errors` |
+
+| Handed out | Calls | Page |
+| --- | --- | --- |
+| `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
+| `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
+| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.node` | `work/operations`, `work/live` |
+| `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `usePublish` | `react/react` |
+| `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
+| `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
+
+| Task | Call | Skill |
+| --- | --- | --- |
+| Start a runtime and find the call for a task | `Frond.Runtime.start`, this table | `frond-overview` |
+| Declare a node class, its key, and its acquire | `Frond.Node`, `Frond.Key.structure` | `frond-nodes` |
+| Read another node inside a body | `dependencies`, `Frond.Dependency.on` | `frond-nodes` |
+| Load a node again with other params | `params`, `refresh`, `handle.refresh` | `frond-nodes` |
+| Change a node's state | `operations`, `context.update` | `frond-operations-and-workflows` |
+| Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
+| Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
+| Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
+| Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `failures`, `Frond.timeout` | `frond-failures-and-cleanup` |
+| Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
+| Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
+| Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
+| Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
+
+## The rules
+
+1. **Start one runtime per host, with the host's Sorus realm.**
+   `Frond.Runtime.start({ realm, closeTimeout })` once; every box a node
+   makes belongs to that realm, so a box read through another realm throws.
+   Make a result's boxes with `context.realm` in the acquire, and name each
+   box or computed value in a result with a leading `$`, as `$messages`.
+   A body reads the host only through a `Context.Reference` provided around
+   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   shared by every runtime in the process, holds no state: a stateless
+   production value or a throw naming it.
+2. **Every acquire, refresh, and operation names its own `timeout`.** A
+   positive finite duration or `"unbounded"`; none is inherited, and a
+   missing one does not compile. A live body and a workflow name none:
+   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
+   `closeTimeout` the same way, and an acquire's options may name its own
+   in its place.
+3. **Write a result's boxes with `context.update`.** Its writes land
+   together once the body succeeds, before the caller is answered; a body
+   that fails, times out, or is interrupted lands none of them. The recipe
+   runs when called and again as the writes land, so keep it a function of
+   its `read`.
+4. **A key names one instance; a handle addresses it.**
+   - Equal keys name one instance, whatever the order of their fields. A
+     key is plain data: the instance keeps a frozen copy, and
+     `runtime.handle` throws a `TypeError` for anything else.
+   - Taking a handle or watching its `state` makes no instance; the first
+     read makes it, and `state` reads `Idle` until then. `state` is a Sorus
+     computed value: read it inside a place of the runtime's realm.
+   - `handle.read` answers the instance; the acquire's value is its
+     `result`.
+   - An evict ends the instance's incarnation, and the next read starts a
+     new one with its own result and boxes. A held handle keeps addressing
+     the key. A read waiting when the evict lands answers `Interrupted`
+     with `Evicted`.
+5. **A node reads another only through a declared dependency.**
+   - Name every dependency with `Frond.Dependency.on(Node)`, or
+     `Frond.Dependency.on(Node, key)` for a keyed node, its key built from
+     the dependent's own. A helper the bodies share takes
+     `Frond.ViewOf<typeof Node>`.
+   - Evicting a dependency evicts its dependents. A call through a view
+     after that answers `Interrupted` with `Evicted`: a view is pinned to
+     the incarnation it was read from.
+   - A dependency that fails or dies fails its dependent with
+     `DependencyFailed`, and the dependent's body does not run. Handle
+     that tag where the dependent is read.
+   - A node may read another key of its own class. A path that meets the
+     same class and key again is a `DependencyCycle`, a defect raised
+     before any body runs.
+6. **What two consumers need to differ on goes in the key; what one
+   instance loads again goes in its params.**
+   - Params are a plain object of plain data. A refresh aims at the whole
+     object, never a patch, so a field it omits is not carried over.
+   - A refresh changes the value only through the result's boxes, written
+     with `context.update`: the result object stays for the incarnation.
+     The params and those writes land together when the refresh succeeds. A refresh that fails, is interrupted, or is
+     superseded drops the writes and leaves the landed params.
+   - A refresh runs in the node's lane as `latest`: one aimed at the
+     params in flight joins it; one aimed elsewhere supersedes it.
+7. **A node runs one call at a time; `admission` decides what a second
+   call of the same operation does.** `"queue"` waits its turn,
+   `"reject"` is refused, `"join"` shares the call with the same input,
+   and `"latest"` supersedes the calls before it.
+   - Admission compares only calls of one operation name, so `send` never
+     supersedes `join`.
+   - A write through `Realm.update` outside `context.update` shows at once
+     and stays after a failed call. Use it for progress a reader should
+     see, and for UI state such as a draft, from a method of the node
+     class.
+   - Plain-data input is taken as a frozen copy and matched by its
+     contents. Any other input, such as a `Blob` or a function, matches
+     only the same object.
+8. **A live body runs while the node is ready.**
+   - It starts once per incarnation after the acquire lands `Ready`, and
+     never delays it. A refresh that lands other params restarts it.
+   - It yields only Effects that cannot fail, so it handles each failure
+     itself. A defect is reported and ends the run until a refresh lands
+     or the next incarnation.
+   - It runs until the incarnation ends; a poll that should pause while
+     unwatched wraps itself in Sorus's `Program.whileObserved`.
+   - A channel is the object `Frond.Channel.define` answers; two channels
+     with one name are distinct, so share the object. A `subscribe` call
+     receives from the moment it is made, so a publish before it is lost.
+9. **A node whose validity policy is `manual` or `timeBound` declares a
+   `refresh`.** Nothing else makes a stale value current, and a
+   declaration without one does not compile.
+   - A read of a stale value answers the held result at once and starts
+     one refresh, which later reads share.
+   - A refresh that fails on a stale value holds until the next
+     `invalidate`, or under `timeBound` until `staleAfter` has passed, so
+     a render loop cannot hammer a failing request.
+10. **A runtime runs one workflow at a time, and nothing undoes a step.**
+    - `program(runtime, input)` and `recover(cause, runtime, input)` take
+      the run's input, and `runtime.workflow(definition, input)` passes it.
+      A run of the same definition and an equal input joins one in flight
+      or queued; any other queues. Define a workflow once at module level:
+      each `Frond.Workflow.define` makes a new definition.
+    - The runtime owns the run: a caller that stops waiting leaves it
+      running.
+    - `recover` runs after the program fails or dies, before the next run,
+      and puts right the steps that landed. Callers get the program's
+      failure.
+11. **A failure is a typed value, and a failed acquire stands.**
+    - Reads, calls, and dependent acquires answer the same failure and
+      start no attempt until `handle.retry` or an evict. Retry the
+      dependent that failed with `DependencyFailed`: the retry goes to its
+      deepest failed dependencies.
+    - Retry transient failures inside the acquire with `Effect.retry`, so
+      the node fails only when the retries do. The acquire's timeout bounds
+      all attempts together.
+    - `failures` maps a failure tag to `recovery` and `report`; a tag with
+      no entry takes `default`. A defect always reports.
+12. **What an acquire opens closes with its incarnation.**
+    - A resource added to the acquire's scope closes on an evict or
+      `runtime.stop`. Release one opened outside that scope by hand.
+    - A live body's scope closes before the acquire's, so live work never
+      outlives what the acquire opened.
+    - An operation or refresh body's scope closes as the body ends, before
+      the caller is answered. A resource that must outlast a call belongs
+      in the acquire.
+    - A read of a node the runtime stops, and a read after `stop` begins,
+      answer `Interrupted` with `Stopped`.
+    - A close that runs past its `closeTimeout` is reported as a defect
+      with `TimedOut`, and counts as closed: its dependencies, readers, and
+      `stop` go on, while its cleanup goes on in the background unawaited.
+      Keep finalizers short, and give a slow one its own `closeTimeout`.
+13. **The host owns the runtime and the boundaries; the tree receives
+    them.**
+    - The host starts and stops the runtime and hands it to
+      `FrondProvider`; every hook throws without a provider above.
+    - The app owns React's `Suspense` for loading and an error boundary
+      for what hooks throw. Frond ships neither. A boundary takes the
+      node from `handleOf(error)`, runs its `retry`, then resets.
+    - On a hot reload, hand the provider the new runtime before stopping
+      the old one.
+    - Keys and params compare by their text, so an inline key or params
+      object needs no memoization. Keep the names and their order in a
+      `useNodes` map stable across renders; a list may change.
+    - A refresh's failure is not thrown: read `handle.refreshState` to
+      show it.
+14. **Reports carry no key, params, input, or result, and events only
+    the key's identity text; reporters see only reported failures.**
+    - Events carry ids, declared names, and the key's `identity` text,
+      never params, input, results, or messages; spans carry no identity.
+      A key cannot hold a `Frond.Sensitive`, so key a node by an opaque
+      id, never a secret or personal data.
+      `runtime.inspect()` carries the app's values and stays inside the
+      process.
+    - A reporter receives `report`-class reports only; a `silent` failure
+      builds none. Pass `scrub` to clean strings a report built from
+      params.
+    - `stop` does not wait for sinks and reporters: hand each event to a
+      buffer the app owns, and flush it after `stop` returns.
+15. **Devtools attach in local builds only.**
+    - Nothing checks the environment, the names carry the warning, and
+      snapshots hold keys, params, values, and failures. `Frond.Sensitive`
+      values encode as `"<redacted>"`.
+    - Actions run only on node classes passed in `actions.nodes`; without
+      it every action is refused. Create the tap before the runtime.
+
+## In a component
+
+- `useNode(Node, key?, params?)` answers the instance, whose value is
+  `.result`; it suspends until `Ready` and throws a failed node. After the
+  node class come the key, then the params or `Frond.Params.keep`; a node
+  with params and no key takes `Frond.Key.none` in the key's place.
+- `useNodes({ name: [Node, key?, params?] })` starts every read in one
+  render and answers a map; a list of entries answers a list in its order,
+  for a parent reading the nodes of its rows. `useNodeRead` answers the
+  `Frond.State` without suspending, for a component that shows loading and
+  failure itself.
+- `useHandle(Node, key?)` answers the handle and watches nothing: pass a
+  piece of it to Sorus React's `useValue` to watch it. Call an operation
+  from a handler with `Frond.runEffect(handle.operations.send(text))`,
+  which never rejects.
+
+## In a test
+
+- `Testing.start({ replace })` starts a runtime for one test; hold it with
+  `await using`, so `stop` runs even when an assertion throws.
+- `Testing.ready(Original, make)` fakes a node ready with the value `make`
+  answers; `Testing.replace(Original, Fake)` runs a fake of the original's
+  shape. A fake reads no dependencies and runs no live body.
+- Provide `TestClock.layer()` from `effect/testing` around the Effect that
+  starts the runtime, and move time with `TestClock.adjust` to reach a
+  timeout. `Testing.settle(runtime)` waits until no work is left.
+- Assert on `_tag` and on the outcome, not on a message.
+
+## When it throws
+
+A read, call, or refresh answers an `Outcome` through `Frond.runEffect`, and
+fails with a `ReadError` on the Effect face: `Failed` with the declared
+`failure`, `Defect` with what it died of, or `Interrupted` with a reason.
+<https://frondruntime.dev/docs/reference/errors> lists every tag and reason.
+
+- `Interrupted` with `Evicted`, `Stopped`, `Superseded`, or `Rejected`: the
+  incarnation ended, the runtime stopped, a `latest` call replaced it, or
+  `reject` admission refused it.
+- `Failed` with `TimedOut`: a body ran past its `timeout`. Raise the
+  timeout, or bound the slow step with `Frond.timeout`.
+- `Failed` with `DependencyFailed`: a dependency failed; retry the
+  dependent.
+- `Defect` with `DependencyCycle`: a path of dependencies meets the same
+  class and key again.
+- `TypeError` from `runtime.handle`: a key that is not plain data.
+- `Frond.Outcome.getOrThrow` throws a `FrondError` carrying the outcome.

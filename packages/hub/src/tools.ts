@@ -1,0 +1,410 @@
+// The hub's MCP tools: seven reads, which change nothing in the hub or in any app, answer the same
+// until a runtime sends more, and reach nothing beyond the hub; and five writes, which act on one
+// instance of an attached app through its handle, as the app's own code would, and which the app
+// refuses unless it offered that node's class at attach. A write answers how the action ended and
+// where to read what it did from, `afterIndex` for read_events and search_log. A
+// failure is returned to the agent as a value, its tag and a message that says what to call next,
+// never as a protocol error. The tools answer from `HubReads`, so the owner and a follower serve
+// them the same way.
+import { Layer, Schema } from "effect";
+import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import { RuntimeNotFound } from "./hub";
+import {
+  ActAnswer,
+  ActFailure,
+  defaultEventLimit,
+  EventsAnswer,
+  HubAnswerUnreadable,
+  type HubReads,
+  HubUnreachable,
+  LogAnswer,
+  LogKind,
+  NodeAnswer,
+  NodeFailure,
+  RuntimesAnswer,
+  SorusAnswer,
+  SorusFailure,
+  StateAnswer,
+  StateFailure,
+} from "./reads";
+
+const Runtime = Schema.String.annotate({
+  description: "The runtime's attachment name, as list_runtimes names it in `runtime`.",
+});
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+// Each tool only reads, so a client can call it again and again without asking the user.
+const readOnly = <
+  Name extends string,
+  Config extends {
+    readonly parameters: Schema.Constraint;
+    readonly success: Schema.Constraint;
+    readonly failure: Schema.Constraint;
+    readonly failureMode: Tool.FailureMode;
+  },
+  Requirements,
+>(
+  tool: Tool.Tool<Name, Config, Requirements>
+): Tool.Tool<Name, Config, Requirements> =>
+  tool
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.OpenWorld, false);
+
+const ListRuntimes = readOnly(
+  Tool.make("list_runtimes", {
+    description:
+      "Lists every Frond runtime that attached to this devtools hub, attached now or not. " +
+      "For each: its attachment name, which every other tool takes as `runtime`; its " +
+      "`runtimeId`, the id on its spans and the prefix of its failure report ids; whether it " +
+      "is attached; the most of its values it answers with (`values`: full, the only policy so " +
+      "far, carries every value); " +
+      "how many records of its log the hub keeps (`fill`, at most `ringSize`); and how many " +
+      "were lost (`dropped`). Call read_state next to see a runtime's instances, or read_events " +
+      "for what it did.",
+    success: RuntimesAnswer,
+    failure: Schema.Union([HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const ReadState = readOnly(
+  Tool.make("read_state", {
+    description:
+      "Reads every node instance of an attached runtime now, without the app's values: for " +
+      "each, its `node` name, its `instance` ordinal, its `identity`, the text that names it " +
+      "among its class's instances, its `key`, its `incarnation`, its `state` " +
+      "(Idle, Pending, Ready, Failed or Defect), the `call` its lane runs when one runs, whether " +
+      "its `live` body runs when it declares one, and the ordinals of its `dependencies`. Call " +
+      "read_node with an `instance` to read one instance in full, its value, failure, defect " +
+      "and params included. `node` and `instance` join an instance to its events in read_events.",
+    parameters: Schema.Struct({ runtime: Runtime }),
+    success: StateAnswer,
+    failure: Schema.Union([...StateFailure.members, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const ReadNode = readOnly(
+  Tool.make("read_node", {
+    description:
+      "Reads one node instance of an attached runtime in full, as the app encoded it: its " +
+      "state with its value, failure or defect, its params and refresh state, and everything " +
+      "read_state shows. A Sorus box reads as its current value and a sensitive value as " +
+      '"<redacted>". `instance` is the ordinal read_state lists.',
+    parameters: Schema.Struct({
+      runtime: Runtime,
+      instance: Schema.Int.annotate({ description: "The instance's ordinal, from read_state." }),
+    }),
+    success: NodeAnswer,
+    failure: Schema.Union([...NodeFailure.members, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const Limit = Schema.optionalKey(
+  Count.annotate({ description: `How many events at most; ${defaultEventLimit} if left out.` })
+);
+
+const AfterIndex = Schema.optionalKey(
+  Schema.Finite.annotate({
+    description:
+      "Only events of records whose index is greater than this: the `lastIndex` a read " +
+      "answered, or an action's `afterIndex`.",
+  })
+);
+
+const Ordinal = (description: string) => Schema.Int.annotate({ description });
+
+const ReadEvents = readOnly(
+  Tool.make("read_events", {
+    description:
+      "Reads the events the hub kept for a runtime, oldest first, attached or not: the newest " +
+      `\`limit\` (${defaultEventLimit} unless given), and with \`afterIndex\` only those the ` +
+      "hub kept after that record, so passing the `lastIndex` it answered polls for what came " +
+      "since, across a reconnect by another runtime under the same name too. Each event " +
+      "is a piece of the runtime's work starting or ending: a node's acquire, call, live run or " +
+      "close, or a workflow's run. A node's event carries its `node` and `instance`, which " +
+      "read_state lists, and its `incarnation`; a workflow's event carries its `workflow` and " +
+      "`run` and no `node`. `tag` keeps only events of that `_tag`, and `node` only events of " +
+      "that node, so it leaves workflow events out; `limit` and `afterIndex` apply to what they " +
+      "keep. Call read_timeline for one instance's work in order, and search_log for the " +
+      "runtime's failure reports and log lines beside its events. `fill` is how many records " +
+      "the hub keeps for the runtime's log, events, reports and log lines together, and " +
+      "`dropped` how many were lost.",
+    parameters: Schema.Struct({
+      runtime: Runtime,
+      limit: Limit,
+      afterIndex: AfterIndex,
+      tag: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only events of this `_tag`, e.g. CallEnded." })
+      ),
+      node: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only events of the node of this name." })
+      ),
+    }),
+    success: EventsAnswer,
+    failure: Schema.Union([RuntimeNotFound, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const ReadTimeline = readOnly(
+  Tool.make("read_timeline", {
+    description:
+      "Reads one node instance's events, oldest first, as read_events answers them: with " +
+      "`incarnation`, only that incarnation's work, its acquire, calls, live runs, its end and " +
+      "its close; with `job`, only that job's start and end, one acquire, call or close; with " +
+      "neither, everything the hub kept of the instance. A job number is the instance's own and " +
+      "never repeats across its incarnations. Take `instance` and `incarnation` from read_state, " +
+      "and `job` from an event. An instance's events the ring dropped are missing here too: " +
+      "`dropped` counts the runtime's losses.",
+    parameters: Schema.Struct({
+      runtime: Runtime,
+      instance: Ordinal("The instance's ordinal, from read_state."),
+      incarnation: Schema.optionalKey(Ordinal("Only the work of this incarnation.")),
+      job: Schema.optionalKey(Ordinal("Only the events of this job.")),
+      limit: Limit,
+      afterIndex: AfterIndex,
+    }),
+    success: EventsAnswer,
+    failure: Schema.Union([RuntimeNotFound, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const ReadSorusSnapshot = readOnly(
+  Tool.make("read_sorus_snapshot", {
+    description:
+      "Reads an attached runtime's app-level Sorus state now: `read.snapshot` of the shape of " +
+      "boxes, collections and models the app declared at attach, read untracked and encoded, " +
+      "a box as its value, a collection as its rows, a model as its data. It is the state at " +
+      "this moment only, with no history. Fails with SorusNotDeclared when the app declared no " +
+      "shape; read_node reads the Sorus boxes in a node's value either way.",
+    parameters: Schema.Struct({ runtime: Runtime }),
+    success: SorusAnswer,
+    failure: Schema.Union([...SorusFailure.members, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const SearchLog = readOnly(
+  Tool.make("search_log", {
+    description:
+      "Searches one runtime's whole log as the hub kept it, oldest first, attached or not: its " +
+      "events, the failure reports it delivered, and the lines its context logged, such as the " +
+      "line for a defect no call answers. Reports and log lines reach the hub only when the app " +
+      "attached with a devtools tap. Each record has the hub's `index`, which grows by one per " +
+      "record of the runtime, its `kind` (event, report or log), and the record under that " +
+      "kind's name. A report has an `id`, a `code` (the failure's tag, frond/failure or " +
+      "frond/defect), its `report` class (report, a failure the app did not expect, or " +
+      "expected, one the app answers itself, such as a sign-in it asks for on screen), its " +
+      "`node` with `name`, `instance` and `incarnation`, its `work` with the " +
+      "`job` its events carry, and its `cause` chain. Filters: `kind`; `node` and `instance`, " +
+      "read from an event, a report's node, or a log line's frond.node and frond.instance " +
+      "annotations; `code`, which keeps reports only; `level`, which keeps log lines only; and " +
+      "`text`, which keeps records whose JSON holds it, ignoring case. Passing the last `index` " +
+      `read as \`afterIndex\` polls for what came since; \`limit\` (${defaultEventLimit} unless ` +
+      "given) keeps the newest. `fill` is how many records the hub keeps for the runtime and " +
+      "`dropped` how many were lost.",
+    parameters: Schema.Struct({
+      runtime: Runtime,
+      kind: Schema.optionalKey(LogKind.annotate({ description: "Only records of this kind." })),
+      text: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only records whose JSON holds this text." })
+      ),
+      node: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only records of the node of this name." })
+      ),
+      instance: Schema.optionalKey(Ordinal("Only records of the instance of this ordinal.")),
+      code: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only reports of this code." })
+      ),
+      level: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only log lines of this level, e.g. ERROR." })
+      ),
+      afterIndex: Schema.optionalKey(
+        Count.annotate({ description: "Only records whose index is greater than this." })
+      ),
+      limit: Limit,
+    }),
+    success: LogAnswer,
+    failure: Schema.Union([RuntimeNotFound, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+// A write changes the app, may reach beyond it through the node's own work, and is not idempotent,
+// so a client asks the user before each call unless told otherwise.
+const writes = <
+  Name extends string,
+  Config extends {
+    readonly parameters: Schema.Constraint;
+    readonly success: Schema.Constraint;
+    readonly failure: Schema.Constraint;
+    readonly failureMode: Tool.FailureMode;
+  },
+  Requirements,
+>(
+  tool: Tool.Tool<Name, Config, Requirements>
+): Tool.Tool<Name, Config, Requirements> =>
+  tool
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.Idempotent, false)
+    .annotate(Tool.OpenWorld, true);
+
+const Target = {
+  runtime: Runtime,
+  runtimeId: Schema.String.annotate({
+    description:
+      "The runtime's `runtimeId`, from list_runtimes: an action aimed at a runtime that another " +
+      "has since replaced under the same name is refused, since its ordinals name other instances.",
+  }),
+  instance: Ordinal("The instance's ordinal, from read_state."),
+};
+
+const actFailure = Schema.Union([...ActFailure.members, HubUnreachable, HubAnswerUnreadable]);
+
+const answered =
+  "Answers `outcome` (`Done`; `Success` with the `value` it answered; or `Failure` with the " +
+  "`error` it failed or died with and its `report` id for search_log), and `afterIndex`, from " +
+  "which read_events and search_log show what the action did. Fails with ActionRefused, with a " +
+  "`reason`, when the app did not offer the node's class at attach, the action does not fit the " +
+  "node, or another runtime took the name since `runtimeId` (`RuntimeReplaced`).";
+
+const Evict = writes(
+  Tool.make("evict", {
+    description:
+      "Evicts one node instance of an attached runtime, as `handle.evict` does: its " +
+      "incarnation ends, its readers answer Evicted, and its next read acquires again. " +
+      answered,
+    parameters: Schema.Struct(Target),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+const Retry = writes(
+  Tool.make("retry", {
+    description:
+      "Retries one failed node instance, as `handle.retry` does: a node failed by a failed " +
+      "dependency restarts its deepest failed dependencies instead. Does nothing to a node " +
+      `that has not failed. ${answered}`,
+    parameters: Schema.Struct(Target),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+const Invalidate = writes(
+  Tool.make("invalidate", {
+    description:
+      "Marks one node instance's value stale, as `handle.validity.invalidate` does: a refresh " +
+      "starts at once while something watches the node, at its next read otherwise. A node " +
+      `whose validity is static is refused. ${answered}`,
+    parameters: Schema.Struct(Target),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+const Refresh = writes(
+  Tool.make("refresh", {
+    description:
+      "Refreshes one node instance, as `handle.refresh(params)` does, and waits for it to " +
+      "settle; a node that declares no refresh is refused. `params` is plain JSON, which the " +
+      `runtime checks as it checks any caller's. ${answered}`,
+    parameters: Schema.Struct({
+      ...Target,
+      params: Schema.optionalKey(
+        Schema.Unknown.annotate({ description: "The refresh's params, when it takes any." })
+      ),
+    }),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+const CallOperation = writes(
+  Tool.make("call_operation", {
+    description:
+      "Calls one operation of one node instance with input the agent chooses, as " +
+      "`handle.operations[operation](input)` does, and waits for it to settle: an Idle node " +
+      "acquires first, and the operation's admission applies as to any caller. `input` is " +
+      "plain JSON, which the runtime checks as it checks any caller's. read_node shows the " +
+      `instance; the app's code names its operations. ${answered}`,
+    parameters: Schema.Struct({
+      ...Target,
+      operation: Schema.String.annotate({ description: "The operation's declared name." }),
+      input: Schema.optionalKey(
+        Schema.Unknown.annotate({ description: "The operation's input, when it takes any." })
+      ),
+    }),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+/** The hub's tools. */
+export const HubTools = Toolkit.make(
+  ListRuntimes,
+  ReadState,
+  ReadNode,
+  ReadEvents,
+  ReadTimeline,
+  SearchLog,
+  ReadSorusSnapshot,
+  Evict,
+  Retry,
+  Invalidate,
+  Refresh,
+  CallOperation
+);
+
+/** The MCP server over the process's stdin and stdout, its tools answering from `reads`. */
+export const mcpServer = (reads: HubReads) =>
+  McpServer.layerStdio({
+    name: "frond-hub",
+    version: "1.0.0-alpha.0",
+    protocols: [
+      McpProtocol.v2025_11_25,
+      McpProtocol.v2025_06_18,
+      McpProtocol.v2025_03_26,
+      McpProtocol.v2026_07_28,
+    ],
+    registrations: McpServer.toolkit(HubTools).pipe(
+      Layer.provide(
+        HubTools.toLayer({
+          list_runtimes: () => reads.listRuntimes(),
+          read_state: reads.readState,
+          read_node: reads.readNode,
+          read_events: reads.readEvents,
+          read_timeline: reads.readEvents,
+          search_log: reads.searchLog,
+          read_sorus_snapshot: reads.readSorus,
+          evict: ({ runtime, runtimeId, instance }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Evict", instance } }),
+          retry: ({ runtime, runtimeId, instance }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Retry", instance } }),
+          invalidate: ({ runtime, runtimeId, instance }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Invalidate", instance } }),
+          refresh: ({ runtime, runtimeId, instance, ...rest }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Refresh", instance, ...rest } }),
+          call_operation: ({ runtime, runtimeId, instance, operation, ...rest }) =>
+            reads.act({
+              runtime,
+              runtimeId,
+              action: { _tag: "Call", instance, operation, ...rest },
+            }),
+        })
+      )
+    ),
+  });

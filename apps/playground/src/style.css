@@ -1,0 +1,111 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+  --muted: #888;
+  --line: #8884;
+}
+body {
+  margin: 0;
+}
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.top strong {
+  margin-right: auto;
+}
+.chat {
+  display: grid;
+  grid-template-columns: 220px 1fr auto;
+  gap: 16px;
+}
+.rooms ul,
+.messages,
+.people ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.rooms button {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 4px;
+  cursor: pointer;
+}
+.rooms .selected {
+  font-weight: 600;
+}
+.room header,
+.thread header {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.messages li {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.composer {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.composer input {
+  flex: 1;
+}
+.thread {
+  width: 280px;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.muted,
+.status {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.failure {
+  color: #c33;
+}
+.link {
+  background: none;
+  border: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.server-panel {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 8px;
+  border: 1px dashed var(--line);
+  margin-bottom: 12px;
+  font-size: 0.9em;
+}
+.sign-in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 280px;
+}
+.people ul {
+  columns: 3;
+}
+@media (max-width: 700px) {
+  .chat {
+    grid-template-columns: 1fr;
+  }
+  .thread {
+    width: auto;
+    border: 0;
+  }
+}

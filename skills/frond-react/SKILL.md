@@ -1,171 +1,97 @@
 ---
 name: frond-react
-description: Use when consuming Frond nodes from React with @frondruntime/react, bootstrapping a runtime for a React app, wiring providers, Suspense, error boundaries, bridge components, or deciding what state belongs in the graph versus local component state.
+description: "Use when a React component works with Frond (@frondruntime/react): FrondProvider, useNode, useNodes, useNodeRead, useHandle, Preload, Suspense, and an error boundary that retries through handleOf. For declaring the nodes a component reads use frond-nodes."
 ---
 
-# Frond React
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 
-React is capability-poor. Components render node state and dispatch node
-actions. Application authority — async work, side effects, external
-capabilities, navigation decisions — lives in the graph.
+# Frond in React components
 
-## Hard Boundary
+Shows nodes in React: the provider the host hands its runtime to, the hooks that read and act on nodes, and the boundaries the app owns.
 
-Components and hooks must not:
+## Every skill assumes
 
-- run domain work in `useEffect` / `useLayoutEffect` (bridge components below
-  are the single exception, and they only execute and acknowledge intents);
-- import `@frondruntime/core` runtime surfaces, `effect`, transports, leaf
-  modules, or raw runtime event types;
-- own readiness, retries, timeouts, or liveness (`useEffect`-mounted flags are
-  not liveness);
-- talk to anything the graph did not hand them.
+For an agent writing an application on Frond, a runtime of nodes that load,
+hold, and change state, built on Effect and on Sorus (`@frondruntime/sorus`),
+whose realm and boxes hold every value a node shows. Import the namespace
+with `import { Frond } from "@frondruntime/core"`: every call of core is a
+member of it, such as `Frond.Runtime.start` and `Frond.Key.structure`. Test
+runtimes come from `@frondruntime/core/testing` as `Testing`, and the hooks
+from `@frondruntime/react`. The full documentation is at
+<https://frondruntime.dev/docs/start>; this page is what to keep in mind
+while writing code.
 
-The two sanctioned imperative places in a React tree are the composition root
-(bootstrap) and bridge components (below). Everything else is render.
+1. **Start one runtime per host, with the host's Sorus realm.**
+   `Frond.Runtime.start({ realm, closeTimeout })` once; every box a node
+   makes belongs to that realm, so a box read through another realm throws.
+   Make a result's boxes with `context.realm` in the acquire, and name each
+   box or computed value in a result with a leading `$`, as `$messages`.
+   A body reads the host only through a `Context.Reference` provided around
+   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   shared by every runtime in the process, holds no state: a stateless
+   production value or a throw naming it.
 
-## Consumption
+2. **Every acquire, refresh, and operation names its own `timeout`.** A
+   positive finite duration or `"unbounded"`; none is inherited, and a
+   missing one does not compile. A live body and a workflow name none:
+   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
+   `closeTimeout` the same way, and an acquire's options may name its own
+   in its place.
 
-Default: Suspense reads through React 19's `use(promise)` plus MobX observation.
-The adapter caches readiness promises across renders and uncommitted store
-rebuilds. Readiness failures still throw to the nearest ErrorBoundary.
+3. **Write a result's boxes with `context.update`.** Its writes land
+   together once the body succeeds, before the caller is answered; a body
+   that fails, times out, or is interrupted lands none of them. The recipe
+   runs when called and again as the writes land, so keep it a function of
+   its `read`.
 
-```tsx
-import * as Frond from "@frondruntime/core";
-import * as FrondReact from "@frondruntime/react";
-import { observer } from "mobx-react-lite";
+## Rules
 
-export const Orders = observer(function Orders(): React.ReactNode {
-  const orders = FrondReact.useNode(OrdersNode, Frond.Args.none);
-  return <List rows={orders.rows} onPlace={(input) => orders.actions.placeOrder(input)} />;
-});
-```
+13. **The host owns the runtime and the boundaries; the tree receives
+    them.**
+    - The host starts and stops the runtime and hands it to
+      `FrondProvider`; every hook throws without a provider above.
+    - The app owns React's `Suspense` for loading and an error boundary
+      for what hooks throw. Frond ships neither. A boundary takes the
+      node from `handleOf(error)`, runs its `retry`, then resets.
+    - On a hot reload, hand the provider the new runtime before stopping
+      the old one.
+    - Keys and params compare by their text, so an inline key or params
+      object needs no memoization. Keep the names and their order in a
+      `useNodes` map stable across renders; a list may change.
+    - A refresh's failure is not thrown: read `handle.refreshState` to
+      show it.
 
-- `useNode` re-renders on graph-level changes only. A result write reaches
-  a component only through MobX, so any component that reads `result` or
-  getters over observable state **must** be wrapped in `observer` — this is
-  load-bearing, not optional. Runtimes created with `development: true` throw
-  when `useNode` or `useNodes` renders outside an observer.
-- `useNodeState` when the UI needs `busy`, `operationFailure`, or
-  `resultValidity`. Caller-visible operation failures surface as
-  `operationFailure`; render-critical failures throw to the nearest
-  ErrorBoundary. Never both for the same failure.
-- `useNodes` for a composite unit that suspends as one; the key set must be
-  stable. `Preload` for layered warm-up.
-- `useNodeRead` is the explicit-state escape hatch — boot screens and
-  no-boundary contexts that render every phase of the tagged read. Do not
-  mix it with Suspense reads of the same node in one component.
-- `useNodeControls` for `ensureReady`/`refresh`/`evict`/`releaseResources`
-  without reading the result. It is not a liveness source.
-- Every Suspense boundary has an ErrorBoundary; project boundary errors with
-  `getErrorReport` and recover with `getErrorRecovery` — do not parse error
-  strings.
+### In a component
 
-## UI-Driven Nodes
+- `useNode(Node, key?, params?)` answers the instance, whose value is
+  `.result`; it suspends until `Ready` and throws a failed node. After the
+  node class come the key, then the params or `Frond.Params.keep`; a node
+  with params and no key takes `Frond.Key.none` in the key's place.
+- `useNodes({ name: [Node, key?, params?] })` starts every read in one
+  render and answers a map; a list of entries answers a list in its order,
+  for a parent reading the nodes of its rows. `useNodeRead` answers the
+  `Frond.State` without suspending, for a component that shows loading and
+  failure itself.
+- `useHandle(Node, key?)` answers the handle and watches nothing: pass a
+  piece of it to Sorus React's `useValue` to watch it. Call an operation
+  from a handler with `Frond.runEffect(handle.operations.send(text))`,
+  which never rejects.
 
-A node whose actions are fired directly from event handlers is authored
-`facadeSpec.async` — promises at the callsite, no Effect ceremony. Handlers
-call `node.actions.x(input)`; whether a callsite awaits the promise or
-fires-and-forgets is that interaction's contract. A dropped promise still
-reports through runtime events; never add `.catch(() => {})` wrappers as a
-reflex.
+## References
 
-## Bridge Components
+Open a file under `references/` when its condition holds.
 
-The one sanctioned side-effectful component shape: owned by the composition
-root, it executes graph intents against a host capability born in the React
-tree (navigation container, toast renderer) and acknowledges back through an
-action.
+| File | Read when |
+| --- | --- |
+| [react.md](references/react.md) | Read when a component reads nodes, acts on a handle, preloads layers, or retries a failed node from an error boundary. |
 
-```tsx
-// Imports elided: useEffect is from "react"; useRouter is your app's own
-// router hook — this fragment is illustrative, not paste-ready.
-export const NavigationBridge = observer(function NavigationBridge(): null {
-  const nav = FrondReact.useNode(NavigationNode, Frond.Args.none);
-  const router = useRouter(); // the one host capability this bridge owns
+## Another skill applies
 
-  const intent = nav.pendingIntent;
-  useEffect(() => {
-    if (intent === undefined) {
-      return;
-    }
-    router.navigate(intent.target).then(
-      () => nav.actions.acknowledge({ id: intent.id, outcome: "done" }),
-      (error) => nav.actions.acknowledge({ id: intent.id, outcome: describe(error) })
-    );
-  }, [intent?.id]);
+- `frond-overview`: finding where a call lives, starting a runtime, or the terms Frond uses.
+- `frond-nodes`: declaring a node class, its key, its acquire, its dependencies, or its params and refresh.
+- `frond-operations-and-workflows`: changing a node's state with an operation, live work and channels, validity, or a workflow over several nodes.
+- `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
+- `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
 
-  return null;
-});
-```
-
-Execution lives in an effect keyed on the intent's id — never in render, which
-must stay pure (StrictMode double-invokes it). Acknowledging by id makes a
-re-fired effect harmless: the node drops acknowledgments for ids it no longer
-holds.
-
-One bridge per capability; bridges render nothing; the graph never holds the
-host object. See frond-graph-topology for the node side.
-
-## Bootstrap (Composition Root)
-
-- Create the runtime **once, outside React render**, synchronously:
-  `Frond.createRuntime({ eventBufferSize, development, specOverrides, sinks, channels })`. Do not wrap it in
-  a promise, a boot node, or a lease.
-- `eventBufferSize` is required: the recent events the runtime keeps for
-  `events()`, the `RuntimeEvents` query and devtools snapshots. Pass 0 in
-  production unless devtools are attached there, and 512 in development:
-  `eventBufferSize: import.meta.env.DEV ? 512 : 0`.
-- `development` is required: use `development: import.meta.env.DEV` (React
-  Native: `development: __DEV__`), and pass false in production. It controls
-  committed-result freezing, the dependency re-plan check, and the React
-  observer check.
-- HMR and tests replace runtime generations through
-  `Frond.createRuntimeCoordinator()` — do not hand-roll generation tracking.
-- Spec overrides at the composition root are the production injection seam:
-  platform drivers, environment-specific integrations.
-- Preheat the root before rendering gated trees:
-  `runtime.client.node(RootNode, args).ensureReadyNode()` — a boot failure
-  must be reportable before the UI owns the screen.
-- Attach devtools here (`attachDevtools({ runtime, name })` from
-  `@frondruntime/devtools`) and register sinks (telemetry) — never inside
-  components.
-- Mount `<FrondProvider runtime={runtime}>` once at the top. Nested providers
-  are a design error.
-
-## Graph State Vs Local State
-
-Local component state is legitimate for ephemeral, render-scoped concerns:
-input focus, hover, an editing flag, a wall-clock tick that would otherwise
-emit runtime events forever. The test: would any other part of the app, or
-any test, ever read it? Yes → graph. No → local. Forms live privately on the
-node that submits them; React reads a closed presentation projection, never
-the raw form.
-
-## Avoid
-
-- `useEffect` for anything the graph owns (fetching, subscriptions, retries,
-  identity sync).
-- Reading `Redacted`/sensitive values in components; unwrap only where the
-  owning leaf does.
-- Per-node wrapper hooks (`useXNode()`) that only alias `useNode(XNode, args)`.
-- Package barrels that re-export `@frondruntime/react` verbatim.
-- Passing node instances through props to hooks as a workaround — fix the
-  observation problem instead.
-- Conditional hook calls around Suspense reads; key sets that change shape.
-
-## Checks
-
-Run these against the app package's own source directory (substitute its real
-component directories); exclude vendored `@frondruntime/*` source.
-
-```sh
-rg "useEffect\(" src   # every hit is render-scoped local state or a bridge — nothing else
-rg "from ['\"]@frondruntime/core['\"]" src   # only nodes and the composition root, never components
-rg -l "createRuntime\(" src   # exactly one file: the composition root
-rg "export function use\w+Node\(" src   # alias hooks
-```
-
----
-
-Describes: @frondruntime/core 0.4 (checked against .release-please-manifest.json by `bun run skills:check`)
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.

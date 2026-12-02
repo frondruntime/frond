@@ -1,0 +1,3 @@
+# Written by `bun run sync` from docs/public.
+src/content/docs/
+.astro/

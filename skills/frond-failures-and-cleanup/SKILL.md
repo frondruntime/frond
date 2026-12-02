@@ -1,0 +1,113 @@
+---
+name: frond-failures-and-cleanup
+description: "Use when Frond work fails, hangs, or must close: Outcome and ReadError tags, failures with recovery and report, handle.retry, Frond.timeout and TimedOut, interruption reasons, the error catalogue, and what closes with an incarnation or runtime.stop. For React error boundaries use frond-react."
+---
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+
+# Frond failures, timeouts, and cleanup
+
+Handles what goes wrong and what must end: a failure as a typed value, retries, timeouts, every tag and reason, and the scopes that close what work opened.
+
+## Every skill assumes
+
+For an agent writing an application on Frond, a runtime of nodes that load,
+hold, and change state, built on Effect and on Sorus (`@frondruntime/sorus`),
+whose realm and boxes hold every value a node shows. Import the namespace
+with `import { Frond } from "@frondruntime/core"`: every call of core is a
+member of it, such as `Frond.Runtime.start` and `Frond.Key.structure`. Test
+runtimes come from `@frondruntime/core/testing` as `Testing`, and the hooks
+from `@frondruntime/react`. The full documentation is at
+<https://frondruntime.dev/docs/start>; this page is what to keep in mind
+while writing code.
+
+1. **Start one runtime per host, with the host's Sorus realm.**
+   `Frond.Runtime.start({ realm, closeTimeout })` once; every box a node
+   makes belongs to that realm, so a box read through another realm throws.
+   Make a result's boxes with `context.realm` in the acquire, and name each
+   box or computed value in a result with a leading `$`, as `$messages`.
+   A body reads the host only through a `Context.Reference` provided around
+   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   shared by every runtime in the process, holds no state: a stateless
+   production value or a throw naming it.
+
+2. **Every acquire, refresh, and operation names its own `timeout`.** A
+   positive finite duration or `"unbounded"`; none is inherited, and a
+   missing one does not compile. A live body and a workflow name none:
+   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
+   `closeTimeout` the same way, and an acquire's options may name its own
+   in its place.
+
+3. **Write a result's boxes with `context.update`.** Its writes land
+   together once the body succeeds, before the caller is answered; a body
+   that fails, times out, or is interrupted lands none of them. The recipe
+   runs when called and again as the writes land, so keep it a function of
+   its `read`.
+
+## Rules
+
+11. **A failure is a typed value, and a failed acquire stands.**
+    - Reads, calls, and dependent acquires answer the same failure and
+      start no attempt until `handle.retry` or an evict. Retry the
+      dependent that failed with `DependencyFailed`: the retry goes to its
+      deepest failed dependencies.
+    - Retry transient failures inside the acquire with `Effect.retry`, so
+      the node fails only when the retries do. The acquire's timeout bounds
+      all attempts together.
+    - `failures` maps a failure tag to `recovery` and `report`; a tag with
+      no entry takes `default`. A defect always reports.
+
+12. **What an acquire opens closes with its incarnation.**
+    - A resource added to the acquire's scope closes on an evict or
+      `runtime.stop`. Release one opened outside that scope by hand.
+    - A live body's scope closes before the acquire's, so live work never
+      outlives what the acquire opened.
+    - An operation or refresh body's scope closes as the body ends, before
+      the caller is answered. A resource that must outlast a call belongs
+      in the acquire.
+    - A read of a node the runtime stops, and a read after `stop` begins,
+      answer `Interrupted` with `Stopped`.
+    - A close that runs past its `closeTimeout` is reported as a defect
+      with `TimedOut`, and counts as closed: its dependencies, readers, and
+      `stop` go on, while its cleanup goes on in the background unawaited.
+      Keep finalizers short, and give a slow one its own `closeTimeout`.
+
+### When it throws
+
+A read, call, or refresh answers an `Outcome` through `Frond.runEffect`, and
+fails with a `ReadError` on the Effect face: `Failed` with the declared
+`failure`, `Defect` with what it died of, or `Interrupted` with a reason.
+<https://frondruntime.dev/docs/reference/errors> lists every tag and reason.
+
+- `Interrupted` with `Evicted`, `Stopped`, `Superseded`, or `Rejected`: the
+  incarnation ended, the runtime stopped, a `latest` call replaced it, or
+  `reject` admission refused it.
+- `Failed` with `TimedOut`: a body ran past its `timeout`. Raise the
+  timeout, or bound the slow step with `Frond.timeout`.
+- `Failed` with `DependencyFailed`: a dependency failed; retry the
+  dependent.
+- `Defect` with `DependencyCycle`: a path of dependencies meets the same
+  class and key again.
+- `TypeError` from `runtime.handle`: a key that is not plain data.
+- `Frond.Outcome.getOrThrow` throws a `FrondError` carrying the outcome.
+
+## References
+
+Open a file under `references/` when its condition holds.
+
+| File | Read when |
+| --- | --- |
+| [failures.md](references/failures.md) | Read when an acquire or a call can fail or hang. How a failure stands until a retry, how each tag is classified, and how every body names a timeout. |
+| [lifetime.md](references/lifetime.md) | Read when a node opens something that must close, or when the host starts or stops a runtime. |
+| [errors.md](references/errors.md) | Look up a Frond failure tag, interruption reason, thrown error, devtools refusal, or hub error, with its cause and the page that owns it. |
+
+## Another skill applies
+
+- `frond-overview`: finding where a call lives, starting a runtime, or the terms Frond uses.
+- `frond-nodes`: declaring a node class, its key, its acquire, its dependencies, or its params and refresh.
+- `frond-operations-and-workflows`: changing a node's state with an operation, live work and channels, validity, or a workflow over several nodes.
+- `frond-react`: a React component that reads nodes or calls their operations.
+- `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
+
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.

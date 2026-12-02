@@ -1,37 +1,22 @@
-import type { ValuePolicy } from "./protocol.ts";
+// How much of an app's values crosses to the hub, and the one place that decides it. The app sets a
+// ceiling at attach, which every `Hello` carries; a hub may ask for a policy with each request, and
+// the app answers with the lesser of the request and its ceiling, never more. Only `full` exists
+// now: values cross as `encode` writes them. A later policy that says less, such as one that sends
+// only each value's shape, joins `ValuePolicy` and the rank below, and `encodeAt` gains its case.
+import { type Encoded, type EncodeOptions, encode } from "./encoder";
+import type { ValuePolicy } from "./protocol";
 
-/**
- * What this encoder can produce. All three policies are implemented.
- *
- * `"full"` is a stub in the sense that it has no per-field allowlist and no
- * redaction — it sends what it finds. It is not a stub in its bounds: cycles,
- * depth, and breadth are enforced, because those three are not polish. A cyclic
- * or unboundedly deep graph result would hang the observed app inside its own
- * devtools, on its own event loop.
- *
- * What those bounds are not is a size budget. This socket is loopback and the
- * eventual reader is an agent's context window, so the scarce resource is the
- * reader's attention rather than the wire — which is why `"shape"` spends real
- * effort being terse and `"full"` spends none.
- */
-export type EncodePolicy = ValuePolicy;
+// Increasing disclosure: the clamp depends on this order alone.
+const rank: Readonly<Record<ValuePolicy, number>> = { full: 0 };
 
-/** Increasing disclosure. The only ordering the clamp below depends on. */
-const POLICY_RANK: Record<ValuePolicy, number> = { none: 0, shape: 1, full: 2 };
+/** The policy an answer is encoded at: the request, unless it asks for more than the ceiling. */
+export const resolvePolicy = (requested: ValuePolicy, ceiling: ValuePolicy): ValuePolicy =>
+  rank[requested] <= rank[ceiling] ? requested : ceiling;
 
-/**
- * Clamps what the hub asked for to what this app is willing to send.
- *
- * The whole negotiation lives here, in one expression, rather than as a policy
- * check threaded through the encoder: a sender may always answer with less than
- * it was asked for and may never answer with more, and that rule is only
- * trustworthy if there is exactly one place it can be got wrong.
- *
- * Its own module for the same reason. This is the one function in the package
- * whose failure mode is disclosure rather than a bad rendering, and it should be
- * readable — and testable — without the several hundred lines of walking that
- * depend on it.
- */
-export function resolvePolicy(requested: ValuePolicy, ceiling: ValuePolicy): EncodePolicy {
-  return POLICY_RANK[requested] <= POLICY_RANK[ceiling] ? requested : ceiling;
-}
+/** Encodes `value` at `policy`. Never throws, as `encode` does not. */
+export const encodeAt = (policy: ValuePolicy, value: unknown, options: EncodeOptions): Encoded => {
+  switch (policy) {
+    case "full":
+      return encode(value, options);
+  }
+};

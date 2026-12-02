@@ -1,0 +1,9 @@
+engine biome(1.0)
+language js
+
+or {
+  `new Promise($args)`,
+  `new Promise<$type>($args)`
+} as $m where {
+  register_diagnostic(span=$m, message="Core source runs on the Effect face: bridge a callback with Effect.callback and a foreign promise with Effect.tryPromise, keeping promise execution at the boundary.", severity="error")
+}

@@ -1,0 +1,138 @@
+{
+  "floor": 95,
+  "ceiling": 106,
+  "steps": [
+    {
+      "from": 95,
+      "viewers": 96,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 96,
+      "viewers": 97,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 97,
+      "viewers": 98,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 98,
+      "viewers": 99,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 99,
+      "viewers": 100,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 100,
+      "viewers": 101,
+      "busy": true,
+      "watch": "The room is busy."
+    },
+    {
+      "from": 101,
+      "viewers": 102,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 102,
+      "viewers": 103,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 103,
+      "viewers": 104,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 104,
+      "viewers": 105,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 105,
+      "viewers": 106,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 106,
+      "viewers": 105,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 105,
+      "viewers": 104,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 104,
+      "viewers": 103,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 103,
+      "viewers": 102,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 102,
+      "viewers": 101,
+      "busy": true,
+      "watch": null
+    },
+    {
+      "from": 101,
+      "viewers": 100,
+      "busy": false,
+      "watch": "The room calmed down."
+    },
+    {
+      "from": 100,
+      "viewers": 99,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 99,
+      "viewers": 98,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 98,
+      "viewers": 97,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 97,
+      "viewers": 96,
+      "busy": false,
+      "watch": null
+    },
+    {
+      "from": 96,
+      "viewers": 95,
+      "busy": false,
+      "watch": null
+    }
+  ]
+}

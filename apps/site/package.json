@@ -1,0 +1,36 @@
+{
+  "name": "@frondruntime/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "bun run scripts/sync-docs.ts",
+    "dev": "bun run sync && astro dev --host 127.0.0.1",
+    "sprouts": "bun run scripts/sprouts.ts",
+    "build": "bun run sync && astro check && astro build",
+    "typecheck": "bun run sync && astro check"
+  },
+  "dependencies": {
+    "@astrojs/check": "0.9.12",
+    "@astrojs/markdown-remark": "7.3.4",
+    "@astrojs/react": "7.1.1",
+    "@astrojs/sitemap": "3.7.4",
+    "@frondruntime/core": "workspace:*",
+    "@frondruntime/devtools": "workspace:*",
+    "@frondruntime/sorus": "0.3.1",
+    "@frondruntime/sorus-react": "0.3.1",
+    "@frondruntime/react": "workspace:*",
+    "@frondruntime/site-kit": "github:frondruntime/site-kit#bf2dd62e2bef1653f2c6bcc42c06965d5d5db929",
+    "@xyflow/react": "12.12.0",
+    "astro": "7.4.2",
+    "effect": "4.1.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "shiki": "4.6.0",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

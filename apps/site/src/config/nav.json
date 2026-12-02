@@ -1,0 +1,54 @@
+{
+  "groups": [
+    {
+      "label": "Start",
+      "items": [
+        { "label": "Start", "slug": "start" },
+        { "label": "Why Frond", "slug": "start/why" }
+      ]
+    },
+    {
+      "label": "Nodes",
+      "items": [
+        { "label": "Nodes and handles", "slug": "nodes/nodes" },
+        { "label": "Dependencies", "slug": "nodes/dependencies" },
+        { "label": "Params and refresh", "slug": "nodes/refresh" }
+      ]
+    },
+    {
+      "label": "Work",
+      "items": [
+        { "label": "Operations", "slug": "work/operations" },
+        { "label": "Live work and channels", "slug": "work/live" },
+        { "label": "Validity", "slug": "work/validity" },
+        { "label": "Workflows", "slug": "work/workflows" }
+      ]
+    },
+    {
+      "label": "When things go wrong",
+      "items": [
+        { "label": "Failures", "slug": "failures/failures" },
+        { "label": "Lifetime and cleanup", "slug": "failures/lifetime" }
+      ]
+    },
+    {
+      "label": "React",
+      "items": [{ "label": "React", "slug": "react/react" }]
+    },
+    {
+      "label": "Tools",
+      "items": [
+        { "label": "Testing", "slug": "tools/testing" },
+        { "label": "Reports and observability", "slug": "tools/observability" },
+        { "label": "Devtools", "slug": "tools/devtools" }
+      ]
+    },
+    {
+      "label": "Reference",
+      "items": [
+        { "label": "Vocabulary", "slug": "reference/vocabulary" },
+        { "label": "Error catalogue", "slug": "reference/errors" }
+      ]
+    }
+  ]
+}

@@ -1,22 +1,73 @@
-import type { NodeSpecArgs, NodeSpecLike, NodeSpecResult, Runtime } from "@frondruntime/core";
-import { useReactNodeStore } from "./useReactNodeStore";
+// A node's state in a render, for a component that shows its loading and its failure itself. It
+// neither suspends nor throws the node's failure: it answers the state. An effect after commit
+// starts the read an `Idle` node needs, sharing the one kept beside the handle with `useNode` (see
+// `reads.ts`), so a hidden `Activity`, whose effects do not run, starts nothing. A read the node's
+// evict interrupted is started again while the component stays mounted.
+import type { Frond } from "@frondruntime/core";
+import { useEffect, useEffectEvent, useState } from "react";
+import type { NodeArguments } from "./params";
+import { forgetKept, isStopped, type ReadAnswer, readOf, throwKept, type Watched } from "./reads";
+import { useWatchedNode } from "./useWatchedNode";
 
 /**
- * Reads a Frond node without suspending or throwing to an error boundary.
- *
- * The complement to `useNode`/`useNodeState`: those suspend through React's `use()`
- * at the nearest Suspense boundary and throw readiness failures to the nearest
- * error boundary. `useNodeRead` instead returns the
- * runtime read as a tagged union for the caller to `Match` on — use it when a
- * component must render Pending/Error inline (an accessible fallback that never
- * blanks and never falls through) rather than delegate to a boundary.
- *
- * It still drives the same cold-start readiness boot and subscribes to changes,
- * so the node makes progress exactly as it would under the Suspense hooks.
+ * The state of a node in the nearest `FrondProvider`'s runtime, at its key when it declares one:
+ * `useNodeRead(Orders, { shopId })`, taking params, `Frond.Params.keep`, and `Frond.Key.none` as
+ * `useNode` does. Starts the
+ * acquire of an `Idle` node after commit and renders again on every commit, answering `Idle`,
+ * `Pending`, `Ready`, `Failed`, or `Defect` without suspending. Throws only what no state says: a
+ * read answered `Stopped`, as `Frond.Outcome.getOrThrow` throws that `Interrupted`, and a read or a
+ * refresh that died, such as on params that are not plain data, as its defect. A read interrupted
+ * another way leaves the node `Idle` and starts no other read until the node leaves `Idle`.
  */
-export function useNodeRead<TSpec extends NodeSpecLike>(
-  spec: TSpec,
-  args: NodeSpecArgs<TSpec>
-): Runtime.RuntimeNodeRead<NodeSpecResult<TSpec>, Runtime.RuntimeHandleNode<TSpec>> {
-  return useReactNodeStore(spec, args).peek();
-}
+export const useNodeRead = <A, E, Ops, K, P, R, I extends object>(
+  node: Frond.NodeClass<A, E, Ops, K, P, R> & (new () => I),
+  ...args: NodeArguments<NoInfer<K>, NoInfer<P>, NoInfer<R>>
+): Frond.State<I, E> => {
+  // The React Compiler takes no spread in a hook's arguments, so the arguments go as one array.
+  const { watched, wanted, state, refreshDefect } = useWatchedNode(node, args);
+  // The params a read starts with are the latest committed, so params written inline, a new
+  // object on every render, start no read of their own.
+  const paramsToRead = useEffectEvent(() => wanted);
+  const [answered, setAnswered] = useState<
+    { readonly handle: Watched; readonly answer: ReadAnswer } | undefined
+  >(undefined);
+  useEffect(() => {
+    if (state._tag !== "Idle") {
+      forgetKept(watched);
+      setAnswered(undefined);
+      return undefined;
+    }
+    let mounted = true;
+    // A read an evict interrupted leaves the node `Idle`, so the component reads again while it
+    // stays mounted and the node stays `Idle`.
+    const demand = (): void => {
+      void Promise.resolve(readOf(watched, paramsToRead(), false)).then((answer) => {
+        if (!mounted) {
+          return;
+        }
+        if (answer._tag === "Evicted") {
+          demand();
+          return;
+        }
+        setAnswered({ handle: watched, answer });
+      });
+    };
+    demand();
+    return () => {
+      mounted = false;
+    };
+  }, [watched, state]);
+  if (refreshDefect !== undefined) {
+    throw refreshDefect.defect;
+  }
+  // The answer is cleared once the node leaves `Idle`, so one still set is this stay's.
+  if (
+    state._tag === "Idle" &&
+    answered?.handle === watched &&
+    (answered.answer._tag === "Died" ||
+      (answered.answer._tag === "Interrupted" && isStopped(answered.answer)))
+  ) {
+    throwKept(answered.answer);
+  }
+  return state;
+};

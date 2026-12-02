@@ -1,0 +1,68 @@
+# Workflows
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/workflows.md.
+
+## Example
+
+`SignOut` is the chat app's sign-out: it clears the kept name, then evicts `Session` ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)), which closes `Transport` and every node that read either. `recover` evicts the session when the program failed before its evict landed.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+import { Names, Session } from "./session";
+
+const SignOut = Frond.Workflow.define({
+  name: "SignOut",
+  program: (runtime) =>
+    Effect.gen(function* () {
+      (yield* Names).clear();
+      yield* runtime.handle(Session).evict;
+    }),
+  // The name is gone either way; end the session even when the evict did not land.
+  recover: (_cause, runtime) => runtime.handle(Session).evict,
+});
+```
+
+`SignIn` takes the name as its input, keeps it, and retries `Session`. A host outside Effect runs it with `Frond.runEffect` ([Operations](operations.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+import { Names, Session } from "./session";
+
+// The name is the run's input: two sign-ins with the same name share one run.
+const SignIn = Frond.Workflow.define({
+  name: "SignIn",
+  program: (runtime, name: string) =>
+    Effect.gen(function* () {
+      (yield* Names).save(name.trim());
+      yield* runtime.handle(Session).retry;
+    }),
+  // A refused sign-in stays on the session as its failure, so nothing is put right.
+  recover: () => Effect.void,
+});
+
+const signIn = (runtime: Frond.Runtime, name: string) =>
+  Frond.runEffect(runtime.workflow(SignIn, name));
+```
+
+## Rules
+
+- A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.
+- The runtime owns the run, so a caller that stops waiting, such as an unmounted component, leaves it running. `runtime.stop` interrupts every run without `recover`; callers answer `Interrupted` with reason `Stopped`.
+- Each step lands on its own and nothing undoes it. `recover` runs after the program fails or dies, before the next run, and puts right the steps that landed. Its answer is dropped; callers get the program's failure.
+- A workflow has no timeout, and a program that never ends holds every later run. Bound each step with `Frond.timeout` ([Failures](https://frondruntime.dev/docs/failures/failures)).
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `Frond.Workflow.define(spec)` | A `Workflow`. `spec` is a `WorkflowSpec`: a code identifier `name`, `program(runtime, input)`, and `recover(cause, runtime, input)`, all required. The input is the program's second parameter. |
+| `runtime.workflow(definition, input?)` | An Effect answering the program's value, or its failure as a `ReadError`. Takes the input when the program does. Inputs compare as an operation's `join` compares them, and never reach events or reports. |
+
+## See also
+
+- [Operations](operations.md): the steps a program calls
+- [Failures](https://frondruntime.dev/docs/failures/failures): timeouts and typed failures
+- [Observability](https://frondruntime.dev/docs/tools/observability): `WorkflowEnded` and its `recover` end

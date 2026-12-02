@@ -1,0 +1,920 @@
+import { describe, expect, test } from "bun:test";
+import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
+import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import { Frond } from "../../src/index";
+import { Testing, type TestRuntime } from "../../src/testing";
+import { readyResult } from "../readyResult";
+import { turns } from "./runtimeTestFixtures";
+
+const peek = <V>(realm: Realm, value: Computed<V>): V =>
+  Realm.untracked(realm, (read) => read(value));
+
+/** Runs a test body on a test runtime under the test clock, and stops the runtime after it. */
+const clocked = <A, E>(body: (runtime: TestRuntime) => Effect.Effect<A, E>): Promise<A> =>
+  Effect.runPromise(
+    Effect.provide(
+      Effect.gen(function* () {
+        const runtime = yield* Testing.start();
+        const exit = yield* Effect.exit(body(runtime));
+        yield* runtime.stop;
+        return yield* exit;
+      }),
+      TestClock.layer()
+    )
+  );
+
+const current = { _tag: "Current" } as const;
+const staleAt = (at: number) => ({ _tag: "Stale", staleAt: at }) as const;
+
+/**
+ * A node whose acquire answers 0 and whose refresh counts up, under `resultValidity`; its refresh
+ * fails while `failing` is set.
+ */
+const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "static" }>) => {
+  const log: { refreshes: number; failing: boolean; gate?: Deferred.Deferred<void> } = {
+    refreshes: 0,
+    failing: false,
+  };
+  class Counter extends Frond.Node(
+    {
+      name: "Counter",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<{ fetched: number }>(),
+      resultValidity,
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed({ fetched: 0 });
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        mutate: Frond.Operation(
+          function* (ctx) {
+            yield* ctx.validity.invalidate;
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+        // Writes the fresh value the server answered, as a body does when it has the new shape.
+        save: Frond.Operation(
+          function* (ctx, then: "succeed" | "fail" | "invalidate" | "wait") {
+            ctx.result.fetched = -1;
+            yield* ctx.validity.confirm;
+            if (then === "fail") {
+              return yield* Effect.fail("save failed" as const);
+            }
+            if (then === "invalidate") {
+              yield* ctx.validity.invalidate;
+            } else if (then === "wait" && log.gate !== undefined) {
+              yield* Deferred.await(log.gate);
+            }
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+      refresh: Frond.Refresh(
+        function* (ctx) {
+          log.refreshes += 1;
+          if (log.failing) {
+            return yield* Effect.fail("refresh failed" as const);
+          }
+          ctx.result.fetched = log.refreshes;
+          yield* Effect.void;
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  return { Counter, log };
+};
+
+describe("a static node", () => {
+  class Plain extends Frond.Node(
+    {
+      name: "Plain",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<number>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed(1);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  test("is Current, and offers no invalidate", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const plain = runtime.handle(Plain);
+        expect(readyResult(peek(runtime.realm, plain.validity.state))).toEqual(current);
+        yield* plain.read;
+        expect(readyResult(peek(runtime.realm, plain.validity.state))).toEqual(current);
+        // @ts-expect-error a static node's handle has no invalidate
+        expect(plain.validity.invalidate).toBeUndefined();
+      })
+    ));
+
+  test("offers no invalidate through a node class whose policy is not known", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        // A helper over any node with a number result may be handed a static one.
+        const markOf = (node: Frond.NodeClass<number, Frond.NodeConstructionFailed>) =>
+          // @ts-expect-error only a node known not to be static offers invalidate
+          runtime.handle(node).validity.invalidate;
+        expect(markOf(Plain)).toBeUndefined();
+        yield* Effect.void;
+      })
+    ));
+});
+
+describe("a manual node", () => {
+  test("marked stale while nobody watches it refreshes once, at its next read", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* TestClock.adjust("3 seconds");
+        yield* counter.validity.invalidate;
+        yield* turns;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(staleAt(3000));
+        expect(log.refreshes).toBe(0);
+        expect(runtime.inspect().map((entry) => entry.validity)).toEqual([staleAt(3000)]);
+
+        // The read answers the value held, without waiting, and starts one refresh.
+        const value = (yield* counter.read).result;
+        expect(value.fetched).toBe(0);
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        expect(peek(runtime.realm, counter.landedAt)).toBe(3000);
+        expect((yield* counter.read).result.fetched).toBe(1);
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+      })
+    ));
+
+  test("marked stale while watched refreshes at once", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        yield* counter.validity.invalidate;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        unwatch();
+      })
+    ));
+
+  /** A manual node whose first refresh waits on `gate`. */
+  const gatedOf = (gate: Deferred.Deferred<void>) => {
+    const log = { refreshes: 0 };
+    class Counter extends Frond.Node(
+      {
+        name: "Counter",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<{ fetched: number }>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed({ fetched: 0 });
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            log.refreshes += 1;
+            const seen = log.refreshes;
+            if (seen === 1) {
+              yield* Deferred.await(gate);
+            }
+            ctx.result.fetched = seen;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    return { Counter, log };
+  };
+
+  test("marked stale while watched during a refresh already running, refreshes again after it", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const { Counter, log } = gatedOf(gate);
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        yield* Effect.forkChild(counter.refresh());
+        yield* turns;
+        // The data changed after the running refresh fetched.
+        yield* counter.validity.invalidate;
+        yield* Deferred.succeed(gate, undefined);
+        yield* turns;
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        unwatch();
+      })
+    ));
+
+  test("marked stale during a refresh already running, stays stale until the next read", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const { Counter, log } = gatedOf(gate);
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* Effect.forkChild(counter.refresh());
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* Deferred.succeed(gate, undefined);
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+
+  test("marked stale while nobody watches, refreshes once a watcher arrives", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        unwatch();
+      })
+    ));
+
+  test("a failed stale refresh holds until the next invalidate", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        log.failing = true;
+        yield* counter.validity.invalidate;
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(peek(runtime.realm, counter.refreshState)._tag).toBe("Failed");
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+
+        // Further reads answer the value held and start nothing.
+        yield* counter.read;
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+
+        log.failing = false;
+        yield* counter.validity.invalidate;
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+
+  test("a refresh the app calls makes it Current", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        yield* counter.refresh();
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+
+  test("an operation marks its own node stale through ctx.validity", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.operations.mutate();
+        yield* turns;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+      })
+    ));
+
+  test("an operation that marks its node current makes a stale value Current as it lands", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        yield* counter.operations.save("succeed");
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+      })
+    ));
+
+  test("an operation that marks its node current and then fails leaves it stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        yield* Effect.exit(counter.operations.save("fail"));
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+      })
+    ));
+
+  test("an operation's staged writes and its confirm land in one update", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        class Price extends Frond.Node(
+          {
+            name: "Price",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<{ amount: Box<number> }>(),
+            resultValidity: { policy: "manual" },
+          },
+          {
+            acquire: Frond.Acquire(
+              function* (ctx) {
+                return yield* Effect.succeed({ amount: Box.make(ctx.realm, 1) });
+              },
+              { timeout: "unbounded" }
+            ),
+            operations: {
+              set: Frond.Operation(
+                function* (ctx, amount: number) {
+                  ctx.update((_read, write) => {
+                    write(ctx.result.amount, amount);
+                  });
+                  yield* ctx.validity.confirm;
+                  if (amount < 0) {
+                    return yield* Effect.fail("negative" as const);
+                  }
+                },
+                { timeout: "unbounded", admission: "queue" }
+              ),
+            },
+            refresh: Frond.Refresh(
+              function* () {
+                yield* Effect.void;
+              },
+              { timeout: "unbounded" }
+            ),
+          }
+        ) {}
+        const price = runtime.handle(Price);
+        const { amount } = (yield* price.read).result;
+        yield* price.validity.invalidate;
+        const seen: Array<string> = [];
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => `${read(amount)} ${read(price.validity.state)._tag}`,
+          (both) => {
+            seen.push(both);
+          }
+        );
+        yield* Effect.exit(price.operations.set(-1));
+        expect(peek(runtime.realm, amount)).toBe(1);
+        expect(readyResult(peek(runtime.realm, price.validity.state))._tag).toBe("Stale");
+        yield* price.operations.set(2);
+        expect(seen).toEqual(["2 Current"]);
+        unwatch();
+      })
+    ));
+
+  test("an operation's later invalidate undoes its confirm", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.operations.save("invalidate");
+        yield* turns;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+      })
+    ));
+
+  test("a mark from elsewhere after an operation marked its node current keeps it stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const gate = yield* Deferred.make<void>();
+        log.gate = gate;
+        const saving = yield* Effect.forkChild(counter.operations.save("wait"));
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(saving);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+      })
+    ));
+
+  test("a dependent's operation marks its dependency stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        class Basket extends Frond.Node(
+          {
+            name: "Basket",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<string>(),
+            dependencies: () => ({ counter: Frond.Dependency.on(Counter) }),
+          },
+          {
+            acquire: Frond.Acquire(
+              function* () {
+                return yield* Effect.succeed("basket");
+              },
+              { timeout: "unbounded" }
+            ),
+            operations: {
+              checkout: Frond.Operation(
+                function* (ctx) {
+                  yield* ctx.dependencies.counter.validity.invalidate;
+                },
+                { timeout: "unbounded", admission: "queue" }
+              ),
+            },
+          }
+        ) {}
+        const basket = runtime.handle(Basket);
+        const counter = runtime.handle(Counter);
+        yield* basket.read;
+        yield* basket.operations.checkout();
+        yield* turns;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+        // A dependent's acquire is a read too.
+        yield* basket.evict;
+        yield* basket.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+
+  test("an evicted node's next incarnation starts Current", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        yield* counter.evict;
+        yield* turns;
+        yield* counter.read;
+        yield* turns;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        expect(log.refreshes).toBe(0);
+      })
+    ));
+});
+
+describe("a time-bound node", () => {
+  test("turns stale at a read once staleAfter has passed since it landed", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "timeBound", staleAfter: "1 minute" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* TestClock.adjust("59 seconds");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+
+        yield* TestClock.adjust("1 second");
+        // No timer: nothing changes until a read notices.
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        expect((yield* counter.read).result.fetched).toBe(0);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(staleAt(60_000));
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        expect(peek(runtime.realm, counter.landedAt)).toBe(60_000);
+      })
+    ));
+
+  test("an operation that marks it current restarts staleAfter from then", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "timeBound", staleAfter: "1 minute" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* TestClock.adjust("50 seconds");
+        yield* counter.operations.save("succeed");
+        yield* TestClock.adjust("30 seconds");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        yield* TestClock.adjust("30 seconds");
+        yield* counter.read;
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(staleAt(110_000));
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+      })
+    ));
+
+  test("a failed stale refresh holds for staleAfter from its failure", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "timeBound", staleAfter: "1 minute" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        log.failing = true;
+        yield* TestClock.adjust("1 minute");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+
+        yield* TestClock.adjust("59 seconds");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+
+        log.failing = false;
+        yield* TestClock.adjust("1 second");
+        yield* counter.read;
+        yield* turns;
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+});
+
+describe("declaring a policy", () => {
+  test("a manual or time-bound node without a refresh is refused", () => {
+    expect(
+      () =>
+        class Bare extends Frond.Node(
+          {
+            name: "Bare",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<unknown>(),
+            resultValidity: { policy: "manual" },
+          },
+          // @ts-expect-error a manual node declares a refresh
+          {
+            acquire: Frond.Acquire(
+              function* () {
+                return yield* Effect.succeed(1);
+              },
+              { timeout: "unbounded" }
+            ),
+          }
+        ) {}
+    ).toThrow(TypeError);
+  });
+
+  test("a time-bound node with a staleAfter that is not a positive finite duration is refused", () => {
+    expect(
+      () =>
+        class Never extends Frond.Node(
+          {
+            name: "Never",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<{ fetched: number }>(),
+            resultValidity: { policy: "timeBound", staleAfter: "0 millis" },
+          },
+          {
+            acquire: Frond.Acquire(
+              function* () {
+                return yield* Effect.succeed({ fetched: 0 });
+              },
+              { timeout: "unbounded" }
+            ),
+            refresh: Frond.Refresh(
+              function* () {
+                yield* Effect.void;
+              },
+              { timeout: "unbounded" }
+            ),
+          }
+        ) {}
+    ).toThrow(RangeError);
+  });
+});
+
+// A quote at price 1, marked stale, whose `replace` stages the price and marks it current, then
+// waits; replacing with 3 fails.
+const quoteFixture = async () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  let writes = 0;
+  class Quote extends Frond.Node(
+    {
+      name: "Quote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<{ price: Box<number> }>(),
+      resultValidity: { policy: "manual" },
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed({ price: Box.make(ctx.realm, 1) });
+        },
+        { timeout: "unbounded" }
+      ),
+      refresh: Frond.Refresh(
+        function* () {
+          yield* Effect.void;
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        replace: Frond.Operation(
+          function* (ctx, price: number) {
+            if (price === 3) {
+              return yield* Effect.fail("offline" as const);
+            }
+            writes += 1;
+            ctx.update((_read, write) => {
+              write(ctx.result.price, price);
+            });
+            yield* ctx.validity.confirm;
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+          },
+          { admission: "latest", timeout: "unbounded" }
+        ),
+      },
+    }
+  ) {}
+  const runtime = await Effect.runPromise(Testing.start());
+  const quote = runtime.handle(Quote);
+  const value = (await Effect.runPromise(quote.read)).result;
+  await Effect.runPromise(quote.validity.invalidate);
+  const snapshot = () =>
+    Realm.untracked(runtime.realm, (read) => [read(value.price), read(quote.validity.state)._tag]);
+  return { runtime, quote, entered, release, snapshot, writes: () => writes };
+};
+
+describe("a call that lost its right to commit", () => {
+  test("whose only caller left lands neither its write nor its freshness", async () => {
+    const { runtime, quote, entered, release, snapshot } = await quoteFixture();
+    const controller = new AbortController();
+    const call = Frond.runEffect(quote.operations.replace(2), { signal: controller.signal });
+    await Effect.runPromise(Deferred.await(entered));
+    controller.abort();
+    Effect.runSync(Deferred.succeed(release, undefined));
+    expect(await call).toMatchObject({ _tag: "Interrupted", reason: "Aborted" });
+    await Effect.runPromise(runtime.awaitEvent((event) => event._tag === "CallEnded"));
+    await Frond.runEffect(quote.operations.replace(3));
+
+    expect(snapshot()).toEqual([1, "Stale"]);
+    await Effect.runPromise(runtime.stop);
+  });
+
+  test("that a newer call superseded cannot mark the old value current", async () => {
+    const { runtime, quote, entered, release, snapshot } = await quoteFixture();
+    const first = Frond.runEffect(quote.operations.replace(2));
+    await Effect.runPromise(Deferred.await(entered));
+    const second = Frond.runEffect(quote.operations.replace(3));
+    Effect.runSync(Deferred.succeed(release, undefined));
+    expect(await first).toMatchObject({ _tag: "Interrupted", reason: "Superseded" });
+    expect(await second).toMatchObject({ _tag: "Failure" });
+
+    expect(snapshot()).toEqual([1, "Stale"]);
+    await Effect.runPromise(runtime.stop);
+  });
+
+  test("keeps it while a joiner still waits, and its body runs once", async () => {
+    const { runtime, quote, entered, release, snapshot, writes } = await quoteFixture();
+    const controller = new AbortController();
+    const first = Frond.runEffect(quote.operations.replace(2), { signal: controller.signal });
+    await Effect.runPromise(Deferred.await(entered));
+    const second = Frond.runEffect(quote.operations.replace(2));
+    controller.abort();
+    Effect.runSync(Deferred.succeed(release, undefined));
+    expect(await first).toMatchObject({ _tag: "Interrupted", reason: "Aborted" });
+    expect(await second).toMatchObject({ _tag: "Success" });
+
+    expect(writes()).toBe(1);
+    expect(snapshot()).toEqual([2, "Current"]);
+    await Effect.runPromise(runtime.stop);
+  });
+});
+
+describe("a refresh whose only caller left", () => {
+  const feedFixture = async (fails: boolean) => {
+    const entered = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    let refreshes = 0;
+    class Feed extends Frond.Node(
+      {
+        name: "Feed",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<{ items: Box<number> }>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed({ items: Box.make(ctx.realm, 0) });
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            refreshes += 1;
+            if (refreshes === 1) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+            if (fails) {
+              return yield* Effect.fail("offline" as const);
+            }
+            ctx.update((_read, write) => {
+              write(ctx.result.items, refreshes);
+            });
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const runtime = await Effect.runPromise(Testing.start());
+    const feed = runtime.handle(Feed);
+    const value = (await Effect.runPromise(feed.read)).result;
+    await Effect.runPromise(feed.validity.invalidate);
+    const controller = new AbortController();
+    const call = Frond.runEffect(feed.refresh(), { signal: controller.signal });
+    await Effect.runPromise(Deferred.await(entered));
+    return { runtime, feed, value, controller, release, call, refreshes: () => refreshes };
+  };
+
+  test("still lands for the reads that found the value stale while it ran", async () => {
+    const { runtime, feed, value, controller, release, call } = await feedFixture(false);
+    await Effect.runPromise(feed.read);
+    controller.abort();
+    Effect.runSync(Deferred.succeed(release, undefined));
+    await call;
+    await Effect.runPromise(Effect.sleep("20 millis"));
+
+    const seen = Realm.untracked(runtime.realm, (read) => [
+      read(value.items),
+      read(feed.validity.state)._tag,
+    ]);
+    expect(seen).toEqual([1, "Current"]);
+    await Effect.runPromise(runtime.stop);
+  });
+
+  test("and failed holds, so the next read fetches nothing", async () => {
+    const { runtime, feed, controller, release, call, refreshes } = await feedFixture(true);
+    controller.abort();
+    Effect.runSync(Deferred.succeed(release, undefined));
+    await call;
+    await Effect.runPromise(Effect.sleep("20 millis"));
+    await Effect.runPromise(feed.read);
+    await Effect.runPromise(Effect.sleep("20 millis"));
+
+    expect(refreshes()).toBe(1);
+    await Effect.runPromise(runtime.stop);
+  });
+});
+
+describe("a time-bound value's staleAfter", () => {
+  test("counts from the clock, however many landings share one millisecond", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        class Rate extends Frond.Node(
+          {
+            name: "Rate",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<{ value: Box<number> }>(),
+            resultValidity: { policy: "timeBound", staleAfter: 1000 },
+          },
+          {
+            acquire: Frond.Acquire(
+              function* (ctx) {
+                return yield* Effect.succeed({ value: Box.make(ctx.realm, 0) });
+              },
+              { timeout: "unbounded" }
+            ),
+            refresh: Frond.Refresh(
+              function* () {
+                yield* Effect.void;
+              },
+              { timeout: "unbounded" }
+            ),
+          }
+        ) {}
+        const rate = runtime.handle(Rate);
+        yield* rate.read;
+        for (let landing = 0; landing < 100; landing += 1) {
+          yield* rate.refresh();
+        }
+        // Each landing still moves `landedAt`, so its watchers see every one.
+        expect(peek(runtime.realm, rate.landedAt)).toBe(100);
+        yield* TestClock.adjust("1000 millis");
+        yield* rate.read;
+        yield* Effect.yieldNow;
+
+        expect(readyResult(peek(runtime.realm, rate.validity.state))).toEqual(staleAt(1000));
+      })
+    ));
+});
+
+describe("each validity transition", () => {
+  // The validity events collected so far, as the transition and what made it.
+  const changes = (runtime: TestRuntime) =>
+    runtime.collected.flatMap((event) =>
+      event._tag === "ValidityChanged" ? [`${event.validity} by ${event.by}`] : []
+    );
+
+  test("is an event: invalidate, a refresh landing, and an operation's confirm", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        // A second invalidate of a stale value moves nothing.
+        yield* counter.validity.invalidate;
+        yield* counter.read;
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* counter.operations.save("succeed");
+        yield* turns;
+        expect(changes(runtime)).toEqual([
+          "Stale by invalidate",
+          "Current by refresh",
+          "Stale by invalidate",
+          "Current by confirm",
+        ]);
+        const [event] = runtime.collected.filter((each) => each._tag === "ValidityChanged");
+        expect(event).toMatchObject({ node: "Counter", identity: "", incarnation: 1 });
+      })
+    ));
+
+  test("is an event when staleAfter passes, noticed by a read, and an acquire lands none", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter } = counterOf({ policy: "timeBound", staleAfter: "1 minute" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* TestClock.adjust("1 minute");
+        yield* counter.read;
+        yield* turns;
+        expect(changes(runtime)).toEqual(["Stale by staleAfter", "Current by refresh"]);
+      })
+    ));
+
+  test("is none for a confirm that an invalidate made during its call keeps stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        log.gate = Deferred.makeUnsafe<void>();
+        const saving = yield* Effect.forkChild(counter.operations.save("wait"), {
+          startImmediately: true,
+        });
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* Deferred.succeed(log.gate, undefined);
+        yield* Fiber.join(saving);
+        yield* turns;
+        // The call confirmed before the invalidate, so the later mark keeps the value stale.
+        expect(changes(runtime)).toEqual(["Stale by invalidate"]);
+      })
+    ));
+});

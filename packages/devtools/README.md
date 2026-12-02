@@ -1,155 +1,91 @@
 # @frondruntime/devtools
 
-Client half of the Frond devtools hub. One call attaches a runtime to a local hub, which streams its events in and can ask it what the graph looks like right now — both readable by a coding agent over MCP.
+The app's side of headless Frond devtools. An app attaches a running runtime to a devtools hub:
+the attachment dials the hub over a WebSocket, streams the runtime's events to it, and answers
+its snapshot requests with `runtime.inspect()`. The hub, a separate process, serves what it
+receives to tools. Nothing attaches by itself: there is no environment check and no auto-attach.
 
-## Install
-
-```sh
-bun add -d @frondruntime/devtools
+```bash
+bun add @frondruntime/devtools@next
 ```
 
-A dev dependency, not a runtime one. The intended shape is a call that only exists in development builds — see [Guarding it](#guarding-it) below.
-
-An ordinary dual-entry ESM library: `.` for the attach client and `./node` for filesystem discovery, both shipped built, installable with any package manager and runnable on Node, Bun, a browser bundle, or React Native. The Bun requirement belongs to the hub daemon, not to this half — see [The hub](#the-hub).
-
-`@frondruntime/core` and `effect` are peers. There are no runtime dependencies.
-
-## Attach
+1.0 is in alpha under npm's `next` tag; `@frondruntime/core`, `@frondruntime/sorus`, and `effect`
+are peer dependencies.
 
 ```ts
-import { attachDevtools } from "@frondruntime/devtools";
+import { ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED, Protocol } from "@frondruntime/devtools";
 
-const detach = attachDevtools({ runtime, name: "my-app" });
-```
-
-That is the whole configuration surface for the common case. With no `url`, it dials the hub's default address; with no `platform`, it guesses one from the environment. The returned function detaches.
-
-Attaching never throws and never rejects. If no hub is listening it retries quietly every two seconds, so the call is safe to make before the hub starts, after it stops, and across restarts of either side. Pass `onError` if you want to see why it is not connecting.
-
-"Forever" has one exception. A hub that *refuses* the attachment — today, only a protocol version mismatch — is answering a question about this build, and every retry would ask it again and get the same answer. So a refusal stops the loop and says so out loud, once, on the console. Supplying `onError` takes ownership of reporting it and silences that fallback. The alternative is what this used to do: redial every two seconds, silently, for the whole life of a process that was never going to attach.
-
-## What gets sent
-
-The event stream, and — when the hub asks — a snapshot of the graph as it stands, which is what backs the hub's `frond_read_state` tool. Both go through the same encoder, so a node that is failing in a snapshot and the event that failed it read identically.
-
-Values in either are redacted by default. `attachDevtools` declares a **ceiling** and the hub asks for a policy; the lesser of the two wins, and the ceiling defaults to `"shape"`:
-
-| Policy    | What a value looks like on the wire                                                        |
-| --------- | ------------------------------------------------------------------------------------------ |
-| `"none"`  | The literal `"withheld"`, in place of every value                                            |
-| `"shape"` | A one-line descriptor: `{id,name,total}`, `Wired{_tag,run}`, `string[42]`, `Map(3)`           |
-| `"full"`  | The value itself, bounded by depth, string length, entry count, and per-record value count    |
-
-```ts
-attachDevtools({ runtime, name: "my-app", values: "full" });
-```
-
-Opt into `"full"` per app, deliberately. The runtimes worth debugging are the ones holding tokens and account state, and a default that ships values is a default that ships them the first time someone forgets. The hub always asks for `"full"` — once for the event stream when the attachment is accepted, and again on every state read — so the ceiling is the only thing standing between a reader and the data. That is the intended arrangement rather than a gap in it: the decision to put real values on a socket belongs to the app that owns them, not to the tool reading them.
-
-`"none"` is its own encoder rather than a stricter `"shape"`, because a key list is itself a description of app data — an app that said it would send none should not be sending the key names of every node in a graph snapshot.
-
-What every policy still sends is how a record is addressed: its tag, its `nodeIds`, and — on a signal — its channel and event name. Those are the filters `frond_read_events` takes, so withholding them would leave a feed that cannot be narrowed to the thing you are looking for, and they are authored as constants beside the publishing code rather than derived from data. The payload is the value, and at `"none"` the payload is what goes.
-
-At `"shape"` the descriptors are strings rather than JSON objects, because this feed is read by an agent through MCP and a node result rendered as forty lines of pretty-printed JSON that contain no data is worse than one rendered as `{id,name}`. Numbers, booleans, and strings up to 256 characters still cross verbatim: in a runtime event those are ids, tags, timestamps, and flags, which is the entire signal. Anything structured is a descriptor, because a node result or an action input is always an object or an array. A class instance gives up only its type — `AccountModel{?}` — and `_tag` is the one nested field that survives, since a failure feed that says `{_tag,nodeId}` instead of `GraphNodeAcquireFailed` is not worth reading.
-
-Every bound at `"full"` announces itself in the output: `{"_": "elided", "by": "depth"}` — or `"budget"`, or `"entries"` — where the walk stopped, and a `{"_": "string"}` descriptor carrying `length` and `head` where a string was cut. A cap a reader cannot see is worse than a low one, because it turns "there was more" into "that was all". Markers stay objects under a `_` key at this policy, where the values around them are real data and a marker has to remain distinguishable from one.
-
-### Failures
-
-Failures are not values, and the policy table above only half applies to them. A failure crosses as its **chain of causes**, outermost first, because the outermost link is rarely the one worth reading — Frond wraps failures as it unwinds, and a `RefreshFailed` around an `AcquireFailed` around the thing your driver actually threw has an empty message of its own.
-
-```json
-{
-  "_": "error",
-  "message": "upstream orders unavailable in eu-west (503)",
-  "causes": [
-    { "index": 0, "tag": "AcquireFailed", "nodeId": "feed:v1:…", "nodeTag": "feed" },
-    { "index": 1, "tag": "DriverPromiseFailed", "operation": "acquire" },
-    { "index": 2, "name": "Error", "message": "upstream orders unavailable in eu-west (503)" }
-  ]
-}
-```
-
-`message` is the deepest one that says anything — a hoisted field, not a summary. Each frame carries what the failure named: `tag`, `nodeId`, `operation`, `dependency`, `path`.
-
-Messages cross at every policy including `"none"`, on the grounds that an app that has turned values off still wants to know what is failing. Two things are `"full"`-only: each frame's `stack`, and `fields` — the error's own payload, the `status` and `endpoint` and request id that a chain cannot name in advance.
-
-To drop records entirely rather than redact them, filter:
-
-```ts
-attachDevtools({
-  runtime,
-  name: "my-app",
-  include: (record) => !record.nodeIds.some((id) => id.startsWith("auth/")),
+const attachment = ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
+  url: Protocol.defaultAttachUrl,
+  name: "chat",
+  realm,
 });
+// later
+await attachment.close();
 ```
 
-## Guarding it
+To send the runtime's failure reports and log lines too, make a tap before the runtime starts,
+start the runtime with `tap.reporter` in its reporters and `tap.logger` among its loggers, and
+pass `tap` to the attachment; `@frondruntime/hub`'s README shows it. A tap keeps up to `capacity`
+(1024) reports and lines until an attachment sends them.
 
-```ts
-if (import.meta.env.DEV) {
-  attachDevtools({ runtime, name: "my-app" });
-}
-```
+`ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, options)` is the same attachment as an Effect that runs until interrupted; it
+needs `Socket.WebSocketConstructor` from `effect/socket` and a `Scope`.
 
-The attach socket is unauthenticated by design — it only carries data *into* the hub, so an uninvited caller achieves nothing worse than junk in a dashboard. But the hub it dials is a plain loopback port with no notion of who is on the other end, so shipping a call to it in a production build points real user state at whatever answers. Guard it.
+No failure reaches the app: a refused dial, a malformed url, or a hub that closes leads to another
+dial after `reconnectDelay`, until `close`, and nothing is thrown, rejected, or logged. Each dial in
+a row that never opened doubles the wait, up to 16 times `reconnectDelay`, since the browser prints
+a console line for every refused WebSocket; a connection that opens resets it. Only an
+option out of range throws a `RangeError`, at once. Once the runtime stops, the attachment stays
+and answers each snapshot request with no entries, until closed.
 
-A snapshot reads its `sequence` from the events the runtime keeps. A runtime created with `eventBufferSize: 0`, as production builds usually are, keeps none, so its snapshots carry no `sequence`. If you do attach in such a build, give it a nonzero size.
+## Options
 
-## Platforms
+| Option | Default | Means |
+| --- | --- | --- |
+| `url` | required | The hub's url; `Protocol.defaultAttachUrl` is `ws://127.0.0.1:17391/attach`. |
+| `name` | `"frond"` | The name sent in `Hello`, so the hub can tell runtimes apart. |
+| `realm` | none | The runtime's realm, which a Sorus box in a value is read in; without it a box crosses as `{ _tag: "EncodedBox" }`. |
+| `backlogCapacity` | `1024` | How many events wait for a connection before the oldest is dropped. |
+| `reconnectDelay` | `"2 seconds"` | How long to wait after a connection ends before dialing again; doubled after each refused dial, up to 16 times. |
+| `depthLimit` | `32` | How deep a snapshot's values are walked. |
+| `values` | `"full"` | The most of the app's values a snapshot answers with, whatever the hub asks; see below. |
+| `sorus` | none | `{ shape }`, the app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and models in plain objects and arrays, read in `realm`. |
+| `actions` | none | `{ nodes }`, the node classes a hub may act on through its write tools; without it every action is refused. |
+| `tap` | none | The tap the runtime was started with, whose reports and log lines are sent beside the events. |
 
-The main entry imports nothing from `node:`. The transport is a global `WebSocket` carrying ndjson, so the same build attaches from a browser, from Bun, from Node, and from React Native.
+## Values cross bare
 
-### React Native
+A snapshot carries the app's values as they are: keys, params, values, failures, and defects, each
+encoded to JSON-safe data by `encode`. The one exception is `Frond.Sensitive`, which crosses as
+`"<redacted>"` and is never unsealed. Anything else a value holds reaches the hub and every tool
+it serves, so attach in a local build only.
 
-Nothing to install: this package uses no global beyond `WebSocket`, so there is no `crypto` polyfill to add and no Node shim to configure.
+## Value policy
 
-What does differ is the address. **The default is loopback, and loopback means something different on each target.**
+`values` is the app's ceiling: a hub may ask for a policy with each snapshot request, and the app
+answers with the lesser of the request and the ceiling, decided in one place, `policy.ts`. `full`,
+every value as `encode` writes it, is the only policy so far; a policy that says less, such as
+the shapes 0.7 sent, joins it there later.
 
-| Target                     | What to do                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------ |
-| iOS Simulator              | Nothing. It shares the host's network stack, so `ws://127.0.0.1:17391/attach` is the hub.     |
-| Android emulator           | `adb reverse tcp:17391 tcp:17391` on the host, then the default URL works unchanged.          |
-| Android emulator, no `adb` | Start the hub with `--host 0.0.0.0` and pass `url: "ws://10.0.2.2:17391/attach"`.             |
-| Physical device            | Start the hub with `--host 0.0.0.0` and pass `url: "ws://<host-lan-ip>:17391/attach"`.        |
+## Protocol
 
-`adb reverse` is the better of the two Android options: it tunnels the port to the emulator over the existing debug bridge, so the hub stays on loopback and the app keeps the default URL. `10.0.2.2` is the emulator's alias for the host, and reaching it means the hub has to be listening on every interface.
+JSON text frames, one message each, told apart by `_tag`, exported as the `Protocol` namespace:
 
-**`--host 0.0.0.0` puts an unauthenticated socket on your local network.** The hub has no notion of who is on the other end, in either direction: anything that can reach the port can push records into the dashboard an agent then reads, and can ask attached apps for graph snapshots up to whatever ceiling they declared. On a trusted network, for a development build, that is the trade; do not leave it bound that way, and do not do it at all with an app whose ceiling is `"full"`.
+- `Hello { version: 1, name, runtimeId, values, actions }`: the attachment's first message on
+  each connection, with the runtime's id, the app's value ceiling, and the names of the node
+  classes it offered to act on.
+- `Event { event, dropped }`: one runtime event as the runtime emitted it, and how many events
+  were lost since the one sent before it.
+- `Reported { report, dropped }` and `Logged { log, dropped }`: one failure report or log line of
+  the tap, and how many of the tap's were lost since the one sent before it.
+- `SnapshotAnswer { requestId, entries }`: the encoded inspection, one entry per instance.
+- `SorusRequest { requestId }` and `SorusAnswer { requestId, declared, snapshot }`: whether the
+  app declared a Sorus shape, and its snapshot now, encoded; `null` when the app declared none.
+- `ActionRequest { requestId, action }` and `ActionAnswer { requestId, outcome }`: an evict,
+  retry, mark, refresh or call on one instance, and how it ended.
+- `SnapshotRequest { requestId, values? }`: sent by the hub; answered once with the same
+  `requestId`, at `values` or the ceiling, whichever says less.
 
-### Testing
-
-Attaching from a Jest suite reaches Effect's RPC layer, which pulls in `msgpackr` — an ESM-only package that Jest's default CJS transform cannot load, and one this package does not choose: it is a dependency of `effect` itself, so no serialization setting here avoids it. Either run the suite as ESM, or let Jest transform it:
-
-```js
-// jest.config.js
-transformIgnorePatterns: ["node_modules/(?!(msgpackr|msgpackr-extract)/)"];
-```
-
-The narrower fix is not to attach in tests at all. `attachDevtools` exists to watch a process you are working on by hand; a test run has no hub to dial and nothing to watch.
-
-Filesystem discovery lives behind its own export, so a browser bundler never has to resolve it:
-
-```ts
-import { readHubLock } from "@frondruntime/devtools/node";
-
-const lock = readHubLock(); // undefined when no hub is running
-```
-
-`readHubLock` walks up from the working directory looking for `.frond/hub-<port>.json`, which a running hub writes and removes on exit. Useful for scripts that should do nothing when the hub is down.
-
-## The hub
-
-The other half is `@frondruntime/hub`, a local daemon that holds the event history, asks attached apps for graph snapshots, and serves both to a coding agent over MCP:
-
-```sh
-bunx @frondruntime/hub
-```
-
-That daemon ships as TypeScript source and renders with Ink, so it needs Bun — `npx` cannot run it. Nothing about that reaches this package: the attach client is built ESM and runs wherever the app does. See its [README](../../apps/hub/README.md).
-
-The two halves must agree on `HUB_PROTOCOL_VERSION` exactly, with no capability negotiation, because a partial mismatch presents as "the runtime stopped emitting" rather than as an error. A hub that sees a version it does not recognize refuses the attachment in one line naming both numbers and which side is behind, and this side stops retrying and prints it.
-
-## AI use
-
-Frond is AI-assisted (mainly Claude and Codex), iterated over months rather than one-shot generated. Full note: https://frondruntime.dev/ai-use
+A frame that does not decode is ignored. `Protocol.defaultPort` is `17391` and
+`Protocol.attachPath` is `/attach`.

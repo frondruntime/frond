@@ -1,0 +1,143 @@
+# Params and refresh
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/nodes/refresh.md.
+
+Sections: Example, Rules, Answers, See also.
+
+## Example
+
+`Directory` is a room directory filtered by a `filter` param. `params` supplies the first params. `refresh` fetches again with params a caller hands it and writes the rooms into the box the acquire made, so the instance and its result stay the same.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+
+class Directory extends Frond.Node(
+  {
+    name: "Directory",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
+    params: () => ({ filter: "all" }),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const rooms = yield* search(context.params.filter);
+        return { $rooms: Box.make(context.realm, rooms) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const rooms = yield* search(context.params.filter);
+        // Lands with the new params, into the box the acquire made.
+        context.update((_read, write) => write(context.result.$rooms, rooms));
+      },
+      { timeout: "5 seconds" }
+    ),
+  }
+) {}
+```
+
+The test refreshes with another filter, then with an empty one that fails.
+
+```ts
+import { expect, test } from "bun:test";
+import { Testing } from "@frondruntime/core/testing";
+import { Realm, Source } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { Directory } from "./refresh";
+
+test("a refresh writes the rooms and lands its params, and a failed one changes neither", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const runtime = yield* Testing.start();
+
+      try {
+        const directory = runtime.handle(Directory);
+        const paramsOf = () => Realm.untracked(runtime.realm, (read) => read(directory.params));
+        const original = yield* directory.read;
+        expect(Source.peek(original.result.$rooms)).toEqual(["lobby", "garden", "library"]);
+
+        yield* directory.refresh({ filter: "li" });
+        expect(Source.peek(original.result.$rooms)).toEqual(["library"]);
+        expect(paramsOf()).toEqual({ filter: "li" });
+        expect(yield* directory.read).toBe(original);
+
+        expect(yield* Effect.flip(directory.refresh({ filter: "" }))).toEqual({
+          _tag: "Failed",
+          failure: "filter must not be empty",
+        });
+        expect(Source.peek(original.result.$rooms)).toEqual(["library"]);
+        expect(paramsOf()).toEqual({ filter: "li" });
+      } finally {
+        yield* runtime.stop;
+      }
+    })
+  ));
+```
+
+A screen reads `Directory` with `Frond.Params.keep`, starts its field from `handle.params`, refreshes on each change, and shows a failed refresh from `handle.refreshState`.
+
+```tsx
+import { Frond } from "@frondruntime/core";
+import { useHandle, useNode } from "@frondruntime/react";
+import { useValue } from "@frondruntime/sorus-react";
+import { Directory } from "./refresh";
+
+// The filter lives in the node's params, so every screen that reads `Directory` shares one. The
+// field starts from the landed params; each change aims a refresh at new ones, and the latest wins.
+export function DirectoryScreen() {
+  const directory = useNode(Directory, Frond.Key.none, Frond.Params.keep);
+  const handle = useHandle(Directory);
+  const rooms = useValue(directory.result.$rooms);
+  const params = useValue(handle.params);
+  const refreshing = useValue(handle.refreshState);
+  return (
+    <section>
+      <input
+        aria-label="Filter rooms"
+        defaultValue={params.filter}
+        onChange={(event) => void Frond.runEffect(handle.refresh({ filter: event.target.value }))}
+      />
+      {refreshing._tag === "Failed" ? <p>Could not filter the rooms</p> : null}
+      <ul>
+        {rooms.map((room) => (
+          <li key={room}>{room}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+```
+
+## Rules
+
+- Params are a plain object of plain data, and a refresh aims at the whole object, never a patch, so a field it omits is not carried over. Params compare by value, as a key does.
+- A value two consumers need to differ on at the same time belongs in the key, not the params: each instance has one set of params.
+- A refresh changes the value only through boxes in the result, written with `context.update`, because the result object stays for the incarnation. The writes land with the params; a refresh that fails, is interrupted, or is superseded drops both.
+- A refresh runs in the node's lane as `latest`. One aimed at the params in flight joins it; one aimed elsewhere supersedes it and interrupts its body.
+- A refresh body names its own `timeout`; the acquire's does not carry over. With no incarnation, a refresh runs the acquire under the acquire's timeout; on a failed node, only other params restart it.
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `params: (key) => P` | The node's first params, read once per instance from its key, so params a refresh landed end with the instance. A node that declares `params` declares a `refresh`. |
+| `refresh: Frond.Refresh(body, options)` | Declares how the node fetches again. The body reads `context.params`, the params it aims at. |
+| `RefreshContext` | An operation's context without `validity`, plus `update(recipe)`, which stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. |
+| `RefreshOptions` | `timeout`, required, bounds the body once the lane runs it. `failures` classifies the body's failures for reports. |
+| `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. With no params it aims at the params in flight, else the landed ones. |
+| `RefreshCall` | The type of `handle.refresh`: no argument for a node without params. Params that are not plain data, or params for a node that declares none, die with a `TypeError`. |
+| `handle.params` | A Sorus computed of the landed params, or of the params the next acquire aims at. `undefined` for a node without params. |
+| `handle.refreshState` | A Sorus computed of a `RefreshState`: `Settled`, `Running`, `Failed`, or `Defect`. A failure stays until a refresh lands or the incarnation ends. |
+| `RefreshState` | The union `handle.refreshState` holds. |
+| `Frond.Params.keep` | Passed in a hook's params position, reads the node with the params it holds and sets none. See [React](https://frondruntime.dev/docs/react/react). |
+
+## See also
+
+- [Nodes and handles](nodes.md): the key, and evict and the next read
+- [Validity](https://frondruntime.dev/docs/work/validity): a stale value starts a refresh
+- [Live work and channels](https://frondruntime.dev/docs/work/live): landed params restart the live body
+- [React](https://frondruntime.dev/docs/react/react): params and `Frond.Params.keep` in hooks

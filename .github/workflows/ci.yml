@@ -24,6 +24,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -34,34 +36,13 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Effect diagnostics
-        run: bun run effect:diagnostics
-
       - name: Test
         run: bun run test
 
       - name: Build
         run: bun run build
 
-      # The packed-tarball consumer smoke deliberately does NOT run here. It is
-      # a publish gate, and publishing is local-and-manual by design: step 5 of
-      # `bun run publish:npm` builds a clean consumer against the tarballs and
-      # refuses to publish if it fails, so no release reaches npm unsmoked.
-      # Run it on demand with `bun run verify:pack`.
-      - name: Pack core dry run
-        working-directory: packages/core
-        run: bun pm pack --dry-run
-
-      - name: Pack react dry run
-        working-directory: packages/react
-        run: bun pm pack --dry-run
-
-      - name: Pack devtools dry run
-        working-directory: packages/devtools
-        run: bun pm pack --dry-run
-
-      # The hub is the one package that ships source rather than a bundle, so
-      # its pack is the only check that its bin target is inside the tarball.
-      - name: Pack hub dry run
-        working-directory: apps/hub
-        run: bun pm pack --dry-run
+      # Packs every package, installs the tarballs outside the workspace, and
+      # typechecks and runs code against them. Run it again before publishing.
+      - name: Pack check
+        run: bun run verify:pack

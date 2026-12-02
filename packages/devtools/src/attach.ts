@@ -1,315 +1,309 @@
-import type { Runtime } from "@frondruntime/core";
-import { Clock, Effect, Layer, Option, Schema, Stream } from "effect";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+// The app's side of headless devtools: dials a hub over a WebSocket, streams the runtime's events
+// to it, and answers its snapshot requests. Nothing attaches by itself: the app calls
+// `ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED`, or runs
+// `ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED`, with the hub's url. Devtools is
+// for development only, and the name is the guard: there is no no-op build and no check of the
+// environment, so a call left in a production build reads as what it is wherever it stands.
+//
+// The attachment reads `runtime.events` once, for its whole life, into a sliding backlog, so the
+// events of a gap between connections wait there and are sent on the next one. With a tap, the
+// tap's failure reports and log lines join the same backlog as they arrive, after what the tap
+// kept before the attachment was made, and each is sent as it was taken, its `dropped` count the
+// gap in the tap's own numbers. Each connection
+// says `Hello` first, then sends the backlog's events one at a time and answers each snapshot
+// request with the runtime's inspection, encoded. An event's `dropped` count is the gap in `seq`
+// since the event sent before it: events the backlog slid out, an event taken but not sent when a
+// connection ended, and events the runtime's own queue dropped all show there alike.
+//
+// A connection ends for any reason, a refused dial, a malformed url or a hub that closed, and the
+// attachment dials again after `reconnectDelay`, until it is closed. After a dial that never
+// opened the wait doubles, up to 16 times `reconnectDelay`, until a connection opens. No failure
+// reaches the app: nothing is thrown, rejected or logged.
+//
+// With `actions`, the attachment also runs what the hub asks of the node classes the app offered
+// (`actions.ts`), each in a fiber of the attachment's own, so a connection that ends interrupts no
+// action; its answer is sent on the connection that asked, if it is still open.
+//
+// Once the runtime stopped its events end, and the attachment stays: it keeps dialing and answers
+// each snapshot request with no entries, since a stopped runtime inspects as empty, until closed.
+import type { Frond } from "@frondruntime/core";
+import { Realm } from "@frondruntime/sorus";
+import { Duration, Effect, Fiber, Option, Queue, type Scope, Stream } from "effect";
 import { Socket } from "effect/socket";
-import { encodeRecord } from "./encode.ts";
-import { type EncodePolicy, resolvePolicy } from "./policy.ts";
-import {
-  type AttachmentInfo,
-  EncodedEventRecord,
-  FrondHubRpcs,
-  HUB_PROTOCOL_VERSION,
-  type HubCommand,
-  type QueryOutcome,
-  type ValuePolicy,
-} from "./protocol.ts";
-import { encodeGraphSnapshot } from "./snapshot.ts";
+import { type AnyNodeClass, makeActions } from "./actions";
+import { defaultDepthLimit, type Encoded, type EncodeOptions, encode } from "./encoder";
+import { encodeAt, resolvePolicy } from "./policy";
+import * as Protocol from "./protocol";
+import { connect, markSentThrough, sentThrough, type Tap, type Tapped } from "./tap";
 
-/**
- * How many encoded records are held between flushes.
- *
- * When this fills, further records are counted and discarded rather than
- * buffered without bound: an attached app must never be slowed down, let alone
- * grow unboundedly, because a devtools consumer stopped reading. The count
- * travels as `droppedSince`, so the hub always knows a gap happened.
- */
-const MAX_BUFFERED_RECORDS = 4096;
+/** What an attachment is made with. */
+export interface AttachOptions {
+  /** The hub's url, always given: `Protocol.defaultAttachUrl` names the default hub's. */
+  readonly url: string;
+  /** The name the attachment says `Hello` with, so the hub can tell runtimes apart. "frond". */
+  readonly name?: string;
+  /**
+   * The runtime's realm, which a Sorus box in a value is read in. Without it a box crosses as
+   * `{ _tag: "EncodedBox" }`.
+   */
+  readonly realm?: Realm;
+  /**
+   * How many events wait for a connection before the oldest is dropped: a whole number, at least
+   * 1. The default is 1024.
+   */
+  readonly backlogCapacity?: number;
+  /**
+   * How long to wait after a connection ends before dialing again. The default is 2 seconds. Each
+   * dial in a row that never opened doubles it, up to 16 times, until a connection opens.
+   */
+  readonly reconnectDelay?: Duration.Input;
+  /**
+   * The most of the app's values a snapshot answers with, whatever the hub asks: the ceiling every
+   * `Hello` carries. `full`, the only policy so far, is the default.
+   */
+  readonly values?: Protocol.ValuePolicy;
+  /** How deep a snapshot's values are walked: a whole number, at least 0. The default is 32. */
+  readonly depthLimit?: number;
+  /**
+   * The app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and
+   * `Model.Schema` instances in plain objects and arrays. It is read untracked in `realm`, so it
+   * needs `realm` too; without either, a hub's read answers that the app declared none.
+   */
+  readonly sorus?: { readonly shape: object };
+  /**
+   * The node classes a hub may act on: evict, retry, mark stale, refresh, and call operations with
+   * input it chooses. Without it, or with no classes, every action is refused.
+   */
+  readonly actions?: { readonly nodes: ReadonlyArray<AnyNodeClass> };
+  /**
+   * The tap the runtime was started with, whose failure reports and log lines the attachment
+   * sends beside the events. Without it the hub's log holds events alone.
+   */
+  readonly tap?: Tap;
+}
 
-const FLUSH_INTERVAL = "250 millis";
+/** A running attachment. */
+export interface Attachment {
+  /**
+   * Ends the attachment and closes its socket. Resolves once it has ended, never rejects, and may
+   * be called again, answering the same promise.
+   */
+  readonly close: () => Promise<void>;
+}
 
-export type AttachOptions = {
-  readonly runtime: Runtime.Runtime;
-  readonly attachUrl: string;
-  /** Human label for the hub's list, e.g. the host app's package name. */
+/** The options with every default filled in and checked. */
+interface Settings {
   readonly name: string;
-  readonly platform: string;
-  /**
-   * The most this app will ever disclose, whatever the hub asks for.
-   *
-   * `"shape"` by default: structure, key names, lengths and types, but no
-   * values. Sending real values is a decision worth making per app rather than
-   * inheriting — the runtimes worth debugging are the ones holding tokens and
-   * account state, and a default that ships them is a default that ships them
-   * the first time someone forgets.
-   */
-  readonly values?: ValuePolicy | undefined;
-  /**
-   * Stable identity for this attachment, unique across processes.
-   *
-   * Defaults to a fresh UUID, which is right for an ordinary app. The hub sets
-   * it explicitly so it can recognise its own self-attachment in the list it
-   * serves — `runtimeId` cannot do that job, because it comes from a
-   * per-process counter and every runtime's first one is `runtime-1`.
-   *
-   * Minted per *call*, not per attempt: `attachDevtools` reuses one across
-   * reconnects, so an app that outlives a hub restart comes back as itself.
-   */
-  readonly instanceId?: string;
-  /** How many times this runtime has already attached. See `AttachmentInfo`. */
-  readonly generation?: number;
-  /**
-   * Called once the hub has accepted this attempt.
-   *
-   * Exists so the caller can count reconnections without having to guess from
-   * the outside which attempts got as far as being accepted.
-   */
-  readonly onAttached?: (() => void) | undefined;
-  /**
-   * Return false to leave a record out of the stream entirely.
-   *
-   * Distinct from the drop counter below, and the difference matters: a drop is
-   * a gap the hub must be told about, because an agent reading the feed has to
-   * be able to tell "did not happen" from "was lost". A record excluded here
-   * was never in scope, so it is not a gap and is not counted as one.
-   *
-   * Exists for one caller — the hub, which observes the runtime it is also
-   * writing into and would otherwise feed itself forever. An ordinary app has
-   * no reason to pass this.
-   */
-  readonly include?: (record: Runtime.RuntimeEventRecord) => boolean;
+  readonly capacity: number;
+  readonly delay: Duration.Duration;
+  readonly encoding: EncodeOptions;
+  readonly tap: Tap | undefined;
+  readonly values: Protocol.ValuePolicy;
+  readonly nodes: ReadonlyArray<AnyNodeClass>;
+  readonly realm: Realm | undefined;
+  readonly shape: object | undefined;
+}
+
+/** What waits in the backlog: an event, or a report or log line of the tap. */
+type Outgoing = { readonly _tag: "Event"; readonly event: Frond.RuntimeEvent } | Tapped;
+
+const defaultBacklogCapacity = 1024;
+const defaultReconnectDelay: Duration.Input = "2 seconds";
+
+// Checks the options as the app wrote them: an option out of range is the app's mistake, so it
+// throws a `RangeError` at once rather than leave an attachment that cannot run.
+const settingsOf = (options: AttachOptions): Settings => {
+  const capacity = options.backlogCapacity ?? defaultBacklogCapacity;
+  if (!Number.isInteger(capacity) || capacity < 1) {
+    throw new RangeError(`backlogCapacity must be a whole number of at least 1, got ${capacity}`);
+  }
+  const depthLimit = options.depthLimit ?? defaultDepthLimit;
+  if (!Number.isInteger(depthLimit) || depthLimit < 0) {
+    throw new RangeError(`depthLimit must be a whole number of at least 0, got ${depthLimit}`);
+  }
+  const delay = Duration.fromInput(options.reconnectDelay ?? defaultReconnectDelay);
+  if (Option.isNone(delay)) {
+    throw new RangeError("reconnectDelay must be a duration");
+  }
+  const { realm } = options;
+  return {
+    name: options.name ?? "frond",
+    capacity,
+    delay: delay.value,
+    encoding: realm === undefined ? { depthLimit } : { depthLimit, realm },
+    tap: options.tap,
+    values: options.values ?? "full",
+    nodes: options.actions?.nodes ?? [],
+    realm,
+    shape: options.sorus?.shape,
+  };
 };
 
-/**
- * Mints the id that identifies this runtime for the life of the process.
- *
- * Deliberately not `crypto.randomUUID`, which this used to be. That call is not
- * available everywhere a Frond app runs — React Native has no global `crypto`
- * until a polyfill installs one — and reaching for it meant either a startup
- * crash on the runtime least able to explain it, or a guard, and a guard is a
- * branch whose two halves nobody exercises together.
- *
- * The entropy was never the requirement. This id has to be unique among the
- * handful of apps attached to one local hub at one time, and stable across that
- * process's own reconnects. Nothing authenticates with it, nothing persists it,
- * and it dies with the hub. A timestamp for cross-process separation and a short
- * random suffix for anything started inside the same millisecond covers that
- * with room to spare; the timestamp is the half that matters, because
- * `Math.random` is seeded per process and two processes launched together is
- * exactly where bare randomness is weakest.
- *
- * If this ever fronts something that is not a local devtools socket, it needs a
- * real generator — but then it also needs a real identity, not this.
- */
-export function newInstanceId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
+// Whether the app declared Sorus state, and that state now, encoded, as `SorusAnswer` carries
+// them; a read that throws, as for a shape Sorus cannot read, crosses as what it threw.
+const sorusOf = (settings: Settings): { declared: boolean; snapshot: Encoded } => {
+  const { realm, shape } = settings;
+  if (realm === undefined || shape === undefined) {
+    return { declared: false, snapshot: null };
+  }
+  try {
+    const read = Realm.untracked(realm, (reader) => reader.snapshot(shape));
+    return { declared: true, snapshot: encodeAt(settings.values, read, settings.encoding) };
+  } catch (error) {
+    return { declared: true, snapshot: { _tag: "EncodedUnreadable", error: encode(error) } };
+  }
+};
 
-/**
- * Transport for one attachment.
- *
- * Exported because the hub dials itself over exactly this layer — same
- * protocol, same serialization, same socket code path as a real app. If
- * self-attach works, the transport works.
- */
-export function attachLayer(attachUrl: string): Layer.Layer<RpcClient.Protocol> {
-  return RpcClient.layerProtocolSocket().pipe(
-    Layer.provide(Socket.layerWebSocket(attachUrl)),
-    Layer.provide(Socket.layerWebSocketConstructorGlobal),
-    Layer.provide(RpcSerialization.layerNdjson)
-  );
-}
-
-/**
- * Streams a runtime's events to a hub for as long as the connection lives.
- *
- * The returned Effect does not settle while attached — it *is* the attachment.
- * Fork it into a scope and close the scope to detach; the hub learns about the
- * detachment from the socket dying, which is the only mechanism that also works
- * when the app crashes.
- */
-export const attachRuntime = Effect.fnUntraced(function* (options: AttachOptions) {
-  const client = yield* RpcClient.make(FrondHubRpcs);
-  // The transport's own codec, so the check below rejects exactly what a send
-  // would. Built once; it runs only after a batch has already failed.
-  const { codecFor } = yield* RpcClient.Protocol;
-  const encodeForWire = Schema.encodeUnknownOption(codecFor(EncodedEventRecord));
-  const crossesTheWire = (record: EncodedEventRecord): boolean =>
-    Option.isSome(encodeForWire(record));
-
-  const ceiling: ValuePolicy = options.values ?? "shape";
-
-  let buffer: Array<EncodedEventRecord> = [];
-  let dropped = 0;
-  // Events fire between the socket opening and the `Attached` command arriving,
-  // and the conservative reading of an unanswered negotiation is the narrow
-  // one. Still clamped, so a ceiling of `"none"` holds from the first record.
-  let policy: EncodePolicy = resolvePolicy("shape", ceiling);
-  let attachmentId: string | undefined;
-
-  // Encoding happens here, at observe time, not at flush time: a
-  // `RuntimeEventRecord` carries live references that keep mutating after the
-  // record is handed out, so a record buffered raw would describe the graph as
-  // it is when flushed, not as it was when the event fired.
-  const subscription = options.runtime.observe((record) => {
-    // Before the buffer check, so an excluded record cannot be counted as a
-    // drop, and before encoding, so it costs nothing to exclude one.
-    if (options.include !== undefined && !options.include(record)) {
-      return;
+const attachedWith = (
+  runtime: Frond.Runtime,
+  url: string,
+  settings: Settings
+): Effect.Effect<void, never, Socket.WebSocketConstructor | Scope.Scope> =>
+  Effect.gen(function* () {
+    const backlog = yield* Queue.sliding<Outgoing>(settings.capacity);
+    // The `seq` of the event sent last; before the first is sent, the one before the first read.
+    let sent: number | undefined;
+    // Started at once, so the events are read from the moment the attachment is made.
+    yield* Effect.forkScoped(
+      Stream.runForEach(runtime.events, (event) =>
+        Effect.suspend(() => {
+          sent ??= event.seq - 1;
+          return Queue.offer(backlog, { _tag: "Event", event });
+        })
+      ),
+      { startImmediately: true }
+    );
+    const { tap } = settings;
+    if (tap !== undefined) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => connect(tap, (tapped) => Queue.offerUnsafe(backlog, tapped))),
+        (disconnect) => Effect.sync(disconnect)
+      );
     }
-
-    if (buffer.length >= MAX_BUFFERED_RECORDS) {
-      dropped += 1;
-      return;
-    }
-
-    buffer.push(encodeRecord(record, policy));
-  });
-
-  yield* Effect.addFinalizer(() => Effect.sync(() => subscription.unsubscribe()));
-
-  const info: AttachmentInfo = {
-    protocolVersion: HUB_PROTOCOL_VERSION,
-    instanceId: options.instanceId ?? newInstanceId(),
-    runtimeId: options.runtime.getSnapshotSync().runtimeId,
-    generation: options.generation ?? 0,
-    name: options.name,
-    platform: options.platform,
-    startedAt: yield* Clock.currentTimeMillis,
-    // Advertised so the hub can show what it is going to get. Advisory only:
-    // `resolvePolicy` below is what actually enforces it, because a ceiling a
-    // sender merely announces is one the sender can forget to apply.
-    values: ceiling,
-  };
-
-  const flushOnce = Effect.gen(function* () {
-    yield* Effect.sleep(FLUSH_INTERVAL);
-
-    const id = attachmentId;
-
-    if (id === undefined || (buffer.length === 0 && dropped === 0)) {
-      return;
-    }
-
-    // Swapped, not drained: `observe` runs on whatever fiber produced the
-    // event, so anything appended during the send lands in the next batch
-    // instead of being lost to a splice race.
-    const records = buffer;
-    const droppedSince = dropped;
-    buffer = [];
-    dropped = 0;
-
-    // One record the codec rejects fails the send of the whole batch, and a
-    // failure here ends the attachment (see below), which would make every
-    // such record cost a reconnect and the batch around it. So a failed batch
-    // is checked record by record, against the transport's own codec, and sent
-    // again without the records that cannot cross; those are counted as
-    // dropped, because to the hub they are the same gap. A batch in which every
-    // record crosses failed for some other reason, and that failure goes on to
-    // end the attachment.
-    yield* Effect.catchCause(
-      client["Frond.Ingest"]({ attachmentId: id, records, droppedSince }),
-      (cause) => {
-        const sendable = records.filter(crossesTheWire);
-
-        return sendable.length === records.length
-          ? Effect.failCause(cause)
-          : client["Frond.Ingest"]({
-              attachmentId: id,
-              records: sendable,
-              droppedSince: droppedSince + records.length - sendable.length,
-            });
+    // The message an outgoing item is sent as, with what was lost since the last of its kind.
+    const messageOf = (outgoing: Outgoing): Protocol.AttachMessage => {
+      if (outgoing._tag === "Event") {
+        const { event } = outgoing;
+        return { _tag: "Event", event, dropped: event.seq - (sent ?? event.seq - 1) - 1 };
       }
+      // The tap keeps the count across attachments, as it numbers across them.
+      const dropped = tap === undefined ? 0 : outgoing.number - sentThrough(tap) - 1;
+      return outgoing._tag === "Reported"
+        ? { _tag: "Reported", report: outgoing.report, dropped }
+        : { _tag: "Logged", log: outgoing.log, dropped };
+    };
+    // Counted once sent, so an item taken but not sent when a connection ended counts as lost.
+    const markSent = (outgoing: Outgoing): void => {
+      if (outgoing._tag === "Event") {
+        sent = outgoing.event.seq;
+      } else if (tap !== undefined) {
+        markSentThrough(tap, outgoing.number);
+      }
+    };
+    const snapshot = (requested: Protocol.ValuePolicy | undefined): ReadonlyArray<Encoded> => {
+      const policy = resolvePolicy(requested ?? settings.values, settings.values);
+      return runtime.inspect().map((entry) => encodeAt(policy, entry, settings.encoding));
+    };
+    const actions = makeActions(runtime, settings.nodes, settings.values, settings.encoding);
+    const attachment = yield* Effect.scope;
+    // Dials in a row that never opened; a connection that opens sets it back to 0.
+    let refusedInARow = 0;
+
+    const connection = Effect.scoped(
+      Effect.gen(function* () {
+        const socket = yield* Socket.makeWebSocket(url);
+        // Waits for the socket to open, and fails when it cannot.
+        const pull = yield* Socket.readerString(socket);
+        refusedInARow = 0;
+        const writer = yield* socket.writer;
+        const send = (message: Protocol.AttachMessage) =>
+          writer.write(Protocol.encodeFrame(message));
+        yield* send({
+          _tag: "Hello",
+          version: Protocol.version,
+          name: settings.name,
+          runtimeId: runtime.id,
+          values: settings.values,
+          actions: actions.offered,
+        });
+        const forward = Effect.forever(
+          Effect.gen(function* () {
+            const outgoing = yield* Queue.take(backlog);
+            yield* send(messageOf(outgoing));
+            markSent(outgoing);
+          })
+        );
+        const answer = Effect.forever(
+          Effect.gen(function* () {
+            for (const frame of yield* pull) {
+              // A frame that does not decode is ignored, so a newer hub's message costs nothing.
+              const request = Protocol.decodeHubFrame(frame);
+              if (request?._tag === "SnapshotRequest") {
+                const { requestId, values } = request;
+                yield* send({ _tag: "SnapshotAnswer", requestId, entries: snapshot(values) });
+              } else if (request?._tag === "SorusRequest") {
+                const { requestId } = request;
+                yield* send({ _tag: "SorusAnswer", requestId, ...sorusOf(settings) });
+              } else if (request?._tag === "ActionRequest") {
+                const { requestId, action } = request;
+                const answered = Effect.flatMap(actions.run(action), (outcome) =>
+                  Effect.ignore(send({ _tag: "ActionAnswer", requestId, outcome }))
+                );
+                yield* Effect.forkIn(answered, attachment);
+              }
+            }
+          })
+        );
+        // The read fails once the socket closes, which ends the forward too.
+        yield* Effect.raceFirst(forward, answer);
+      })
+    );
+    // Every way a connection ends, a defect included, leads to the next dial. A dial that never
+    // opened doubles the wait before the next, up to 16 times `delay`: the browser prints a line
+    // for each refused dial, which no script can silence, so dialing less is the only quieter way.
+    return yield* Effect.forever(
+      Effect.gen(function* () {
+        refusedInARow += 1;
+        yield* Effect.exit(connection);
+        const factor = refusedInARow === 0 ? 1 : 2 ** Math.min(refusedInARow - 1, 4);
+        yield* Effect.sleep(Duration.times(settings.delay, factor));
+      })
     );
   });
 
-  /**
-   * Answers one query, on its own fiber.
-   *
-   * Forked rather than awaited inline because this runs on the command stream:
-   * a snapshot of a large graph is the most expensive thing this client does,
-   * and blocking here would stall the heartbeat and every query behind it
-   * behind one slow answer.
-   *
-   * Nothing in here is allowed to fail outward. A query that throws comes back
-   * as `Failed`, because the alternative is an error escaping into the stream
-   * handler and taking down an attachment over a question that was only ever
-   * advisory.
-   */
-  const answer = (command: Extract<HubCommand, { readonly _tag: "Query" }>) =>
-    Effect.gen(function* () {
-      const id = attachmentId;
-
-      if (id === undefined) {
-        return;
-      }
-
-      const capturedAt = yield* Clock.currentTimeMillis;
-
-      const outcome = yield* Effect.map(
-        Effect.exit(
-          Effect.sync(() => {
-            // Clamped against the ceiling, not against the stream's policy. A
-            // deliberate read may ask for more than the firehose gets, and may
-            // never ask for more than the app agreed to disclose.
-            const requested = resolvePolicy(command.values, ceiling);
-
-            return encodeGraphSnapshot(options.runtime.getSnapshotSync(), {
-              policy: requested,
-              capturedAt,
-              nodeId: command.query._tag === "Node" ? command.query.nodeId : undefined,
-            });
-          })
-        ),
-        (exit): QueryOutcome =>
-          exit._tag === "Success"
-            ? { _tag: "Snapshot", snapshot: exit.value }
-            : { _tag: "Failed", reason: failureReason(exit.cause) }
-      );
-
-      yield* Effect.ignore(
-        client["Frond.Reply"]({ attachmentId: id, requestId: command.requestId, outcome })
-      );
-    });
-
-  const commands = Stream.runForEach(client["Frond.Attach"]({ info }), (command) => {
-    if (command._tag === "Attached") {
-      return Effect.sync(() => {
-        attachmentId = command.attachmentId;
-        policy = resolvePolicy(command.values, ceiling);
-        options.onAttached?.();
-      });
-    }
-
-    if (command._tag === "Query") {
-      return Effect.forkScoped(answer(command));
-    }
-
-    return Effect.void;
-  });
-
-  // The flusher and the command stream are one attachment, and whichever ends
-  // first ends it. A send that fails, on a socket whose write side broke while
-  // its read side still answers, ends neither the stream nor its heartbeat,
-  // and a flusher left to die on its own would leave the app attached and
-  // sending nothing for good. Ending the attachment hands the failure to
-  // whoever runs it, which for `attachDevtools` is a reconnect. The flusher
-  // never succeeds, so a stream the hub closes still ends it the way it did.
-  yield* Effect.raceFirst(commands, Effect.forever(flushOnce));
-});
+/**
+ * The attachment as an Effect: runs until interrupted, and its scope's close ends it. Dies with a
+ * `RangeError` when an option is out of range; see `AttachOptions`.
+ */
+export const ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED = (
+  runtime: Frond.Runtime,
+  options: AttachOptions
+): Effect.Effect<void, never, Socket.WebSocketConstructor | Scope.Scope> =>
+  Effect.flatMap(
+    Effect.sync(() => settingsOf(options)),
+    (settings) => attachedWith(runtime, options.url, settings)
+  );
 
 /**
- * A reason string for a query that could not be answered.
- *
- * Deliberately thin. This travels to a hub that will show it to whoever asked,
- * and the useful cases — an unstarted runtime, a node id that does not resolve —
- * already say so in their message. Serializing a cause chain here would mean a
- * second, competing account of failures next to the one the event stream
- * already carries.
+ * Attaches `runtime` to the hub at `options.url` with the global `WebSocket`, until `close`. Throws
+ * a `RangeError` when an option is out of range, and nothing after: see the module comment.
  */
-function failureReason(cause: unknown): string {
-  if (cause instanceof Error) {
-    return cause.message === "" ? cause.name : cause.message;
-  }
-
-  return String(cause);
-}
+export const ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED = (
+  runtime: Frond.Runtime,
+  options: AttachOptions
+): Attachment => {
+  const settings = settingsOf(options);
+  const fiber = Effect.runFork(
+    Effect.provide(
+      Effect.scoped(attachedWith(runtime, options.url, settings)),
+      Socket.layerWebSocketConstructorGlobal
+    )
+  );
+  let closing: Promise<void> | undefined;
+  return {
+    close: () => {
+      closing ??= Effect.runPromiseExit(Fiber.interrupt(fiber)).then(() => undefined);
+      return closing;
+    },
+  };
+};

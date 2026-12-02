@@ -1,29 +1,25 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "node",
-  "initial-version": "0.0.1",
-  "bump-minor-pre-major": true,
-  "bump-patch-for-minor-pre-major": true,
+  "versioning": "prerelease",
+  "prerelease": true,
+  "prerelease-type": "alpha",
   "packages": {
     "packages/core": {
       "package-name": "@frondruntime/core",
-      "component": "core",
-      "release-type": "node"
+      "component": "core"
     },
     "packages/react": {
       "package-name": "@frondruntime/react",
-      "component": "react",
-      "release-type": "node"
+      "component": "react"
     },
     "packages/devtools": {
       "package-name": "@frondruntime/devtools",
-      "component": "devtools",
-      "release-type": "node"
+      "component": "devtools"
     },
-    "apps/hub": {
+    "packages/hub": {
       "package-name": "@frondruntime/hub",
-      "component": "hub",
-      "release-type": "node"
+      "component": "hub"
     }
   },
   "plugins": [
@@ -33,7 +29,7 @@
     },
     {
       "type": "linked-versions",
-      "groupName": "frondruntime",
+      "groupName": "frond",
       "components": ["core", "react", "devtools", "hub"]
     }
   ]

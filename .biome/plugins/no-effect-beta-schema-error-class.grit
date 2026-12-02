@@ -5,5 +5,5 @@ or {
   `Schema.TaggedErrorClass`,
   `Schema.ErrorClass`
 } as $m where {
-  register_diagnostic(span=$m, message="Effect 4 stable: the beta Schema.TaggedErrorClass / Schema.ErrorClass were renamed to Schema.TaggedError / Schema.Error. Use `class Foo extends Schema.TaggedError<Foo>()(\"Foo\", { field: Schema.String }) {}`. Load skill: effect-errors-schema.", severity="error")
+  register_diagnostic(span=$m, message="Effect 4: the beta Schema.TaggedErrorClass and Schema.ErrorClass are Schema.TaggedError and Schema.Error in the stable release. Use `class Foo extends Schema.TaggedError<Foo>()(\"Foo\", { field: Schema.String }) {}`.", severity="error")
 }

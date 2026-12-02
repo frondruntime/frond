@@ -1,14 +1,11 @@
-name: Release Metadata
+# Release metadata only: the version bump, the changelog, and the tag.
+# Publishing to npm is local.
+name: Release
 
 on:
   push:
     branches:
       - master
-
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,6 +15,10 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
 
     steps:
       - name: Run release-please
@@ -28,7 +29,7 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      - name: Read release PR branch
+      - name: Read release pull request branch
         id: release-pr
         if: ${{ steps.release.outputs.prs_created == 'true' }}
         env:
@@ -37,12 +38,12 @@ jobs:
           node <<'NODE' >> "$GITHUB_OUTPUT"
           const prs = JSON.parse(process.env.RELEASE_PLEASE_PRS || "[]");
           if (prs.length !== 1) {
-            throw new Error(`Expected one release PR, received ${prs.length}`);
+            throw new Error(`Expected one release pull request, received ${prs.length}`);
           }
           console.log(`head_branch=${prs[0].headBranchName}`);
           NODE
 
-      - name: Checkout release PR branch
+      - name: Checkout release pull request branch
         if: ${{ steps.release.outputs.prs_created == 'true' }}
         uses: actions/checkout@v6
         with:
@@ -52,8 +53,12 @@ jobs:
       - name: Setup Bun
         if: ${{ steps.release.outputs.prs_created == 'true' }}
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
 
-      - name: Update Bun lockfile
+      # Not frozen: release-please has bumped the manifests, and the next
+      # step commits the lockfile this install writes.
+      - name: Install dependencies of the release branch
         if: ${{ steps.release.outputs.prs_created == 'true' }}
         run: bun install
 
@@ -63,9 +68,8 @@ jobs:
           if git diff --quiet -- bun.lock; then
             exit 0
           fi
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add bun.lock
-          git commit -m "chore: update Bun lockfile for release"
-          git push origin HEAD:${{ steps.release-pr.outputs.head_branch }}
+          git commit -m "chore: update the Bun lockfile for the release"
+          git push origin "HEAD:${{ steps.release-pr.outputs.head_branch }}"

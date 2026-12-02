@@ -1,0 +1,2128 @@
+/* ═══════════════════════════════════════════════════════════
+   FROND LANDING
+   Landing layout, sections, and the hero's runtime graph.
+   Tokens, reset, brand mark live in design-system.css.
+   ═══════════════════════════════════════════════════════════ */
+
+body {
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   HERO
+   ═══════════════════════════════════════════════════════════ */
+
+.hero {
+  position: relative;
+  display: grid;
+  gap: 32px;
+  align-content: start;
+  width: var(--shell-width);
+  margin: 0 auto;
+  padding: 56px 0 112px;
+}
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 800px;
+  padding-top: 12px;
+}
+
+.hero-title {
+  display: grid;
+  margin-bottom: 28px;
+  color: var(--display);
+  font-size: clamp(2.8rem, 6vw, 5.6rem);
+  line-height: 0.96;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+}
+
+.hero-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.lede {
+  max-width: 600px;
+  margin-bottom: 20px;
+  color: var(--lede);
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+/* A product named in the lede: its own hue, from the kit, and bold. */
+.lede :is(.hue-sorus, .hue-frond, .hue-react, .hue-effect) {
+  font-weight: 700;
+}
+
+/* Sorus's name in the lede links to its site and keeps Sorus's lime, over the link color. */
+.lede a.hue-sorus {
+  color: var(--sorus);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   LANDING SECTION PRIMITIVES
+   ═══════════════════════════════════════════════════════════ */
+
+/* Links parked under a section's lede: the header's gap spaces them. */
+.section-header .hero-actions {
+  margin-top: 0;
+}
+
+/* ─── Code blocks ─── */
+.code-bar {
+  gap: 8px;
+  padding: 8px 16px;
+}
+
+.code-block {
+  min-width: 0;
+}
+
+.code-block .shiki {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--code-surface);
+}
+
+/* ── Code block accent variants ── */
+.code-block-frond {
+  --code-accent: var(--accent);
+}
+
+.code-block-react {
+  --code-accent: var(--react);
+  --corner: var(--react);
+}
+
+:is(.code-block-frond, .code-block-effect, .code-block-react) .code-bar {
+  border-color: color-mix(in srgb, var(--code-accent) 30%, transparent);
+  color: var(--code-accent);
+}
+
+:is(.code-block-frond, .code-block-effect, .code-block-react) .shiki {
+  border-color: color-mix(in srgb, var(--code-accent) 30%, transparent);
+}
+
+.code-block-effect {
+  --code-accent: var(--effect);
+  --corner: var(--effect);
+}
+
+/* ─── Info cards ─── */
+.info-card {
+  --corner-inset: -1px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--panel) 44%, var(--bg));
+}
+
+.info-card h3 {
+  margin: 0;
+  color: var(--display);
+  font-size: clamp(1.2rem, 2vw, 1.8rem);
+  line-height: 1.08;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.info-card p:last-child {
+  margin-bottom: 0;
+  color: var(--lede);
+  line-height: 1.65;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   HERO
+   The runtime graph sits behind the headline, out to the window's right edge, and its inspector
+   is the code panel under it. The island and its widget take no box of their own, so the
+   canvas and the inspector are laid out as the hero's own children.
+   ═══════════════════════════════════════════════════════════ */
+
+.runtime-hero {
+  --hero-top-h: clamp(560px, calc(100dvh - var(--header-h) - 96px), 780px);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.runtime-hero > astro-island,
+.runtime-hero .runtime-flow-widget {
+  display: contents;
+}
+
+.runtime-hero .hero-content {
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: center;
+  min-height: var(--hero-top-h);
+  pointer-events: none;
+}
+
+.runtime-hero .hero-content a,
+.runtime-hero .lit-word {
+  pointer-events: auto;
+}
+
+.runtime-hero .lede {
+  text-shadow:
+    0 0 2px var(--bg),
+    0 0 8px var(--bg),
+    0 0 16px var(--bg);
+}
+
+.runtime-flow-canvas {
+  grid-area: 1 / 1;
+  z-index: 0;
+  height: calc(var(--hero-top-h) + 48px);
+  margin: -48px calc(50% - 50vw) 0 36%;
+  min-width: 0;
+  position: relative;
+}
+
+/* ─── The hero frond: the runtime as a stem, each node a leaf ─── */
+
+.runtime-frond {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.frond-stem,
+.frond-branch {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1;
+  transition: stroke var(--duration-control) ease;
+}
+
+.frond-stem.is-lit,
+.frond-leaf.is-lit .frond-branch {
+  stroke: var(--lit-line-soft);
+}
+
+.frond-leaf.is-selected .frond-branch {
+  stroke: var(--lit-line);
+}
+
+.frond-pad {
+  fill: var(--bg);
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+
+.frond-leaf.is-lit .frond-pad {
+  stroke: var(--lit-line-soft);
+}
+
+.frond-node {
+  fill: var(--bg);
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.frond-leaf.is-lit .frond-node {
+  stroke: var(--accent);
+}
+
+/* The one glow in the drawing: the node the inspector shows. */
+.frond-leaf.is-selected .frond-node {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 4px rgb(var(--accent-rgb) / 0.7));
+}
+
+.frond-root {
+  fill: var(--edge);
+}
+
+.frond-tip {
+  fill: var(--react);
+  filter: drop-shadow(0 0 3px var(--react));
+}
+
+.runtime-frond text {
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.frond-reads {
+  fill: var(--dim);
+}
+
+.frond-tip-label {
+  fill: var(--react);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.frond-leaf.is-lit .frond-reads {
+  fill: var(--muted);
+}
+
+/* The names are buttons laid over the drawing, each set along its branch. */
+.frond-pick {
+  position: absolute;
+  padding: 2px 2px 4px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-control) ease;
+}
+
+.frond-pick.is-lit {
+  color: var(--ink);
+}
+
+.frond-pick.is-selected {
+  color: var(--ink-bright);
+}
+
+.frond-pick:hover {
+  color: var(--accent);
+}
+
+.frond-pick:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Behind the headline the graph recedes, so the nodes on its left read as background. */
+@media (min-width: 901px) {
+  .runtime-flow-canvas {
+    mask-image: linear-gradient(
+      to right,
+      rgb(0 0 0 / 0.22),
+      rgb(0 0 0 / 0.3) 42%,
+      rgb(0 0 0 / 0.85) 60%
+    );
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   ERRORS IN SAMPLES
+   A sample marks under a line the type error it reports (lib/highlightSample.ts): the span is
+   underlined, and a note under it starts with carets at the span's column, then wraps to the
+   block's edge. Ported from Sorus's landing; the site kit should carry it.
+   ═══════════════════════════════════════════════════════════ */
+
+.code-error-span {
+  text-decoration: underline wavy var(--red);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+.code-error-note {
+  display: block;
+  margin: 2px 0 4px;
+  color: var(--red);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* The carets start at the span's column; a wrapped line hangs under them, at most 12 columns
+     in, so a deep span still leaves the message room on a phone. */
+  --hang: min(var(--column), 12);
+  padding-left: calc(var(--hang) * 1ch);
+  text-indent: calc((var(--column) - var(--hang)) * 1ch);
+}
+
+.code-error-carets {
+  white-space: pre;
+}
+
+.code-error-note.is-label {
+  white-space: pre;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   SECTIONS
+   ═══════════════════════════════════════════════════════════ */
+
+.split-title-react {
+  color: var(--react);
+}
+
+/* ─── The small fronds beside the points: sign-out, cycle, ticker ─── */
+
+.frond-widget {
+  --corner: var(--accent);
+  position: relative;
+  display: grid;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+
+/* The kit's corner dots, as on its panels: the kit lists its own panels, so the widget draws the
+   same dots over its border's corners, at half strength and full under the pointer. */
+.frond-widget::after {
+  position: absolute;
+  inset: -1px;
+  background:
+    linear-gradient(var(--corner) 0 0) left top / var(--corner-size) var(--corner-size) no-repeat,
+    linear-gradient(var(--corner) 0 0) right top / var(--corner-size) var(--corner-size) no-repeat,
+    linear-gradient(var(--corner) 0 0) left bottom / var(--corner-size) var(--corner-size) no-repeat,
+    linear-gradient(var(--corner) 0 0) right bottom / var(--corner-size) var(--corner-size)
+    no-repeat;
+  content: "";
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity var(--duration-decay) ease;
+}
+
+.frond-widget:hover::after {
+  opacity: 1;
+  transition-duration: var(--duration-control);
+}
+
+.frond-canvas {
+  display: grid;
+  place-items: center;
+  padding: 16px 0 8px;
+}
+
+.frond-canvas text {
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.frond-name {
+  fill: var(--ink);
+  font-weight: 700;
+  transition: fill var(--duration-control) ease;
+}
+
+.frond-widget .frond-leaf .frond-branch,
+.frond-widget .frond-leaf .frond-node {
+  transition:
+    stroke var(--duration-control) ease,
+    fill var(--duration-control) ease;
+}
+
+.frond-widget .frond-leaf {
+  transition: opacity var(--duration-control) ease;
+}
+
+/* A leaf whose work is running: a call in flight, or live work. */
+.frond-leaf.is-active .frond-branch {
+  stroke: var(--lit-line);
+}
+
+.frond-leaf.is-active .frond-node {
+  fill: var(--accent);
+  stroke: var(--accent);
+  filter: drop-shadow(0 0 4px rgb(var(--accent-rgb) / 0.7));
+}
+
+.frond-leaf.is-active .frond-name {
+  fill: var(--ink-bright);
+}
+
+.frond-leaf.is-evicted {
+  opacity: 0.32;
+}
+
+.frond-leaf.is-evicted .frond-branch {
+  stroke-dasharray: 3 5;
+}
+
+.frond-leaf.is-evicted .frond-name {
+  fill: var(--muted);
+  text-decoration: line-through;
+}
+
+/* The canvas and its event log: stacked while the widget is narrow, side by side once it is wide
+   enough for both. */
+.frond-widget {
+  container-type: inline-size;
+  background: color-mix(in srgb, var(--panel) 40%, var(--bg));
+}
+
+.frond-stage {
+  display: grid;
+  min-width: 0;
+}
+
+@container (min-width: 40rem) {
+  .frond-stage {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .frond-stage > .frond-canvas {
+    padding-inline: 24px;
+  }
+
+  .frond-stage > .event-log {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    align-content: center;
+  }
+}
+
+/* The event log: the tail of a run's events, one row each (EventLog.tsx). It keeps a fixed number
+   of rows, so a demo never changes height. Only the newest row's tag is lit; nothing glows. */
+.event-log {
+  --event-log-row: 1.75em;
+  --event-log-pad: 12px;
+  /* Its height counts rows only: the padding and the border sit outside it, so a full log is no
+     taller than a log still filling. */
+  box-sizing: content-box;
+  display: grid;
+  grid-auto-rows: var(--event-log-row);
+  align-content: start;
+  min-width: 0;
+  padding: var(--event-log-pad) 14px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--code-surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: var(--event-log-row);
+}
+
+/* A log that opens its widget leaves the top edge to the widget's border. */
+.event-log:first-child {
+  border-top: 0;
+}
+
+.event-log p {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.event-log-row {
+  display: grid;
+  grid-template-columns: 3ch 16ch 13ch minmax(0, 1fr);
+  gap: 1.5ch;
+}
+
+.event-log-seq {
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-log-subject,
+.event-log-idle {
+  color: var(--muted);
+}
+
+.event-log-row.is-newest .event-log-tag {
+  color: var(--accent);
+}
+
+.event-log-detail.is-failed {
+  color: var(--red);
+}
+
+/* Before the first event, the run's first events stand under the idle line, dimmed: what the run
+   will emit, not what it has. */
+.event-log-row.is-pending {
+  opacity: 0.4;
+}
+
+/* A demo that stands alone in its section, with a caption saying what it replays. */
+.demo {
+  display: grid;
+  gap: 12px;
+  max-width: 920px;
+  margin: 0;
+}
+
+.demo .frond-widget {
+  margin-top: 0;
+}
+
+.demo figcaption {
+  max-width: 640px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.demo figcaption code {
+  color: var(--ink);
+}
+
+/* A demo as wide as the section, for one that sets code beside its drawing. */
+.demo.demo-wide {
+  max-width: none;
+}
+
+/* Sign-out: the workflow's code, its three nodes, and the run's events. One column while the
+   widget is narrow; the code over the nodes and the log once two fit; all three in a row once the
+   code's longest line fits beside them. */
+.signout-grid {
+  display: grid;
+  min-width: 0;
+}
+
+.signout-code {
+  min-width: 0;
+}
+
+.signout-code .code-bar,
+.signout-code .shiki {
+  border: 0;
+}
+
+.signout-code .code-bar {
+  border-bottom: 1px solid var(--line);
+}
+
+.signout-code .shiki {
+  height: 100%;
+}
+
+.signout-grid > .frond-canvas {
+  border-top: 1px solid var(--line);
+}
+
+@container (min-width: 44rem) {
+  .signout-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .signout-code {
+    grid-column: 1 / -1;
+  }
+
+  .signout-grid > .frond-canvas {
+    padding-inline: 24px;
+  }
+
+  .signout-grid > .event-log {
+    border-left: 1px solid var(--line);
+  }
+}
+
+@container (min-width: 78rem) {
+  .signout-grid {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .signout-code {
+    grid-column: auto;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .signout-grid > .frond-canvas,
+  .signout-grid > .event-log {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  /* The log's track sizes to its content, which changes as the run plays and after the evict, so
+     the log holds one width: its row's fixed columns, a detail as wide as "Interrupted", the gaps. */
+  .signout-grid > .event-log {
+    inline-size: calc(3ch + 16ch + 13ch + 11ch + 3 * 1.5ch);
+    align-content: center;
+  }
+}
+
+/* The cycle in the dependencies section: three leaves whose reads close a loop. The read that has
+   to point up the stem is the one red line; nothing in the drawing glows. */
+.cycle-widget {
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-top: 0;
+}
+
+.cycle-canvas {
+  padding: 16px 24px 8px;
+  border-right: 1px solid var(--line);
+}
+
+.cycle-read {
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.cycle-widget .is-back .frond-pad {
+  stroke: var(--red);
+}
+
+.cycle-widget .is-back .frond-reads {
+  fill: var(--red);
+}
+
+.cycle-defect {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--code-surface);
+}
+
+.cycle-defect pre {
+  margin: 0;
+  overflow-x: auto;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.7;
+}
+
+.cycle-defect-key {
+  color: var(--dim);
+}
+
+@media (max-width: 700px) {
+  .cycle-widget {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cycle-canvas {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+.frond-trigger {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--duration-control);
+}
+
+.frond-trigger:hover {
+  background: rgb(var(--accent-rgb) / 0.06);
+}
+
+.frond-trigger:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.frond-trigger:disabled:hover {
+  background: transparent;
+}
+
+.frond-trigger-reset {
+  color: var(--muted);
+}
+
+.frond-trigger-reset:hover {
+  background: rgb(var(--panel-rgb) / 0.6);
+}
+
+/* ─── A table of terms: the admissions, the outcomes ─── */
+
+.term-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--line-bright);
+  background: var(--panel);
+}
+
+.term-table th,
+.term-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.term-table tr:last-child th,
+.term-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.term-table th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.term-table td {
+  color: var(--muted);
+}
+
+.term-table code {
+  color: var(--ink-bright);
+  font-weight: 700;
+}
+
+.term-table .is-success code {
+  color: var(--accent);
+}
+
+.term-table .is-failed code {
+  color: var(--red);
+}
+
+/* ─── A call demo: callers on a timeline, drawn from a test run (CallTimeline.tsx) ─── */
+
+.call-demo {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 0;
+}
+
+/* The header holds the title and the controls on one row. When the controls do not fit beside the
+   title they wrap under it: their top and left borders sit one pixel outside them, so the header's
+   clip hides whichever one lies on its edge, and a wrapped row draws only its top line. */
+.call-demo-head {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  overflow: clip;
+}
+
+.call-demo-heading {
+  display: grid;
+  flex: 999 1 12rem;
+  gap: 4px;
+  align-content: center;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.call-demo-head p {
+  margin: 0;
+}
+
+.call-demo-title {
+  color: var(--ink-bright);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.call-demo-title span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* The admission's meaning, a row of its own under the header, so the header stays one line. */
+.call-demo-meaning {
+  display: grid;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.call-demo-meaning p {
+  grid-area: 1 / 1;
+  margin: 0;
+  visibility: hidden;
+}
+
+.call-demo-meaning p.is-selected {
+  visibility: visible;
+}
+
+.call-demo-controls {
+  display: flex;
+  flex: 1 0 auto;
+  margin: -1px 0 0 -1px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.call-demo-tabs {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.call-demo-tab,
+.call-demo-run {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition:
+    background var(--duration-control),
+    color var(--duration-control);
+}
+
+/* The controls' own left border divides them from the title, so their first button draws none. */
+.call-demo-controls > .call-demo-run:first-child,
+.call-demo-tab:first-of-type {
+  border-left: 0;
+}
+
+.call-demo-tab {
+  flex: 1;
+}
+
+.call-demo-tab:hover {
+  color: var(--ink-bright);
+}
+
+.call-demo-tab[aria-pressed="true"] {
+  background: var(--code-surface);
+  color: var(--accent);
+}
+
+.call-demo-tab:disabled,
+.call-demo-run:disabled {
+  cursor: default;
+}
+
+.call-demo-run {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* "run" and "run again" in one cell, so the button keeps the longer one's width. */
+.call-demo-run-labels {
+  display: grid;
+}
+
+.call-demo-run-labels > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+
+.call-demo-run-labels > .is-shown {
+  visibility: visible;
+}
+
+.call-demo-run:hover {
+  background: rgb(var(--accent-rgb) / 0.06);
+}
+
+.call-demo-run:disabled {
+  color: var(--dim);
+  background: transparent;
+}
+
+/* Narrow: the controls sit under the title, and the tabs give up padding to share their row. */
+@container (max-width: 34rem) {
+  .call-demo-tab {
+    padding-inline: 4px;
+  }
+}
+
+.call-demo-note {
+  min-height: 1.6em;
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.call-demo-code {
+  border-top: 1px solid var(--line);
+  background: var(--code-surface);
+}
+
+.call-demo-code [data-admission-code] {
+  display: none;
+}
+
+.call-demo-code .shiki {
+  margin: 0;
+  padding: 12px 16px;
+  overflow-x: auto;
+  font-size: 0.74rem;
+}
+
+.call-demo[data-admission="queue"] [data-admission-code="queue"],
+.call-demo[data-admission="reject"] [data-admission-code="reject"],
+.call-demo[data-admission="join"] [data-admission-code="join"],
+.call-demo[data-admission="latest"] [data-admission-code="latest"] {
+  display: block;
+}
+
+/* The timeline: a lane per caller, a label, a track, and the answer it got. A run fills a solid
+   bar, a wait is a dotted line, and a joined call is an outline over the call it joined. Only the
+   playhead and filled bars take the lit color; nothing glows but a failed answer's red. */
+.call-timeline {
+  display: grid;
+  gap: 10px;
+  padding: 18px 16px 8px;
+  font-size: 0.72rem;
+}
+
+.call-lane,
+.call-axis {
+  display: grid;
+  grid-template-columns: 14ch minmax(0, 1fr) 9ch;
+  gap: 1.5ch;
+  align-items: center;
+}
+
+.call-lane-label {
+  color: var(--muted);
+}
+
+.call-track,
+.call-axis-track {
+  position: relative;
+  height: 22px;
+}
+
+.call-track {
+  background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 10% 100%;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.call-segment {
+  position: absolute;
+  top: 5px;
+  height: 12px;
+  border: 1px solid var(--lit-line);
+  border-radius: 2px;
+}
+
+.call-segment-fill {
+  display: block;
+  height: 100%;
+  background: rgb(var(--accent-rgb) / 0.55);
+}
+
+/* A call that ended in a failure: its bar is red, as its answer is. */
+.call-lane.is-failed .call-segment {
+  border-color: rgb(240 113 120 / 0.6);
+}
+
+.call-lane.is-failed .call-segment-fill {
+  background: rgb(240 113 120 / 0.55);
+}
+
+.call-segment.is-wait {
+  top: 10px;
+  height: 0;
+  border: 0;
+  border-top: 1px dashed var(--muted);
+  border-radius: 0;
+}
+
+.call-segment.is-wait .call-segment-fill {
+  display: none;
+}
+
+.call-segment.is-joined {
+  border-style: dashed;
+}
+
+.call-segment.is-joined .call-segment-fill {
+  background: rgb(var(--accent-rgb) / 0.18);
+}
+
+.call-segment-time {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  padding: 0 4px;
+  border: 1px solid var(--line-bright);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--ink-bright);
+  font-size: 0.62rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+
+.call-refused {
+  position: absolute;
+  top: 50%;
+  color: var(--muted);
+  font-size: 0.9rem;
+  opacity: 0.3;
+  transform: translate(-50%, -50%);
+}
+
+.call-refused.is-shown {
+  color: var(--ink-bright);
+  opacity: 1;
+}
+
+.call-playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--ink-bright);
+}
+
+.call-answer {
+  color: var(--ink-bright);
+}
+
+.call-answer.is-failed {
+  color: var(--red);
+  text-shadow: 0 0 8px rgb(240 113 120 / 0.5);
+}
+
+.call-axis-track {
+  height: 14px;
+}
+
+.call-tick {
+  position: absolute;
+  color: var(--dim);
+  font-size: 0.62rem;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.call-tick:first-child {
+  transform: none;
+}
+
+.call-tick:last-child {
+  transform: translateX(-100%);
+}
+
+/* The failures demo's report: the fields the runtime wrote for the failed send, filled in once the
+   run has played. Its rows are there from the start, so the widget does not grow. */
+.failure-report {
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--code-surface);
+}
+
+.failure-report-title {
+  margin: 0 0 8px;
+  color: var(--dim);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.failure-report dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 0.74rem;
+}
+
+.failure-report dl > div {
+  display: contents;
+}
+
+.failure-report dt {
+  color: var(--muted);
+}
+
+.failure-report dd {
+  margin: 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.failure-report[data-shown="true"] dd {
+  color: var(--ink-bright);
+}
+
+.failure-report[data-shown="true"] div:first-child dd {
+  color: var(--red);
+}
+
+/* What a demo read beside its log: how each caller was answered, or a handle's state. An answer is
+   an outcome, not an event, so it sits outside the log. As the widget's last child it keeps the
+   bottom padding the log has. */
+.demo-reads {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 2ch;
+  margin: 0;
+  padding: 12px 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.demo-reads:last-child {
+  padding-bottom: 12px;
+}
+
+.demo-reads dt {
+  color: var(--muted);
+}
+
+.demo-reads dd {
+  margin: 0;
+  color: var(--ink-bright);
+}
+
+/* ─── Tools: what a hub's tools read and do ─── */
+
+.tool-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 2ch;
+  margin: 16px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.7;
+}
+
+.tool-list dt {
+  color: var(--muted);
+}
+
+/* One gap between tools, and a line never breaks inside a name. */
+.tool-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2ch;
+  margin: 0;
+}
+
+.tool-list code {
+  color: var(--ink);
+}
+
+/* ─── Derived value: a box, the value computed from it, and its two readers ─── */
+
+/* The drawing is about Sorus, so it is lit in Sorus's hue (LOOK-02), as the section's action is. */
+.derived-demo {
+  --accent: var(--sorus);
+  --accent-rgb: 200 242 107;
+  --lit-line: rgb(var(--accent-rgb) / 0.7);
+  --corner: var(--sorus);
+}
+
+/* The box, the computed value, then its readers stacked: a row once the widget is wide, a column
+   with the edges turned down while it is narrow. */
+.derived-graph {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2ch minmax(0, 1fr) 2ch minmax(0, 1.4fr);
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.derived-readers {
+  display: grid;
+  gap: 8px;
+}
+
+.derived-edge {
+  height: 1px;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+@container (max-width: 34rem) {
+  .derived-graph {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+
+  .derived-edge {
+    justify-self: center;
+    width: 1px;
+    height: 12px;
+  }
+}
+
+.derived-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg);
+  font-size: 0.72rem;
+  transition:
+    border-color var(--duration-control) ease,
+    color var(--duration-control) ease;
+}
+
+.derived-kind {
+  color: var(--muted);
+  font-size: 0.64rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.derived-name {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.derived-value {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A cell the last write ran: lit, since it is the current state (LOOK-04). */
+.derived-cell.is-ran {
+  border-color: var(--lit-line);
+}
+
+.derived-cell.is-ran .derived-value {
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .derived-cell.is-flash-0 {
+    animation: derived-flash-even 1.1s;
+  }
+
+  .derived-cell.is-flash-1 {
+    animation: derived-flash-odd 1.1s;
+  }
+}
+
+/* Two names for one flash, so a cell that runs on two writes in a row flashes on both. */
+@keyframes derived-flash-even {
+  0% {
+    box-shadow: 0 0 12px rgb(var(--accent-rgb) / 0.5);
+    animation-timing-function: var(--ease-decay);
+  }
+}
+
+@keyframes derived-flash-odd {
+  0% {
+    box-shadow: 0 0 12px rgb(var(--accent-rgb) / 0.5);
+    animation-timing-function: var(--ease-decay);
+  }
+}
+
+/* The counter: the count between its two buttons, at the controls' right end. */
+.derived-counter {
+  justify-content: flex-end;
+}
+
+.derived-counter .call-demo-run {
+  min-width: 3rem;
+  margin-left: 0;
+  font-size: 0.9rem;
+}
+
+.derived-count {
+  display: grid;
+  place-items: center;
+  min-width: 6ch;
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+/* The last few writes, newest first; rows no write has filled yet stand dimmed. */
+.derived-log {
+  display: grid;
+  padding: 10px 16px 12px;
+  background: var(--code-surface);
+  font-size: 0.68rem;
+  line-height: 1.75;
+}
+
+.derived-row {
+  display: grid;
+  grid-template-columns: 10ch 6ch minmax(0, 1fr);
+  gap: 1.5ch;
+  margin: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.derived-row-head,
+.derived-quiet {
+  color: var(--muted);
+}
+
+.derived-lit {
+  color: var(--accent);
+}
+
+.derived-row.is-pending {
+  opacity: 0.4;
+}
+
+/* An empty row's one span, the prompt, takes the whole row rather than the write column. */
+.derived-row.is-pending span {
+  grid-column: 1 / -1;
+}
+
+/* ─── Live ticker ─── */
+
+.ticker-leaf .frond-reads {
+  font-variant-numeric: tabular-nums;
+}
+
+.ticker-leaf.is-active .frond-reads {
+  fill: var(--ink);
+}
+
+/* Each poll of a live ticker writes a new price, and its node flashes like phosphor struck by the
+   beam: it lights at once and decays on --ease-decay. The leaf's class alternates between two
+   names on each poll, and each plays its own copy of the flash, so the animation starts again.
+   Under reduced motion the polls do not run and the node holds its live glow. */
+@media (prefers-reduced-motion: no-preference) {
+  .ticker-leaf.is-active.is-poll-0 .frond-node {
+    animation: poll-flash-even 1.1s;
+  }
+
+  .ticker-leaf.is-active.is-poll-1 .frond-node {
+    animation: poll-flash-odd 1.1s;
+  }
+}
+
+@keyframes poll-flash-even {
+  0% {
+    filter: brightness(1.4) drop-shadow(0 0 9px rgb(var(--accent-rgb) / 1));
+    animation-timing-function: var(--ease-decay);
+  }
+}
+
+@keyframes poll-flash-odd {
+  0% {
+    filter: brightness(1.4) drop-shadow(0 0 9px rgb(var(--accent-rgb) / 1));
+    animation-timing-function: var(--ease-decay);
+  }
+}
+
+/* ─── Fit ─── */
+
+.fit-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 16px;
+}
+
+.info-card-frond {
+  --card-accent: var(--accent);
+}
+
+.info-card-warn {
+  --card-accent: var(--red);
+  --corner: var(--red);
+}
+
+.info-card-frond,
+.info-card-warn {
+  border-color: color-mix(in srgb, var(--card-accent) 25%, transparent);
+}
+
+.info-card-frond h3,
+.info-card-warn h3 {
+  color: var(--card-accent);
+  font-size: 0.86rem;
+  letter-spacing: 0.1em;
+}
+
+.fit-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  color: var(--lede);
+  list-style: none;
+  line-height: 1.58;
+}
+
+.fit-list li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+
+.fit-list li::before {
+  font-weight: 700;
+}
+
+.fit-list-no li::before {
+  color: var(--red);
+  content: "-";
+}
+
+.fit-list-yes li::before {
+  color: var(--accent);
+  content: "+";
+}
+
+.fit-note {
+  max-width: 640px;
+  margin: 24px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+/* The page's last line and its one action. */
+.closing {
+  display: grid;
+  gap: 24px;
+  justify-items: start;
+  margin-top: 72px;
+}
+
+.closing-line {
+  margin: 0;
+  color: var(--display);
+  font-size: clamp(1.6rem, 3.4vw, 3rem);
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   RESPONSIVE
+   ═══════════════════════════════════════════════════════════ */
+
+@media (max-width: 1100px) {
+  .fit-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow, the graph is only a backdrop: faint and softened behind the headline, with nothing to
+   press, so the page reads straight on to the code panel. */
+@media (max-width: 900px) {
+  .runtime-hero .hero-content {
+    min-height: 0;
+  }
+
+  .runtime-flow-canvas {
+    grid-row: 1 / 3;
+    height: 640px;
+    margin-left: 30%;
+    opacity: 0.4;
+    filter: blur(0.6px);
+    pointer-events: none;
+    overflow: clip;
+  }
+
+  /* A backdrop has nothing to press, so its names leave the tab order with it. */
+  .frond-picks {
+    visibility: hidden;
+  }
+}
+
+@media (max-width: 48rem) {
+  .hero {
+    padding-top: 80px;
+  }
+
+  .hero-title {
+    font-size: clamp(2.2rem, 9vw, 3.6rem);
+  }
+
+  .hero-line {
+    white-space: normal;
+  }
+
+  .section-shell {
+    padding: 80px 0;
+  }
+}
+
+@media (max-width: 40rem) {
+  .code-bar {
+    padding: 8px 12px;
+  }
+
+  .code-block .shiki {
+    padding: 12px;
+  }
+
+  .runtime-flow-canvas {
+    margin-left: 14%;
+  }
+}
+
+/* ─── The Sorus band ───
+   Edge to edge in Sorus's hue, because it names Sorus and links out to it (LOOK-02): a wash of the
+   hue across the screen between two lime rules with lit squares at the four corners, Sorus's mark
+   beside a heading no taller than it, and one action under them. The lit tokens are set again from
+   the hue, since the kit resolves them from --accent at the root. Nothing in it glows but the
+   mark's tip. The band's bottom rule is the next section's rule, so that section draws none. */
+.sorus-band {
+  --accent: var(--sorus);
+  --accent-rgb: 200 242 107;
+  --lit-line: rgb(var(--accent-rgb) / 0.7);
+  --lit-line-hover: rgb(var(--accent-rgb) / 0.9);
+
+  border-block: 1px solid var(--sorus);
+  background:
+    linear-gradient(var(--sorus) 0 0) left top / 5px 5px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) right top / 5px 5px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) left bottom / 5px 5px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) right bottom / 5px 5px no-repeat border-box,
+    color-mix(in srgb, var(--sorus) 5%, transparent);
+}
+
+.sorus-band + .section {
+  border-top: 0;
+}
+
+.sorus-band + .section > .section-shell::before,
+.sorus-band + .section > .section-shell::after {
+  display: none;
+}
+
+.sorus-band-shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 28px 24px;
+  align-items: center;
+  justify-items: start;
+  width: var(--shell-width);
+  margin: 0 auto;
+  padding: 56px 0;
+}
+
+.sorus-band .sorus-band-mark {
+  width: 72px;
+  height: 72px;
+}
+
+.sorus-band-text {
+  display: grid;
+  gap: 8px;
+}
+
+.sorus-band-text h2 {
+  margin: 0;
+  color: var(--display);
+  font-size: clamp(1.05rem, 2vw, 1.5rem);
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.sorus-band-text p {
+  margin: 0;
+  color: var(--lede);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.sorus-band .btn-sorus {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .sorus-band .sorus-band-mark {
+    width: 56px;
+    height: 56px;
+  }
+}
+
+/* The section's primary action leads to Sorus, so it is lit in Sorus's hue: the beam frame's
+   tokens, set again here because the kit resolves them from --accent at the root. */
+.btn-sorus {
+  --accent: var(--sorus);
+  --accent-rgb: 200 242 107;
+  --beam-corners:
+    linear-gradient(var(--sorus) 0 0) left top / 3px 3px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) right top / 3px 3px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) left bottom / 3px 3px no-repeat border-box,
+    linear-gradient(var(--sorus) 0 0) right bottom / 3px 3px no-repeat border-box;
+  --lit-line: rgb(var(--accent-rgb) / 0.7);
+  --lit-line-hover: rgb(var(--accent-rgb) / 0.9);
+  --bloom-frame:
+    0 0 14px rgb(var(--accent-rgb) / 0.16), inset 0 0 10px rgb(var(--accent-rgb) / 0.06);
+}
+
+.code-block-sorus {
+  --code-accent: var(--sorus);
+  --corner: var(--sorus);
+}
+
+.code-block-sorus .code-bar {
+  border-color: color-mix(in srgb, var(--code-accent) 30%, transparent);
+  color: var(--code-accent);
+}
+
+.code-block-sorus .shiki {
+  border-color: color-mix(in srgb, var(--code-accent) 30%, transparent);
+}
+
+.point-note {
+  color: var(--dim);
+  font-size: 0.78rem;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   The hero's second paragraph, the numbered principles, and a two-cell row. Sorus's landing
+   carries the same three as `.lede-small`, `.sorus-principle-number`, and its own columns; the
+   site kit should hold them once (site-kit-backport.md).
+   ═══════════════════════════════════════════════════════════ */
+.lede-small {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.lede-small code {
+  color: var(--ink-bright);
+  font-size: 0.92em;
+}
+
+.principles .fused-text {
+  gap: 10px;
+}
+
+.principle-number {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.principles h3 {
+  color: var(--ink-bright);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.fused-two {
+  --fused-columns: 2;
+}
+
+@media (max-width: 1100px) {
+  .principles {
+    --fused-columns: 2;
+  }
+}
+
+@media (max-width: 700px) {
+  .principles,
+  .fused-two {
+    --fused-columns: 1;
+  }
+}
+
+/* When it fits: one line per situation, each bulleted with the docs' leaflet (--leaflet), green
+   where Frond fits and red where it doesn't. The disc stays transparent rather than removed, as in
+   the docs: Safari drops a list's role when its list-style is none. */
+.fit-reasons {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding-left: 1.5em;
+  list-style: disc;
+}
+
+.fit-reasons li {
+  position: relative;
+  color: var(--ink);
+}
+
+.fit-reasons li::marker {
+  color: transparent;
+}
+
+.fit-reasons li::before {
+  position: absolute;
+  top: 0.62em;
+  left: -1.1em;
+  width: 6px;
+  height: 6px;
+  content: "";
+  mask: var(--leaflet) center / contain no-repeat;
+}
+
+.fit-reach li::before {
+  background-color: var(--accent);
+}
+
+.fit-skip li::before {
+  background-color: var(--red);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   BY HAND, AND IN FROND
+   Under the hero graph: the same app written in plain React and in Frond, each side a fused
+   column of files. A line that solves one of the numbered problems carries its number in the
+   gutter, outlined; a problem picked in the legend, or a number hovered, lights its lines on
+   both sides in the one lit color.
+   ═══════════════════════════════════════════════════════════ */
+
+.compare {
+  grid-area: 2 / 1;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.compare-legend {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+
+.compare-problem {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border: 0;
+  background: var(--code-surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.compare-problem.is-lit {
+  color: var(--ink-bright);
+  background: color-mix(in srgb, var(--accent) 6%, var(--code-surface));
+}
+
+.compare-problem:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* One hairline everywhere: the grid's border outside, one rule between the sides. One surface
+   too: the grid under the shorter side and the problems are the code's own background. */
+.compare-files {
+  gap: 0;
+  background: var(--code-surface);
+}
+
+.compare-files .fused-cell {
+  display: block;
+  grid-row: auto;
+  align-self: start;
+  box-shadow: none;
+}
+
+/* The rule rides the by-hand side, the taller one, so it runs the full height. */
+.compare-files .fused-cell.is-react {
+  border-right: 1px solid var(--line);
+}
+
+.compare-files .code-block .code-bar {
+  border-top: 0;
+}
+
+/* The Frond side is short: it stays in view, with the problems under it, while the by-hand side
+   scrolls past. */
+.compare-files .fused-cell.is-frond {
+  position: sticky;
+  top: 24px;
+}
+
+.compare-legend {
+  border-width: 1px 0 0;
+}
+
+.compare .shiki {
+  padding: 12px 0;
+  font-size: 0.72rem;
+  line-height: 1.7;
+}
+
+/* Every line keeps a gutter; a numbered line draws its numbers there. */
+.compare .shiki .line {
+  display: inline-block;
+  position: relative;
+  min-width: 100%;
+  padding: 0 12px 0 44px;
+  border-left: 2px solid transparent;
+}
+
+.compare .shiki .line[data-marks] {
+  border-left-color: var(--line);
+}
+
+.compare .shiki .line.is-lit {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+/* A run's number is a tab on its rule, at the run's first line. */
+.compare .code-marks {
+  position: absolute;
+  top: 0;
+  left: -2px;
+  display: flex;
+  height: 100%;
+  user-select: none;
+}
+
+.code-mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  min-height: 16px;
+  flex: none;
+  background: var(--line);
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1;
+}
+
+.compare .line.is-lit .code-mark,
+.compare-problem.is-lit .code-mark,
+.compare-problem[aria-pressed="true"] .code-mark {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.compare.has-lit .shiki .line:not(.is-lit) {
+  opacity: 0.55;
+}
+
+.compare-foot {
+  margin: 0;
+  max-width: 88ch;
+  color: var(--dim);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+/* A tablet or a phone shows the Frond side alone, as a plain sample: the by-hand side, the problems
+   and their numbers need a desktop's width to compare. */
+@media (max-width: 1100px) {
+  .compare-files {
+    --fused-columns: 1;
+  }
+
+  .compare-files .fused-cell.is-frond {
+    position: static;
+  }
+
+  .compare-files .fused-cell.is-react,
+  .compare-legend,
+  .compare-foot,
+  .compare .code-marks {
+    display: none;
+  }
+
+  .compare .shiki .line,
+  .compare .shiki .line[data-marks] {
+    padding-left: 12px;
+    border-left-color: transparent;
+  }
+}
+
+.compare .code-bar > :last-child {
+  margin-left: auto;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Building blocks, one part per package: its heading, then its points as a list beside one
+   sample. Sorus's landing carries the same as `.sorus-part`, `.sorus-point`, and
+   `.sorus-point-list`; the site kit should hold them once (site-kit-backport.md).
+   ═══════════════════════════════════════════════════════════ */
+.part {
+  display: grid;
+  gap: 32px;
+  min-width: 0;
+}
+
+.part + .part {
+  margin-top: 48px;
+  padding-top: 48px;
+  border-top: 1px solid var(--line);
+}
+
+.part-header h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 0;
+  color: var(--display);
+  font-size: clamp(1.3rem, 2.4vw, 2rem);
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
+.part-header h3 .package-name {
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1;
+  text-transform: none;
+}
+
+/* The points on the left, the sample on the right; a mirrored part swaps them on a desktop. */
+.part-point {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.part-point .shiki {
+  font-size: 0.78rem;
+}
+
+.point-list {
+  display: grid;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row per point: a divider above, then the heading. */
+.point-list li {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  color: var(--lede);
+  font-size: 0.84rem;
+  line-height: 1.58;
+}
+
+.point-list li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.point-list h4,
+.point-list p {
+  margin: 0;
+}
+
+.point-list h4 {
+  color: var(--display);
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.point-list code {
+  color: var(--ink-bright);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.point-doclink {
+  justify-self: start;
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.point-doclink:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
+/* Core's two demos side by side, under its sample. */
+/* The demos side by side, each under its title. On a desktop both widgets are as tall as the
+   taller, so the row ends on one line; they stay apart, not fused. */
+.part-demos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.part-demo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.part-demo-title {
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Astro wraps each island in an element of its own; the widget fills it. */
+.part-demo > astro-island {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.part-demo .frond-widget {
+  flex: 1;
+  margin-top: 0;
+}
+
+@media (min-width: 1101px) {
+  /* A sample longer than its points: the points stay in view beside it. */
+  .part-point > .point-list {
+    position: sticky;
+    top: 32px;
+  }
+
+  .part-point.is-mirrored {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+  }
+
+  .part-point.is-mirrored > :first-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .part-point.is-mirrored > :last-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 1100px) {
+  .part-point,
+  .part-demos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

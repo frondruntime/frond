@@ -1,180 +1,171 @@
 # AGENTS
 
-<repo>
-  <name>frond</name>
-  <purpose>Public publishing surface for the Effect-powered Frond runtime packages.</purpose>
-  <stack>Bun, TypeScript, Effect v4, MobX, React, Biome.</stack>
-  <package-manager>bun</package-manager>
-</repo>
+This repository is Frond 1.0: the Frond node graph runtime rebuilt on Sorus. Frond 0.x stays on
+MobX on branch `0.x`. Stack: Bun, TypeScript 6, Effect 4 (exact pin in
+`package.json`), Biome 2, Sorus (exact pin), and React 19 for the adapter.
 
-<operating-principles>
+This file is the only unconditional read. It holds the hard rules and the starting points the owner
+settled.
 
-## Agent Stance
+## Starting points
 
-- High signal, low noise. Every sentence must carry information.
-- Verify before asserting. Search the workspace before claiming an API shape, file path, package export, or command exists.
-- Prefer existing structure. Follow local package boundaries, naming, error style, and docs layout before introducing new patterns.
-- Keep scope tight. Do the requested work. Report unrelated issues; do not fix them without explicit approval.
-- Use deterministic tools. Formatting, import order, type checks, tests, and line counts belong to tools.
-- Separate fact from inference. Mark assumptions when a conclusion depends on incomplete evidence.
+- **Authoring is Effect-only.** Acquire, live, operations, and workflows are I/O and run as Effects.
+  Quick synchronous state is Sorus: a node's result may hold Sorus boxes, written directly through
+  `Realm.update`, outside Frond's lane. Frond's lane and its fences cover Frond's own writes, not
+  those box writes, and each incarnation's acquire makes its own boxes.
+- **The kernel is carried over.** `packages/core/src/kernel/` and
+  `packages/core/src/interruption/interruptReason.ts`, with their tests, were copied from the
+  earlier 1.0 build unchanged, then their rule citations were rewritten as reasons. The kernel is
+  engine-free: a cell's value is `unknown`, and `biome.json` refuses an import of
+  `@frondruntime/sorus` or `react` under `kernel/`.
+- **Everything else is ported from spec**, not from code: `docs/guarantees.md` says what is built
+  so far.
+- **Packages keep their names** (`@frondruntime/core` and the rest), at a `1.0.0` prerelease
+  version (`1.0.0-alpha.0`), set up to publish under the `next` tag. Only the owner publishes.
 
-</operating-principles>
+## Layout
 
-<workflow>
+- `packages/core/src/kernel/`: the pure cell state machine (`step`) and the scheduler.
+- `packages/core/test/kernel/`: its tests.
+- `packages/react/`: the React adapter, `@frondruntime/react`. Its tests render into happy-dom,
+  which `packages/react/bunfig.toml` preloads, and Bun reads `bunfig.toml` from the directory it
+  runs in, so they run from `packages/react`: `cd packages/react && bun --conditions=source test
+  ./test`.
+- `packages/devtools/` and `packages/hub/`: the dev-only devtools and the MCP hub it serves.
+- `scripts/`: the dist build and the pack check, run by `bun run build` and `bun run verify:pack`.
+- `apps/site`: the 1.0 site, a skeleton for now: `bun run site`. Its look, docs shell, and Markdown
+  pipeline come from `@frondruntime/site-kit` (`frondruntime/site-kit`), pinned to a commit in
+  `apps/site/package.json`; a change to them is made there, then the pin moves. Its pages are
+  `docs/public`, one folder per section, synced in by `bun run --cwd apps/site sync`.
+- `apps/playground`: a chat app on Frond, Effect RPC, and Sorus, written as an app would be, with a
+  local chat server: `bun run playground`. The docs teach the patterns it uses. Its tests run in
+  `bun run test`, against the server on a free port.
+- `docs/guarantees.md`: what an app can count on in normal use, what is built, and the open
+  questions.
+- `docs/vocabulary.md`: one name per concept, and the rejected synonyms.
+- `docs/decisions.md`: the owner's rulings in effect.
+- `.biome/plugins/`: grit rules Biome runs over the source.
+- `node_modules/effect/AGENTS.md`: Effect's own guide, shipped with the pinned version, with its
+  topic guides in `node_modules/effect/ai-docs/`. Read it before writing Effect code, and search
+  `node_modules/effect/src` for what it does not cover. It outranks any other Effect doc, skill,
+  or memory, which may describe another version.
+- `.agents/skills/` (also `.claude/skills/`): the rules by area. Load `frond-kernel` for
+  `packages/core/src/kernel/` or `packages/core/src/runtime/`, `frond-effect` for Effect code in
+  `packages/core/src/`, and `frond-testing` for `packages/core/test/`.
+- `.agents/skills/sorus-*`: Sorus's own skills, installed from Sorus's repository and recorded in
+  `skills-lock.json`. Load `sorus-overview` first for any code that uses Sorus, then the task's
+  skill (`sorus-state`, `sorus-with-effect`, `sorus-react-components`,
+  `sorus-stages-and-live-data`, `sorus-saving-and-history`, `sorus-testing-and-errors`,
+  `sorus-from-mobx`). They are generated output: never hand-edit them. When Sorus's pin moves, run
+  `npx skills add frondruntime/sorus -s '*' -a claude-code -y` from the root and commit the result
+  with the bump, so the skills match the pinned version.
 
-## Default Workflow
+## Setup
 
-1. Read relevant files before editing.
-2. Check root and package-local package.json scripts before running commands.
-3. Prefer rg / rg --files for search.
-4. Make the smallest coherent change that satisfies the request.
-5. Re-read modified files.
-6. Run the narrowest useful verification command.
-7. Report what changed, what was verified, and any residual risk.
+Sorus, sorus-effect, and sorus-react are installed from the registry at an exact version, so React
+resolves to one copy across Frond, Sorus, and the tests:
 
-</workflow>
+```bash
+bun install
+```
 
-<release-flow>
+A Sorus change reaches Frond as a Sorus release and a version bump here. The published packages
+ship `src`, and TypeScript and `bun --conditions=source` resolve their `source` export condition,
+so Sorus's `src` is read with no build.
 
-## Release Flow
+## Hard rules
 
-This repository uses release-please-style release automation. Release notes and version bumps are inferred from Conventional Commit messages in merged history, usually the squash merge title.
+1. **Remote state is the owner's call.** Never push any branch or repository, open, edit, or merge a pull request,
+   publish a package, or change anything else remote unless the owner asked for that exact action
+   in this conversation. One approval covers one action.
+2. **Bun only.** Run only scripts that exist in `package.json` today (`build`, `check`,
+   `format`, `lint`, `playground`, `site`, `test`, `typecheck`, `verify:pack`), plus
+   `bun --conditions=source test <path>` for one file or directory. No npm, pnpm, yarn, or npx,
+   except the one `npx skills add` command under Layout that refreshes Sorus's skills.
+3. **Never invent** an import, export, path, package name, or command. Verify it in the workspace
+   first, and a Sorus name in its shipped source,
+   `packages/core/node_modules/@frondruntime/sorus/src` (or `../sorus` where that checkout exists).
+4. **Conventional Commits.** Every title is `type(scope): subject`. Scopes: `core`, `react`,
+   `devtools`, `hub`, `build`, `ci`, `docs`, `release`, `skills`.
+5. **Stage by path.** Never `git add -A` or `git add .`. Never a bare `git stash`; the stash stack
+   is shared with every checkout.
+6. **American English.** No abbreviated names: `workflow`, never `wf`; `operation`, never `op`.
+7. **Generated output is derived.** Never hand-edit `dist`, `bun.lock`, `node_modules`, or a
+   `version` field.
+8. **Never weaken a check** to make it pass: no disabled lint rule, loosened `tsconfig.base.json`,
+   suppression the owner did not approve, deleted CI step, or skipped hook.
+9. **Do not touch what you did not make.** Never revert, reformat, or stage changes you did not
+   make, here or in `../sorus`. Report unrelated problems; do not fix them.
+10. **Report faithfully.** State what ran, what passed, what failed, and what was not checked. A
+    result counts only if it ran after the last relevant edit. Run `bun run check` on the last
+    commit and put the result in the hand-back.
+11. **No ruling or skill IDs in source.** A comment states the reason in place, so it reads
+    without another page. The kernel's row labels (`R1` to `R50`, `P1`, `P2`) stay: they name a
+    transition in the same source.
 
-- Use `fix:` for patch releases.
-- Use `feat:` for minor releases.
-- Use `type!:` or a `BREAKING CHANGE:` footer for major releases.
-- Use `docs:`, `test:`, `chore:`, `refactor:`, `build:`, or `ci:` only when no package release should be produced.
-- Prefer scopes when useful: `core`, `react`, `devtools`, `hub`, `build`, `ci`, `docs`, `release`.
-- Make PR titles merge-ready Conventional Commit titles.
-- Put release-note context in the PR body when the change should appear in a GitHub release.
-- Release-please creates version/changelog/tag/GitHub-release artifacts; npm publication remains a separate local manual step.
-- Never wire npm publish into CI without an explicit release-policy change. Do not add npm tokens or trusted publishing by default.
-- Before publishing, run `bun run publish:npm:dry-run` locally. It builds, packs, installs the `.tgz` files in a clean Bun consumer, typechecks with NodeNext, and runs an ESM import smoke.
-- Publish with `bun run publish:npm` locally from an interactive terminal so npm can prompt for 2FA.
+## How a change is made
 
-</release-flow>
+A slice is one change the owner can judge from one summary.
 
-<commands>
+1. **Plan** in the conversation: the goal as what a test will observe, every file the change
+   touches, every value the workspace already defines that it reuses, and every open choice with
+   the default you would take. Send the open choices to the owner in one batch and wait. A choice
+   that turns up later takes the most conservative default, named in the commit body and the
+   hand-back.
+2. **Build** on a `slice/<name>` branch cut from `main` with `git worktree add`, and run
+   `bun install` there. For a behavior change, write the failing test first. For a change under
+   `packages/core/src/runtime/`, design from the kernel and the Effect source alone, and first add
+   the operations and probes the seeded model test (`test/runtime/model.test.ts`) needs to reach
+   the change. Commit locally.
+3. **Gate.** Run `bun run check` once, in the slice's worktree, on the last commit.
+4. **Review**, once per slice, for a diff under `packages/core/src/kernel/` or
+   `packages/core/src/runtime/`, by a read-only reviewer that did not write the diff. The
+   prompt names the diff, the guarantees and plan it touches, and the golden-path bullet of
+   `docs/decisions.md`. It lists no misuse to try and asks for no "not checked" list. Each finding
+   is four lines: the sentence it makes false, quoted with `path:line`; the repro, as one complete
+   test using only normal-shaped code; its output, or "unrun"; which shape tests it passes. No
+   fix. At most five findings, and at most three Edge lines of one sentence each, with no probe.
 
-## Commands
+   The builder runs each unrun repro first: green is dropped, red is classified. The class of
+   every finding goes in the hand-back. A Bug: the repro becomes a test, then the fix; a bug the
+   model test missed becomes a model operation. A Silence: the most conservative default. An
+   Edge: at most one doc sentence. The fix is not reviewed again.
 
-- Use bun.
-- Do not use another package manager unless explicitly asked.
-- Do not call raw binaries when an existing script covers the job.
+   **Cost test.** Before writing a fix, state what it adds: states, flags, fences, branches, tests
+   beyond the repro. A fix that deletes or unifies goes ahead. One that adds any of these goes to
+   the owner unless it is the only fix for a Bug. A second fix to code this slice already fixed
+   goes to the owner.
+5. **Hand back.** Fast-forward `main` onto the slice branch, remove the worktree, and send the
+   owner one message: what changed, the gate result, the defaults taken, open questions, and the
+   commits pushed. Then stop.
 
-</commands>
+**Fast lane.** A commit that changes only docs, comments, or tests is made on `main` directly,
+once `bun run check` passes on it: no worktree and no review. Anything that changes behavior takes
+every step.
 
-<architecture>
+## Sorus patches
 
-## Frond Direction
+Frond's work may need a change in Sorus. Sorus is its own repository with its own rules
+(`../sorus/AGENTS.md`), and Frond layers on top of it, never the other way around.
 
-Frond keeps the MobX-facing public model and runs runtime execution through Effect.
+- A Sorus change is committed in `../sorus`, under Sorus's rules, as its own commit with a reason
+  that stands without Frond: Sorus keeps Frond's vocabulary (node, driver, lane, commit) out of its
+  code and docs, and adds no API until a use needs it.
+- The Frond commit that needs it names the Sorus commit by its hash in its body.
+- Pushing or publishing Sorus is the owner's call, each time.
 
-- Runtime must enforce node identity, readiness, operation admission, liveness, cancellation, lifecycle/resource ownership, and stale-commit rules.
-- React consumers use node classes, useNode, useNodes, Suspense, ErrorBoundary, computed fields, and domain methods.
-- Driver authors write flattened hooks through the flavored spec factories (`serviceSpec.async` / `.effect`); `Driver.Async`/`Driver.Effect` build pre-built or shared drivers for `.fromDriver`/`specWithDriver`.
-- Runtime owns graph identity, dependency readiness, per-node serialization, cancellation, lifecycle/resource ownership, release, telemetry, and command execution.
-- Graph/runtime owns node construction, lifecycle state, attempts, eviction, and liveness demand records.
-- Node owns MobX domain state, computed getters, domain methods, and observation-derived liveness signals.
-- MobX and React are adapters. They may mirror, subscribe, schedule through handles, and translate state for consumers. They must not own readiness or driver liveness truth.
-- Node-to-node dependencies remain Frond graph edges. Effect Layer is for runtime services and driver dependencies, not a replacement for keyed node identity.
+## Precedence and scope
 
-## Package Boundaries
+- `docs/guarantees.md` sets the goal: what holds in normal use, with best effort beyond it. Then
+  `docs/decisions.md`, then code merged on `main`.
+- The open questions at the end of `docs/guarantees.md` are the owner's call; a slice that meets
+  one asks.
+- A question no rule or ruling answers goes to the owner with the default you would take. A default
+  taken without asking goes in the commit body and the hand-back.
 
-- packages/core owns @frondruntime/core.
-- packages/react owns @frondruntime/react.
-- packages/devtools owns @frondruntime/devtools (public hub client).
-- packages/rootstock owns @frondruntime/rootstock (private, unpublished).
-- apps/hub owns @frondruntime/hub (devtools daemon app, workspace member).
-- Keep this repository focused on public runtime packages and their supporting release/test tooling.
-- No package may import from another package private source path.
-- Runtime, graph, driver, node, keys, and MobX core must not import React or React adapter modules.
-- Keep package barrels thin. Package index.ts files expose public surface; they must not hide runtime behavior.
+## Decisions
 
-## Hard No-list
-
-- Do not use React presence as driver liveness.
-- Do not mutate GraphNodeCell state from callback bridges unless the mutation is serialized through the node cell actor.
-- Do not merge Effect service DI with Frond node spec overrides. They solve different dependency problems.
-- Do not preserve obsolete APIs by default. Back compatibility is not required unless explicitly requested.
-
-</architecture>
-
-<code-policy>
-
-## TypeScript And Effect
-
-- Keep public fallible runtime boundaries as Effect where composition, typed failure, scope, or concurrency matters.
-- Keep React/UI consumption Promise/MobX-native unless explicitly designing an Effect app surface.
-- Prefer strict discriminated unions for domain states, protocol packets, outcomes, and lifecycle phases.
-- Match closed runtime protocols, graph jobs, events, commands, and lifecycle states exhaustively.
-- Distinguish expected domain failures from defects. Expected failures should be typed and recoverable. Defects should fail loudly.
-- Caller-visible operation outcomes surface as store `operationFailure` in React.
-- Render-critical failures throw to the nearest error boundary.
-- Out-of-band observer, projection, schedule, sink, and subscriber defects become diagnostic runtime events.
-- Do not silently coerce malformed config, query, policy, or protocol values unless a design note explicitly names that contract.
-- Do not build domain objects with conditional spread fragments. Normalize to a named value or return an explicit object variant.
-
-## Compatibility
-
-- Back compatibility is not required unless explicitly requested.
-- Authorized replacements may remove obsolete files, aliases, shims, re-exports, comments, and parallel paths.
-
-</code-policy>
-
-<skills>
-
-## Skill Use
-
-Before starting work, check whether a repo-local skill under .agents/skills applies. Load only the relevant SKILL.md files.
-
-Likely skills:
-
-- agent-self-check
-- biome-grit-rules
-- biome-tooling
-- bun-test
-- bun-workspace
-- cleanup-audit
-- code-review
-- effect-concurrency-lifecycle
-- effect-errors-schema
-- effect-observability-time
-- effect-services-layers
-- effect-testing-runtime
-- effect-v4
-- frond-architecture-review
-- monorepo-maintenance
-- official-skills-routing
-- refactoring-discipline
-- release-flow
-- testing-patterns
-- typescript-strict
-
-The official public Frond skills live under `skills/` (`frond-node-authoring`, `frond-graph-topology`, `frond-node-testing`, `frond-react`, `frond-debugging`, `frond-review`). They MUST be loaded for any Frond-consumer-facing authoring, testing, or review topic (writing/migrating nodes, testing node behavior, reviewing node/graph/React usage as a Frond consumer would). `official-skills-routing` maps topics to those files. Internal `.agents/skills` entries defer to them where they overlap; treat `.agents/skills` as repo-maintainer-facing (tooling, release, structure, review process) rather than Frond-API-facing.
-
-Skill names under `.agents/skills` must never collide with a public skill name under `skills/`: the `skills` CLI scans both, so a duplicate name is ambiguous to anyone installing from this repository.
-
-</skills>
-
-<generated-files>
-
-## Generated Files
-
-- Treat dist, build output, lockfiles, generated docs caches, and node_modules as derived unless a package explicitly treats them as source.
-- Edit source first.
-- Regenerate derived files only through package scripts or documented build commands.
-- Do not hand-edit generated output.
-
-</generated-files>
-
-<hard-rules>
-
-## Hard Rules
-
-- American English only in prose, identifiers, comments, and artifacts unless preserving external API names or proper nouns.
-- Never invent scripts, imports, package names, or exports.
-- Do not edit generated dist files unless the task explicitly asks for generated output.
-- Do not revert user changes unless explicitly instructed.
-
-</hard-rules>
+`docs/decisions.md` holds the owner's rulings in effect, by area. Record a ruling in the commit
+that carries it out, as a bullet in its area with its reason in one sentence when the reason is not
+obvious. A ruling that changes another is an edit of that bullet. A builder's default goes in the
+commit body and becomes a ruling only if the owner keeps it.

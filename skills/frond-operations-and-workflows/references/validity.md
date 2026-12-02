@@ -1,0 +1,112 @@
+# Validity
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/validity.md.
+
+Sections: Example, Rules, Answers, See also.
+
+## Example
+
+`Directory` is the room list the home screen shows, read over `Transport` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). Its policy is `manual`: after `Room`'s `join` ([Start](https://frondruntime.dev/docs/start)) the app marks the list stale, and the next read serves the held list while a refresh fetches the new one. Mark a value stale where the app learns it changed: in the operation that changed it, in a live body that hears of a change, or in a screen's effect cleanup when coming back to it should fetch again.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { Transport } from "./cleanup";
+
+class Directory extends Frond.Node(
+  {
+    name: "Directory",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $rooms: Box<readonly string[]> }>(),
+    resultValidity: { policy: "manual" },
+    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { transport } = context.dependencies;
+        return yield* Effect.succeed({ $rooms: Box.make(context.realm, transport.result.rooms()) });
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const { transport } = context.dependencies;
+        context.update((_read, write) => {
+          write(context.result.$rooms, transport.result.rooms());
+        });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+```
+
+The test joins a room, marks `Directory` stale, reads, and waits for the refresh to land.
+
+```ts
+import { expect, test } from "bun:test";
+import { Testing } from "@frondruntime/core/testing";
+import { Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { OpenSocket } from "./cleanup";
+import { memoryNames, Names } from "./session";
+import { Room } from "./start";
+import { Directory } from "./validity";
+
+test("a stale read answers the held list, and the refresh lands the new one", async () => {
+  const rooms = ["general"];
+  const open = () => ({ rooms: () => rooms, close: () => {} });
+  await using runtime = await Effect.runPromise(
+    Testing.start().pipe(
+      Effect.provideService(OpenSocket, open),
+      Effect.provideService(Names, memoryNames("ada"))
+    )
+  );
+  const directory = runtime.handle(Directory);
+  const held = await Effect.runPromise(directory.read);
+
+  await Effect.runPromise(runtime.handle(Room, { roomId: "garden" }).operations.join());
+  rooms.push("garden");
+  await Effect.runPromise(directory.validity.invalidate);
+  const stale = Realm.untracked(runtime.realm, (read) => read(directory.validity.state));
+  expect(stale._tag).toBe("Stale");
+
+  expect(await Effect.runPromise(directory.read)).toBe(held);
+  await Effect.runPromise(Testing.settle(runtime));
+
+  const seen = Realm.untracked(runtime.realm, (read) => [
+    read(held.result.$rooms),
+    read(directory.validity.state),
+  ]);
+  expect(seen).toEqual([["general", "garden"], { _tag: "Current" }]);
+});
+```
+
+## Rules
+
+- Declare a `refresh` on every node whose policy is `manual` or `timeBound`. Nothing else makes a stale value current, so a declaration without one fails to compile.
+- A read of a stale value answers the held result at once and starts one refresh; reads during it share that refresh. It lands the value `Current` unless a mark came after it began.
+- Only `handle.read`, a first watcher of `handle.state`, or `invalidate` on a watched node starts a stale refresh. A screen kept mounted while hidden does none of these, so run `handle.read` when it shows again.
+- A refresh that fails on a stale value holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
+- `context.validity.confirm` marks the value current only if the call succeeds and nothing marked it stale since. An `invalidate` later in the same body undoes it.
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `resultValidity` | A node field: `{ policy: "static" }` (default, never stale), `{ policy: "manual" }` (stale when the app marks it), or `{ policy: "timeBound", staleAfter }` (stale when a read finds the positive finite duration `staleAfter` passed since the value landed; no timer runs). |
+| `handle.validity` | `state`, a Sorus computed of `ValidityState`. On a node whose policy is not `static`, also `invalidate`: an Effect that marks the held value stale and answers once marked, without waiting for the refresh. |
+| `handle.landedAt` | A Sorus computed: epoch milliseconds, from the runtime's clock, when the held value last landed. `undefined` while the node holds none. |
+| `ValidityPolicy` | `"static"`, `"manual"`, or `"timeBound"`: the `policy` of `resultValidity`. |
+| `ValidityState` | `{ _tag: "Current" }` or `{ _tag: "Stale", staleAt }`, `staleAt` in epoch milliseconds. A node holding no value, and a new incarnation, read `Current`. |
+| `ValidityCause` | Why a `ValidityChanged` event fired: `"invalidate"` and `"staleAfter"` make the value stale, `"refresh"` and `"confirm"` make it current. |
+| `OperationValidity` | An operation's `context.validity`: `state` and `invalidate` as above, plus `confirm`, which marks the value current as the call lands and restarts `staleAfter` from then. |
+
+## See also
+
+- [Params and refresh](https://frondruntime.dev/docs/nodes/refresh): the refresh a stale read starts
+- [Operations](operations.md): bodies that call `confirm`
+- [Observability](https://frondruntime.dev/docs/tools/observability): `ValidityChanged` events

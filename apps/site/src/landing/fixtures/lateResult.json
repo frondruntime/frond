@@ -1,0 +1,62 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "at": 0,
+      "node": "Profile",
+      "instance": 1,
+      "identity": "{\"userId\":\"ann\"}",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 2,
+      "at": 0,
+      "node": "Profile",
+      "instance": 1,
+      "identity": "{\"userId\":\"ann\"}",
+      "incarnation": 1,
+      "_tag": "IncarnationEnded",
+      "reason": "Evicted"
+    },
+    {
+      "seq": 3,
+      "at": 0,
+      "node": "Profile",
+      "instance": 1,
+      "identity": "{\"userId\":\"ann\"}",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 4,
+      "at": 0,
+      "node": "Profile",
+      "instance": 1,
+      "identity": "{\"userId\":\"ann\"}",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Interrupted"
+    },
+    {
+      "seq": 5,
+      "at": 0,
+      "node": "Profile",
+      "instance": 1,
+      "identity": "{\"userId\":\"ann\"}",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    }
+  ],
+  "read": {
+    "_tag": "Interrupted",
+    "reason": "Evicted"
+  },
+  "before": "Pending",
+  "after": "Idle"
+}
