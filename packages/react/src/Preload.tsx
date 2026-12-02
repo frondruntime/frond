@@ -1,60 +1,65 @@
+// Nodes read in layers before a subtree renders. Each layer is a `useNodes` map or list read in its own
+// component, which renders the next layer only once its own nodes are `Ready`: the nodes of one
+// layer acquire side by side, and a later layer starts only after the earlier ones.
 import type { ReactNode } from "react";
-import type { CheckedReactNodeInputMap, ReactNodeInputMap } from "./types";
-import { useNodeMap } from "./useNodes";
+import { type ErasedEntries, type NodeEntries, useNodeList } from "./useNodes";
 
-export interface PreloadProps<TLayers extends ReadonlyArray<ReactNodeInputMap>> {
-  readonly nodes: TLayers & {
-    readonly [TIndex in keyof TLayers]: CheckedReactNodeInputMap<TLayers[TIndex]>;
-  };
-  readonly children: ReactNode;
-}
+type Layer = ErasedEntries;
 
-/**
- * Boots one or more node layers before rendering children.
- *
- * Use for route-level data requirements. Each layer is a `useNodes` input map;
- * later layers wait until earlier layers are ready.
- */
-export function Preload<const TLayers extends ReadonlyArray<ReactNodeInputMap>>({
-  nodes,
-  children,
-}: PreloadProps<TLayers>): ReactNode {
-  return nodes.length === 0 ? (
-    children
-  ) : (
-    <PreloadLayers nodes={nodes as ReadonlyArray<ReactNodeInputMap>} index={0}>
-      {children}
-    </PreloadLayers>
-  );
-}
-
-interface PreloadLayersProps {
-  readonly nodes: ReadonlyArray<ReactNodeInputMap>;
-  readonly index: number;
+export interface PreloadProps<Layers extends ReadonlyArray<object>> {
+  /** The layers in the order they are read, each a map or a list of entries as `useNodes` takes. */
+  readonly nodes: Layers & { readonly [Index in keyof Layers]: NodeEntries<Layers[Index]> };
   readonly children?: ReactNode;
 }
 
-function PreloadLayers({ nodes, index, children }: PreloadLayersProps): ReactNode {
-  const entry = nodes[index];
+/** Reads one layer, then renders what follows it. */
+const PreloadLayer = ({
+  layer,
+  children,
+}: {
+  readonly layer: Layer;
+  readonly children: ReactNode;
+}): ReactNode => {
+  useNodeList(layer);
+  return children;
+};
 
-  return entry === undefined ? (
-    children
-  ) : (
-    <PreloadLayer entry={entry}>
-      <PreloadLayers nodes={nodes} index={index + 1}>
+/** Reads the layers from `index` on, each inside the one before it, then renders the children. */
+const PreloadLayers = ({
+  layers,
+  index,
+  children,
+}: {
+  readonly layers: ReadonlyArray<Layer>;
+  readonly index: number;
+  readonly children?: ReactNode;
+}): ReactNode => {
+  const layer = layers[index];
+  if (layer === undefined) {
+    return children;
+  }
+  return (
+    <PreloadLayer layer={layer}>
+      <PreloadLayers layers={layers} index={index + 1}>
         {children}
       </PreloadLayers>
     </PreloadLayer>
   );
-}
+};
 
-interface PreloadLayerProps {
-  readonly entry: ReactNodeInputMap;
-  readonly children?: ReactNode;
-}
-
-function PreloadLayer({ entry, children }: PreloadLayerProps): ReactNode {
-  useNodeMap(entry as never, false);
-
-  return children;
-}
+/**
+ * Renders its children once the nodes of every layer are `Ready`, reading the layers in turn:
+ * `<Preload nodes={[{ session: [Session] }, { orders: [Orders, { shopId }] }]}>`. Each layer is a
+ * map or a list of entries as `useNodes` takes; its nodes acquire side by side, and a layer starts only once
+ * the layers before it are `Ready`. Suspends while a layer acquires and throws its failure for the
+ * nearest error boundary, as `useNodes` does. With no layers it renders its children at once.
+ */
+export const Preload = <const Layers extends ReadonlyArray<object>>({
+  nodes,
+  children,
+}: PreloadProps<Layers>): ReactNode => (
+  // Each layer's entries are checked against their nodes above, which the erased list cannot carry.
+  <PreloadLayers layers={nodes as ReadonlyArray<Layer>} index={0}>
+    {children}
+  </PreloadLayers>
+);

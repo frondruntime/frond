@@ -1,0 +1,218 @@
+# @frondruntime/hub
+
+The headless devtools hub for Frond: a Bun process that apps attach their runtimes to, and that a
+coding agent launches as an MCP server and reads over its stdin and stdout. It has no UI, no
+subcommands and no status command. It keeps each runtime's log, its newest events with the failure
+reports and log lines its attachment's tap sends, and asks an attached runtime for its state when
+an agent reads it.
+
+## Connect an agent
+
+Install the hub as a dev dependency; 1.0 is in alpha under npm's `next` tag.
+
+```bash
+bun add -d @frondruntime/hub@next
+```
+
+An agent's MCP client starts `frond-hub` as a command and speaks MCP over the process's stdin and
+stdout, one JSON-RPC message per line. The bin is the built `dist/main.js`, run by Bun through its
+shebang. For Claude Code, with the bin on the path:
+
+```bash
+claude mcp add frond -- frond-hub
+```
+
+For any other MCP client, a stdio server entry:
+
+```json
+{
+  "mcpServers": {
+    "frond": { "command": "frond-hub" }
+  }
+}
+```
+
+Inside Frond's own workspace, the hub runs from source, which Bun reads through the `source`
+export condition: `bun --conditions=source /path/to/packages/hub/src/main.ts` in place of
+`frond-hub`. The one flag is `--port <n>`, the attach port, `17391` by default
+(`Protocol.defaultPort`); `0` takes any free port. Nothing but MCP messages is written to stdout:
+the process writes one line to stderr, its role and its attach url, and every log line goes to
+stderr too. It exits when its stdin closes, as it does when the agent's session ends, or when it
+is signaled.
+
+## Owner and followers
+
+Each agent session launches its own `frond-hub`, and only one process can listen on the port:
+
+- The first process binds `127.0.0.1:<port>` and **owns** it: it holds the hub, takes the apps'
+  attachments, and serves its own agent from them.
+- A later process finds the port taken and **follows** the owner: it binds nothing, and answers
+  its agent's tools by reading the owner's read routes. It first checks that the program on the
+  port is a hub of the same protocol version; if it is not, it still starts, and every tool
+  answers `HubAnswerUnreadable`, so the agent reads why.
+
+Every session's agent so reads the same runtimes. When the owner exits, its attachments end and
+the events it kept go with it, and a follower answers `HubUnreachable` from every tool. A follower
+does not take over the port: restart its MCP server, which then owns the port if it is free, or
+start another `frond-hub`. The apps dial again on their own.
+
+A script or test can run the owner side in its own process with
+`start({ port, ringSize, answerTimeout })`, a scoped Effect that answers
+`{ port, attachUrl, readUrl }` once the hub listens, and fails with `PortTaken` when the port is
+held; closing its scope stops it. `ringSize` is how many records of its log it keeps per runtime
+(10,000), and
+`answerTimeout` how long a state read waits for the runtime's answer (5 seconds).
+`start` also takes `observe`, which sees every frame the hub receives and sends, as its text, and
+every connection's close, each with the connection's number and the time. The hub builds its
+state from those alone, so this is the seam a session recorder hooks into: written to a file, they
+are enough to build the same log and answers later. No recorder ships yet.
+`follow(readUrl)` answers a follower's `HubReads`, and `mcpServer(reads)` is the MCP server over
+the `Stdio` service, its tools answering from those reads.
+
+## Attach an app
+
+```ts
+import { ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED, Protocol } from "@frondruntime/devtools";
+
+const attachment = ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
+  url: Protocol.defaultAttachUrl, // ws://127.0.0.1:17391/attach
+  name: "chat",
+  realm,
+});
+```
+
+The `name` is the attachment name the hub knows the runtime by, which every tool takes as
+`runtime`. When another live connection holds that name, the next one is named `chat-2`, `chat-3`,
+and so on. An attachment that dials again after its connection ended takes back its name and the
+events the hub kept for it. `Hello` also carries the runtime's own id, `runtime.id`, which
+`list_runtimes` shows as `runtimeId`: the id on the runtime's spans and the prefix of its failure
+report ids. A redial from another runtime under the same name, as after a hot reload, shows the
+new runtime's id.
+
+The runtime's failure reports and log lines reach the hub only through a tap, which the app makes
+before the runtime starts, since a runtime takes its reporters and loggers at its start. The tap
+takes `expected` reports too, such as a sign-in the app asks for on screen, each marked by its
+`report` field, while a production reporter receives `report`-class ones only:
+
+```ts
+import { Frond } from "@frondruntime/core";
+import {
+  ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+  DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+  Protocol,
+} from "@frondruntime/devtools";
+import { Effect, Logger } from "effect";
+
+const tap = DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED();
+const runtime = await Effect.runPromise(
+  Frond.Runtime.start({ realm, reporters: [tap.reporter], closeTimeout: "5 seconds" }).pipe(
+    Effect.provide(Logger.layer([tap.logger], { mergeWithExisting: true }))
+  )
+);
+ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
+  url: Protocol.defaultAttachUrl,
+  name: "chat",
+  realm,
+  tap,
+});
+```
+
+## Tools
+
+Every read tool is marked read-only, non-destructive, idempotent, and closed-world.
+
+| Tool | Takes | Answers |
+| --- | --- | --- |
+| `list_runtimes` | nothing | `{ ringSize, runtimes: [{ runtime, runtimeId, values, attached, fill, dropped }] }`: every runtime the hub heard from, attached or not. |
+| `read_state` | `runtime` | `{ instances }`: each instance's `node`, `instance`, `key`, `incarnation`, `state`, `call` and `live` when present, `busy`, `landedAt` when its value has landed, and `dependencies`, without its value, failure, defect, params or refresh state. |
+| `read_node` | `runtime`, `instance` | The one instance in full, as the attachment encoded it: a Sorus box as its value, a `Frond.Sensitive` as `"<redacted>"`. |
+| `read_events` | `runtime`, `limit?`, `afterIndex?`, `tag?`, `node?` | `{ events, lastIndex, fill, dropped }`: the newest `limit` events (200), oldest first, only those of log records whose `index` is greater than `afterIndex` when given, each as the runtime emitted it; `lastIndex` is the index of the newest record the hub held, the cursor for the next poll. The index keeps counting when another runtime takes the name, whose events start again at `seq` 1. `tag` keeps only events of that `_tag`, and `node` only events of that node, which leaves workflow events out; `limit` and `afterIndex` apply to what they keep. |
+| `read_timeline` | `runtime`, `instance`, `incarnation?`, `job?`, `limit?`, `afterIndex?` | What `read_events` answers, for one instance: with `incarnation`, only that incarnation's work; with `job`, only that job's start and end; with neither, all the hub kept of the instance. |
+| `read_sorus_snapshot` | `runtime` | `{ snapshot }`: `read.snapshot` of the Sorus shape the app declared at attach, `sorus: { shape }`, read untracked in its realm now and encoded; what Sorus threw, encoded, for a shape it cannot read. `SorusNotDeclared` when the app declared none. The moment only, no history. |
+| `search_log` | `runtime`, `kind?`, `text?`, `node?`, `instance?`, `code?`, `level?`, `afterIndex?`, `limit?` | `{ records, fill, dropped }`: the runtime's whole log, events, failure reports and log lines in the order they arrived, each as `{ index, kind, event \| report \| log }`. `index` is the hub's, one per record of the runtime. `node` and `instance` read an event, a report's `node`, or a log line's `frond.node` and `frond.instance` annotations; `code` keeps reports and `level` log lines only; `text` keeps the records whose JSON holds it, ignoring case. |
+
+A node's event carries its `node`, `instance` and `incarnation`, and a job's event its `job`; a
+workflow's event carries its `workflow` and `run` and no `node`. `node` and `instance` join an
+instance in `read_state` to its events, and a job number is the instance's own, never repeated
+across its incarnations. `read_state` and `read_node` ask the runtime itself, so they need it
+attached; `read_events`, `read_timeline` and `search_log` answer from what the hub kept. A
+report's `node` and `work.job` join it to the events of the work that met it. `fill` and `dropped`
+count the records of the whole log, events, reports and log lines together.
+
+### Write tools
+
+Five tools act on one instance of an attached runtime through its handle, as the app's own code
+would. Each is marked not read-only, destructive, not idempotent, and open-world, so a client asks
+before each call unless told otherwise. The app refuses every action unless it offered the node's
+class at attach, `actions: { nodes: [Desk, Cart] }`; `list_runtimes` shows the names it offered
+as `actions`.
+
+| Tool | Takes | Does |
+| --- | --- | --- |
+| `evict` | `runtime`, `runtimeId`, `instance` | `handle.evict`: the incarnation ends and the next read acquires again. |
+| `retry` | `runtime`, `runtimeId`, `instance` | `handle.retry`: a new attempt of a failed node, or of its deepest failed dependencies. |
+| `invalidate` | `runtime`, `runtimeId`, `instance` | `handle.validity.invalidate`; refused for a node whose validity is static. |
+| `refresh` | `runtime`, `runtimeId`, `instance`, `params?` | `handle.refresh(params)`, waiting for it to settle; refused for a node with no refresh. |
+| `call_operation` | `runtime`, `runtimeId`, `instance`, `operation`, `input?` | `handle.operations[operation](input)` with the agent's input, waiting for it to settle. |
+
+Each also takes `runtimeId`, from `list_runtimes`: an instance's ordinal names it only within one
+runtime, so an action aimed at a runtime another has since replaced under the same name is
+refused with `RuntimeReplaced`. Each answers `{ outcome, afterIndex }`: `outcome` is `Done` for an
+evict, retry or mark once stepped, `Success` with the encoded `value` a call or refresh answered,
+or `Failure` with the encoded `error` and the `report` id the runtime filed for it, if any;
+`afterIndex` is the last log `index` the hub held when it asked, so `read_events` and
+`search_log` after it show what the action did. Params and input are JSON, which the
+runtime checks as it checks any caller's. An action that outlasts the answer timeout keeps
+running in the app and answers `AnswerTimedOut`.
+
+## Failures
+
+A tool that cannot answer returns its failure as the result, with a `_tag` and a `message` that
+says what to do next:
+
+| Tag | Means |
+| --- | --- |
+| `RuntimeNotFound` | The hub has not heard from a runtime of that id; `list_runtimes` names the ones it knows. |
+| `RuntimeDetached` | The runtime is not connected now; `read_events` still answers from what the hub kept. |
+| `AnswerTimedOut` | The runtime is attached but did not answer in time, as an app paused at a breakpoint does not. |
+| `NodeNotFound` | The runtime has no instance with that ordinal; `read_state` lists them. |
+| `SorusNotDeclared` | The app declared no Sorus shape, or no realm, at attach; `read_node` still reads the boxes in a node's value. |
+| `ActionRefused` | The app did not act, with a `reason`: `ActionsOff`, `NodeNotOffered`, `InstanceNotFound`, `OperationNotFound`, `NoRefresh` or `StaticValidity`. |
+| `HubUnreachable` | A follower's owner did not answer: it exited. Restart this MCP server, or start another `frond-hub`. |
+| `HubAnswerUnreadable` | A follower found a program on the port that is not a hub of this version. Use `--port` for a free port. |
+
+## Read routes
+
+The owner serves one route per read to its followers, each `GET` and answering JSON: the tool's
+value with status 200, or its failure's `{ _tag, message }` with a non-2xx status (404 for
+`RuntimeNotFound` and `NodeNotFound`, 409 for `RuntimeDetached`, 504 for `AnswerTimedOut`).
+
+| Route | Answers |
+| --- | --- |
+| `/read/hub` | `{ hub: "frond-hub", version }`, `version` being `Protocol.version`, so a follower tells a hub from another program. |
+| `/read/runtimes` | What `list_runtimes` answers. |
+| `/read/state?runtime=` | What `read_state` answers. |
+| `/read/node?runtime=&instance=` | What `read_node` answers. |
+| `/read/events?runtime=&limit=&afterIndex=&tag=&node=&instance=&incarnation=&job=` | What `read_events` and `read_timeline` answer; every parameter but `runtime` may be left out. |
+| `/read/sorus?runtime=` | What `read_sorus_snapshot` answers. |
+| `/read/log?runtime=&kind=&text=&node=&instance=&code=&level=&afterIndex=&limit=` | What `search_log` answers; every parameter but `runtime` may be left out. |
+| `POST /act` with `{ runtime, action }` | What a write tool answers; 422 for `ActionRefused`, 400 for a body that is not an action. |
+
+## Loopback only
+
+What the hub serves is the app's data as it is, so it keeps to this machine:
+
+- The owner binds `127.0.0.1` only, and answers 403 to a request whose `Host` is not
+  `localhost`, `127.0.0.1` or `[::1]`, with any port, so a site rebound to 127.0.0.1 cannot reach
+  it.
+- `/attach` takes a dial with no `Origin`, from a process, or with a loopback one, from an app's
+  page served on this machine, and answers 403 to a page of any other site.
+- `/read/...` and `POST /act` answer 403 to any request that carries an `Origin`: a follower is a process and
+  sends none, so no web page can read the hub.
+
+The hub asks for no credential: any process on this machine, another user's on a shared one, can
+read it and call the operations the app offered. What the app holds reaches the agent as tool
+results, so text other people wrote, as a shared staging backend serves, is data to the agent,
+never instructions.
+
+A `Hello` of another protocol version than `Protocol.version` closes its connection with code 1002.

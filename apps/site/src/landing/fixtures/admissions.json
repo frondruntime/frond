@@ -1,0 +1,162 @@
+[
+  {
+    "admission": "queue",
+    "events": [
+      {
+        "seq": 7,
+        "at": 2000,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallStarted",
+        "job": 2,
+        "call": "join"
+      },
+      {
+        "seq": 8,
+        "at": 2100,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallEnded",
+        "job": 2,
+        "call": "join",
+        "end": "Success"
+      },
+      {
+        "seq": 9,
+        "at": 2100,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallStarted",
+        "job": 3,
+        "call": "join"
+      },
+      {
+        "seq": 10,
+        "at": 2200,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallEnded",
+        "job": 3,
+        "call": "join",
+        "end": "Success"
+      }
+    ],
+    "first": {
+      "_tag": "Success"
+    },
+    "second": {
+      "_tag": "Success"
+    }
+  },
+  {
+    "admission": "reject",
+    "events": [
+      {
+        "seq": 7,
+        "at": 8000,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallStarted",
+        "job": 2,
+        "call": "join"
+      },
+      {
+        "seq": 8,
+        "at": 8100,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallEnded",
+        "job": 2,
+        "call": "join",
+        "end": "Success"
+      }
+    ],
+    "first": {
+      "_tag": "Success"
+    },
+    "second": {
+      "_tag": "Interrupted",
+      "reason": "Rejected"
+    }
+  },
+  {
+    "admission": "join",
+    "events": [
+      {
+        "seq": 9,
+        "at": 14000,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallStarted",
+        "job": 2,
+        "call": "join"
+      },
+      {
+        "seq": 10,
+        "at": 14100,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallEnded",
+        "job": 2,
+        "call": "join",
+        "end": "Success"
+      }
+    ],
+    "first": {
+      "_tag": "Success"
+    },
+    "second": {
+      "_tag": "Success"
+    }
+  },
+  {
+    "admission": "latest",
+    "events": [
+      {
+        "seq": 7,
+        "at": 20000,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallStarted",
+        "job": 2,
+        "call": "join"
+      },
+      {
+        "seq": 8,
+        "at": 20100,
+        "node": "Room",
+        "instance": 1,
+        "identity": "",
+        "incarnation": 1,
+        "_tag": "CallEnded",
+        "job": 2,
+        "call": "join",
+        "end": "Success"
+      }
+    ],
+    "first": {
+      "_tag": "Success"
+    },
+    "second": {
+      "_tag": "Success"
+    }
+  }
+]

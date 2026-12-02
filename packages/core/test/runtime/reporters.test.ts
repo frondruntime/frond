@@ -1,0 +1,428 @@
+// Report delivery: each `report`-class report reaches every reporter in `RuntimeOptions` once,
+// for a live body, a close and a workflow as for an acquire, a call or a refresh; a reporter reads
+// its own queue in a fiber of its own, as a sink does, and its failure is dropped where it is read.
+import { describe, expect, test } from "bun:test";
+import { Realm } from "@frondruntime/sorus-effect";
+import { Data, Effect } from "effect";
+import { Frond } from "../../src/index";
+import { errorOf, run, turns } from "./runtimeTestFixtures";
+
+class Busy extends Data.TaggedError("Busy")<{ readonly retryIn: number }> {}
+
+/** A runtime whose reporter collects what it receives. */
+const reported = async (more: ReadonlyArray<Frond.Reporter> = []) => {
+  const received: Array<Frond.Report> = [];
+  const runtime = await run(
+    Frond.Runtime.start({
+      closeTimeout: "unbounded",
+      realm: Realm.make(),
+      reporters: [
+        {
+          name: "collect",
+          receive: (report) =>
+            Effect.sync(() => {
+              received.push(report);
+            }),
+        },
+        ...more,
+      ],
+    })
+  );
+  return { runtime, received };
+};
+
+class Ledger extends Frond.Node(
+  {
+    name: "Ledger",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<string>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.succeed("ledger");
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      poll: Frond.Operation(
+        function* () {
+          return yield* new Busy({ retryIn: 1 });
+        },
+        {
+          timeout: "unbounded",
+          admission: "join",
+          failures: { Busy: { recovery: "retry", report: "report" } },
+        }
+      ),
+      wait: Frond.Operation(
+        function* () {
+          return yield* new Busy({ retryIn: 1 });
+        },
+        {
+          timeout: "unbounded",
+          admission: "queue",
+          failures: { Busy: { recovery: "retry", report: "expected" } },
+        }
+      ),
+      hush: Frond.Operation(
+        function* () {
+          return yield* new Busy({ retryIn: 1 });
+        },
+        {
+          timeout: "unbounded",
+          admission: "queue",
+          failures: { Busy: { recovery: "retry", report: "silent" } },
+        }
+      ),
+    },
+  }
+) {}
+
+describe("a reporter", () => {
+  test("receives each reported failure once, and no expected or silent one", async () => {
+    const { runtime, received } = await reported();
+    const ledger = runtime.handle(Ledger);
+    await run(ledger.read);
+    const [left, right] = await run(
+      Effect.all([Effect.flip(ledger.operations.poll()), Effect.flip(ledger.operations.poll())], {
+        concurrency: "unbounded",
+      })
+    );
+    await errorOf(ledger.operations.wait());
+    await errorOf(ledger.operations.hush());
+    await run(turns);
+    expect(received).toEqual([Frond.Report.from(left) as Frond.Report]);
+    expect(Frond.Report.from(right)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("that asks for expected reports receives them beside reported ones, and no silent one", async () => {
+    const development: Array<Frond.Report> = [];
+    const { runtime, received } = await reported([
+      {
+        name: "development",
+        expected: true,
+        receive: (report) =>
+          Effect.sync(() => {
+            development.push(report);
+          }),
+      },
+    ]);
+    const ledger = runtime.handle(Ledger);
+    await run(ledger.read);
+    const reportedOne = await errorOf(ledger.operations.poll());
+    const expectedOne = await errorOf(ledger.operations.wait());
+    await errorOf(ledger.operations.hush());
+    await run(turns);
+    expect(received).toEqual([Frond.Report.from(reportedOne) as Frond.Report]);
+    expect(development).toEqual([
+      Frond.Report.from(reportedOne) as Frond.Report,
+      Frond.Report.from(expectedOne) as Frond.Report,
+    ]);
+    expect(development.map((report) => report.report)).toEqual(["report", "expected"]);
+    await run(runtime.stop);
+  });
+
+  test("receives a dependency's failure once, though its dependent met it too", async () => {
+    const { runtime, received } = await reported();
+    class Session extends Frond.Node(
+      {
+        name: "Session",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<never>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* new Busy({ retryIn: 3 });
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Profile extends Frond.Node(
+      {
+        name: "Profile",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("profile");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const error = await errorOf(runtime.handle(Profile).read);
+    await run(turns);
+    expect(received.map((report) => report.node?.name)).toEqual(["Session"]);
+    expect(Frond.Report.from(error)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("receives a live body's defect and a finalizer's, with their work's kind", async () => {
+    const { runtime, received } = await reported();
+    class Ticker extends Frond.Node(
+      {
+        name: "Ticker",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* Effect.addFinalizer(() => Effect.die(new Error("socket left open")));
+            return "ticker";
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(function* () {
+          yield* Effect.die(new Error("tick failed"));
+        }),
+      }
+    ) {}
+    await run(runtime.handle(Ticker).read);
+    await run(turns);
+    await run(runtime.handle(Ticker).evict);
+    await run(turns);
+    expect(
+      received.map((report) => ({
+        code: report.code,
+        kind: report.work.kind,
+        run: report.work.run,
+        node: report.node,
+        message: report.cause[0]?.message,
+        fingerprint: report.fingerprint,
+      }))
+    ).toEqual([
+      {
+        code: "frond/defect",
+        kind: "live",
+        run: 1,
+        node: { name: "Ticker", instance: 1, incarnation: 1 },
+        message: "tick failed",
+        fingerprint: "frond/defect|Ticker|live",
+      },
+      {
+        code: "frond/defect",
+        kind: "close",
+        run: null,
+        node: { name: "Ticker", instance: 1, incarnation: 1 },
+        message: "socket left open",
+        fingerprint: "frond/defect|Ticker|close",
+      },
+    ]);
+    await run(runtime.stop);
+  });
+
+  test("receives a workflow program's own defect and its recover's failure", async () => {
+    const { runtime, received } = await reported();
+    const SignOut = Frond.Workflow.define({
+      name: "signOut",
+      program: () => Effect.die(new Error("half signed out")),
+      recover: () => Effect.fail(new Busy({ retryIn: 9 })),
+    });
+    const outcome = await Frond.runEffect(runtime.workflow(SignOut));
+    await run(turns);
+    expect(
+      received.map((report) => ({
+        code: report.code,
+        outcome: report.outcome,
+        kind: report.work.kind,
+        node: report.node,
+        workflow: report.workflow,
+        fingerprint: report.fingerprint,
+      }))
+    ).toEqual([
+      {
+        code: "frond/defect",
+        outcome: "Defect",
+        kind: "workflow",
+        node: null,
+        workflow: { name: "signOut", run: 1 },
+        fingerprint: "frond/defect|signOut|workflow",
+      },
+      {
+        code: "Busy",
+        outcome: "Failure",
+        kind: "recover",
+        node: null,
+        workflow: { name: "signOut", run: 1 },
+        fingerprint: "Busy|signOut|recover",
+      },
+    ]);
+    expect(Frond.Report.from(outcome)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("receives a call's failure once when a workflow program ends with it", async () => {
+    const { runtime, received } = await reported();
+    const Poll = Frond.Workflow.define({
+      name: "poll",
+      program: (current) => current.handle(Ledger).operations.poll(),
+      recover: () => Effect.void,
+    });
+    const outcome = await Frond.runEffect(runtime.workflow(Poll));
+    await run(turns);
+    expect(received.map((report) => report.work.kind)).toEqual(["call"]);
+    expect(Frond.Report.from(outcome)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("that fails, dies or throws is dropped where it is read, and every reporter reads on", async () => {
+    const { runtime, received } = await reported([
+      { name: "down", receive: () => Effect.fail("tracker down") },
+      { name: "crashed", receive: () => Effect.die(new Error("tracker crashed")) },
+      {
+        name: "threw",
+        receive: () => {
+          throw new Error("tracker threw");
+        },
+      },
+    ]);
+    const ledger = runtime.handle(Ledger);
+    await errorOf(ledger.operations.poll());
+    await errorOf(ledger.operations.poll());
+    await run(turns);
+    expect(received.length).toBe(2);
+    await run(runtime.stop);
+  });
+
+  test("a dependent's operation that ends with its dependency's call failure answers that call's report", async () => {
+    const { runtime, received } = await reported();
+    class Books extends Frond.Node(
+      {
+        name: "Books",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: () => ({ ledger: Frond.Dependency.on(Ledger) }),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("books");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          sync: Frond.Operation(
+            function* (ctx) {
+              return yield* ctx.dependencies.ledger.operations.poll();
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const error = await errorOf(runtime.handle(Books).operations.sync());
+    await run(turns);
+    expect(received.map((report) => report.work.call)).toEqual(["poll"]);
+    expect(Frond.Report.from(error)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("a recover that rethrows the program's defect delivers no second report", async () => {
+    const { runtime, received } = await reported();
+    const SignOut = Frond.Workflow.define({
+      name: "signOut",
+      program: () => Effect.die(new Error("half signed out")),
+      recover: (cause) => Effect.failCause(cause),
+    });
+    const outcome = await Frond.runEffect(runtime.workflow(SignOut));
+    await run(turns);
+    expect(received.map((report) => report.work.kind)).toEqual(["workflow"]);
+    expect(Frond.Report.from(outcome)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+  test("files an acquire's failure as its acquire's `failures` entry classifies it", async () => {
+    const { runtime, received } = await reported();
+    class Account extends Frond.Node(
+      {
+        name: "Account",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<never>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* new Busy({ retryIn: 4 });
+          },
+          {
+            timeout: "unbounded",
+            failures: { Busy: { recovery: "retry", report: "expected", fields: ["retryIn"] } },
+          }
+        ),
+      }
+    ) {}
+    const error = await errorOf(runtime.handle(Account).read);
+    await run(turns);
+    expect(received).toEqual([]);
+    const report = Frond.Report.from(error);
+    expect({
+      code: report?.code,
+      recovery: report?.recovery,
+      report: report?.report,
+      kind: report?.work.kind,
+      fields: report?.cause[0]?.fields,
+    }).toEqual({
+      code: "Busy",
+      recovery: "retry",
+      report: "expected",
+      kind: "acquire",
+      fields: { retryIn: 4 },
+    });
+    await run(runtime.stop);
+  });
+
+  test("receives a defect for a call whose body interrupted itself, once for all its callers", async () => {
+    const { runtime, received } = await reported();
+    class Upload extends Frond.Node(
+      {
+        name: "Upload",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("upload");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          send: Frond.Operation(
+            function* () {
+              yield* Effect.sleep(1);
+              return yield* Effect.interrupt;
+            },
+            { timeout: "unbounded", admission: "join" }
+          ),
+        },
+      }
+    ) {}
+    const upload = runtime.handle(Upload);
+    await run(upload.read);
+    const [left, right] = await run(
+      Effect.all([Effect.flip(upload.operations.send()), Effect.flip(upload.operations.send())], {
+        concurrency: "unbounded",
+      })
+    );
+    await run(turns);
+    expect(left._tag).toBe("Defect");
+    expect(
+      received.map((report) => ({
+        code: report.code,
+        outcome: report.outcome,
+        kind: report.work.kind,
+        operation: report.work.call,
+      }))
+    ).toEqual([{ code: "frond/defect", outcome: "Defect", kind: "call", operation: "send" }]);
+    expect(Frond.Report.from(left)).toBe(received[0]);
+    expect(Frond.Report.from(right)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+});

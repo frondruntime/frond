@@ -1,135 +1,361 @@
-import { describe, expect, test } from "bun:test";
-import type { Runtime } from "@frondruntime/core";
-import { Effect, Fiber, Layer } from "effect";
-import { RpcClient, type RpcMessage, RpcSerialization } from "effect/rpc";
-import { attachRuntime } from "../src/attach.ts";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
+import { Testing, type TestRuntime } from "@frondruntime/core/testing";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import {
+  type AttachOptions,
+  ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED as attachDevtools,
+} from "../src/attach";
+import { encode } from "../src/encoder";
+import type * as Protocol from "../src/protocol";
+import { type Connection, closedPort, type Hub, run, startHub } from "./devtoolsTestFixtures";
 
-type Batch = {
-  readonly records: ReadonlyArray<{ readonly sequence: number }>;
-  readonly droppedSince: number;
+class Desk extends Frond.Node(
+  {
+    name: "Desk",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ seats: Box<number>; token: Frond.Sensitive<string> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (ctx) {
+        return yield* Effect.sync(() => ({
+          seats: Box.make(ctx.realm, 4),
+          token: Frond.Sensitive.seal("desk-secret"),
+        }));
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      book: Frond.Operation(
+        function* (_ctx, seats: number) {
+          return yield* Effect.succeed(seats);
+        },
+        { timeout: "unbounded", admission: "queue" }
+      ),
+    },
+  }
+) {}
+
+/** The next snapshot answer on `connection`, skipping the events sent before it. */
+const nextAnswer = async (connection: Connection): Promise<Protocol.SnapshotAnswer> => {
+  for (;;) {
+    const message = await connection.next();
+    if (message._tag === "SnapshotAnswer") {
+      return message;
+    }
+    if (message._tag !== "Event") {
+      throw new Error(`the hub expected a snapshot answer and received ${message._tag}`);
+    }
+  }
 };
 
-/**
- * A hub that accepts the attachment and every batch, and keeps the batches.
- *
- * In memory, but on the real codec: payloads are encoded by the same
- * `RpcSerialization.ndjson` holes a socket would use, so a record the wire
- * rejects is rejected here too.
- */
-function fakeHub(): {
-  readonly batches: Array<Batch>;
-  readonly layer: Layer.Layer<RpcClient.Protocol>;
-} {
-  const batches: Array<Batch> = [];
-  let deliver: ((data: RpcMessage.FromServerEncoded) => Effect.Effect<void>) | undefined;
+/** Asks `connection` for a snapshot and answers what came back. */
+const snapshot = async (
+  connection: Connection,
+  requestId: string
+): Promise<Protocol.SnapshotAnswer> => {
+  connection.send(JSON.stringify({ _tag: "SnapshotRequest", requestId }));
+  return nextAnswer(connection);
+};
 
-  const protocol: RpcClient.Protocol["Service"] = {
-    codecFor: RpcSerialization.ndjson.codecFor,
-    supportsAck: false,
-    supportsTransferables: false,
-    run: (_clientId, write) => {
-      deliver = write;
-      return Effect.never;
-    },
-    send: (_clientId, request) => {
-      if (request._tag !== "Request" || deliver === undefined) {
-        return Effect.void;
-      }
+/** The `count` next events on `connection`, each as its tag, seq and dropped count. */
+const nextEvents = async (
+  connection: Connection,
+  count: number
+): Promise<
+  ReadonlyArray<{ readonly tag: string; readonly seq: number; readonly dropped: number }>
+> => {
+  const events = [];
+  for (let index = 0; index < count; index += 1) {
+    const { event, dropped } = await connection.nextEvent();
+    events.push({ tag: event._tag, seq: event.seq, dropped });
+  }
+  return events;
+};
 
-      if (request.tag === "Frond.Attach") {
-        return deliver({
-          _tag: "Chunk",
-          requestId: request.id,
-          values: [{ _tag: "Attached", attachmentId: "attachment-1", values: "shape" }],
-        });
-      }
+let hub: Hub;
+let runtime: TestRuntime;
 
-      if (request.tag === "Frond.Ingest") {
-        batches.push(request.payload as Batch);
-      }
+beforeEach(async () => {
+  hub = startHub();
+  runtime = await run(Testing.start());
+});
 
-      return deliver({
-        _tag: "Exit",
-        requestId: request.id,
-        exit: { _tag: "Success", value: null },
-      });
-    },
-  };
+afterEach(async () => {
+  await run(runtime.stop);
+  hub.stop();
+});
 
-  return { batches, layer: Layer.succeed(RpcClient.Protocol)(protocol) };
-}
+const optionsFor = (overrides: Partial<AttachOptions> = {}): AttachOptions => ({
+  url: hub.url,
+  realm: runtime.realm,
+  reconnectDelay: "10 millis",
+  ...overrides,
+});
 
-/** A runtime that emits exactly the records the test hands it. */
-function fakeRuntime(): {
-  readonly runtime: Runtime.Runtime;
-  readonly emit: (record: Runtime.RuntimeEventRecord) => void;
-} {
-  let listener: ((record: Runtime.RuntimeEventRecord) => void) | undefined;
-  const runtime = {
-    observe: (next: (record: Runtime.RuntimeEventRecord) => void) => {
-      listener = next;
-      return { unsubscribe: () => undefined };
-    },
-    getSnapshotSync: () => ({ runtimeId: "runtime-1" }),
-  } as unknown as Runtime.Runtime;
+describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
+  test("says hello with its name first, then sends node work's events in order", async () => {
+    const attachment = attachDevtools(runtime, optionsFor({ name: "shop" }));
+    const connection = await hub.connection();
+    expect(await connection.next()).toStrictEqual({
+      _tag: "Hello",
+      version: 1,
+      name: "shop",
+      runtimeId: runtime.id,
+      values: "full",
+      actions: [],
+    });
 
-  return { runtime, emit: (record) => listener?.(record) };
-}
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    expect(await run(desk.operations.book(2))).toBe(2);
+    expect(await nextEvents(connection, 4)).toStrictEqual([
+      { tag: "AcquireStarted", seq: 1, dropped: 0 },
+      { tag: "AcquireEnded", seq: 2, dropped: 0 },
+      { tag: "CallStarted", seq: 3, dropped: 0 },
+      { tag: "CallEnded", seq: 4, dropped: 0 },
+    ]);
+    await attachment.close();
+  });
 
-/**
- * A record the wire accepts, or, with `category: "graph"`, one it rejects: the
- * category is a closed set of literals on the wire and `"graph"` is not one.
- */
-function recordOf(sequence: number, category = "state"): Runtime.RuntimeEventRecord {
-  return {
-    runtimeId: "runtime-1",
-    sequence,
-    recordedAt: 1000,
-    work: {
-      workId: 1,
-      parentWorkId: undefined,
-      source: "manual",
-      reason: "refresh",
-      priority: "background",
-    },
-    event: { _tag: "Probe" },
-    classification: { category, severity: "info", timeline: "state", reportable: true },
-    nodeIds: [],
-    failures: [],
-  } as unknown as Runtime.RuntimeEventRecord;
-}
+  test("names itself frond when no name is given", async () => {
+    const attachment = attachDevtools(runtime, optionsFor());
+    const connection = await hub.connection();
+    expect(await connection.next()).toStrictEqual({
+      _tag: "Hello",
+      version: 1,
+      name: "frond",
+      runtimeId: runtime.id,
+      values: "full",
+      actions: [],
+    });
+    await attachment.close();
+  });
 
-/** Longer than one flush interval, so each call lands in its own batch. */
-const pastOneFlush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 400));
+  test("answers a snapshot request with the runtime's inspection, encoded", async () => {
+    const attachment = attachDevtools(runtime, optionsFor());
+    const connection = await hub.connection();
+    await connection.next();
+    await run(runtime.handle(Desk).read);
 
-describe("attachRuntime", () => {
-  test("a record that fails to encode is lost, and the records after it are not", async () => {
-    const hub = fakeHub();
-    const { runtime, emit } = fakeRuntime();
-    const fiber = Effect.runFork(
-      attachRuntime({ runtime, attachUrl: "ws://unused", name: "app", platform: "test" }).pipe(
-        Effect.scoped,
-        Effect.provide(hub.layer)
-      )
+    const answer = await snapshot(connection, "r1");
+    expect(answer.requestId).toBe("r1");
+    expect(answer.entries).toStrictEqual(
+      runtime.inspect().map((entry) => encode(entry, { realm: runtime.realm }))
     );
+    expect(answer.entries[0]).toMatchObject({
+      node: "Desk",
+      state: "Ready",
+      value: { seats: 4, token: "<redacted>" },
+    });
+    expect(JSON.stringify(answer)).not.toContain("desk-secret");
+    await attachment.close();
+  });
 
+  test("ignores a frame that does not decode and answers the next request", async () => {
+    const attachment = attachDevtools(runtime, optionsFor());
+    const connection = await hub.connection();
+    await connection.next();
+    connection.send("not json");
+    connection.send(JSON.stringify({ _tag: "SnapshotRequest" }));
+    expect((await snapshot(connection, "r2")).requestId).toBe("r2");
+    await attachment.close();
+  });
+
+  test("dials again when the hub closes, and sends what came meanwhile after a new hello", async () => {
+    const attachment = attachDevtools(runtime, optionsFor({ reconnectDelay: "100 millis" }));
+    const first = await hub.connection();
+    await first.next();
+    first.close();
+    await first.closed;
+
+    await run(runtime.handle(Desk).read);
+    const second = await hub.connection();
+    expect(await second.next()).toStrictEqual({
+      _tag: "Hello",
+      version: 1,
+      name: "frond",
+      runtimeId: runtime.id,
+      values: "full",
+      actions: [],
+    });
+    expect(await nextEvents(second, 2)).toStrictEqual([
+      { tag: "AcquireStarted", seq: 1, dropped: 0 },
+      { tag: "AcquireEnded", seq: 2, dropped: 0 },
+    ]);
+    await attachment.close();
+  });
+
+  test("counts the events its full backlog dropped while no hub was connected", async () => {
+    const attachment = attachDevtools(
+      runtime,
+      optionsFor({ backlogCapacity: 2, reconnectDelay: "200 millis" })
+    );
+    const first = await hub.connection();
+    await first.next();
+    first.close();
+    await first.closed;
+
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    await run(desk.operations.book(1));
+    await run(desk.operations.book(2));
+    const second = await hub.connection();
+    await second.next();
+    expect(await nextEvents(second, 2)).toStrictEqual([
+      { tag: "CallStarted", seq: 5, dropped: 4 },
+      { tag: "CallEnded", seq: 6, dropped: 0 },
+    ]);
+    await attachment.close();
+  });
+
+  test("close ends the socket and resolves, and resolves again when called twice", async () => {
+    const attachment = attachDevtools(runtime, optionsFor());
+    const connection = await hub.connection();
+    await connection.next();
+    await attachment.close();
+    await connection.closed;
+    await attachment.close();
+    expect(hub.accepted()).toBe(1);
+  });
+
+  test("throws, rejects and logs nothing when no hub listens or the url is malformed", async () => {
+    const logged: Array<unknown> = [];
+    const spies = (["error", "warn", "log", "info", "debug"] as const).map((level) =>
+      spyOn(console, level).mockImplementation((...values: Array<unknown>) => {
+        logged.push(values);
+      })
+    );
     try {
-      await pastOneFlush();
-      emit(recordOf(1));
-      await pastOneFlush();
-      emit(recordOf(2, "graph"));
-      await pastOneFlush();
-      emit(recordOf(3));
-      await pastOneFlush();
-
-      const sent = hub.batches.flatMap((batch) => batch.records.map((record) => record.sequence));
-
-      expect(sent).toEqual([1, 3]);
-      // Counted where a record the buffer could not hold is counted, so the hub
-      // shows the gap instead of a stream that reads as complete.
-      expect(hub.batches.reduce((sum, batch) => sum + batch.droppedSince, 0)).toBe(1);
+      const refused = attachDevtools(
+        runtime,
+        optionsFor({ url: `ws://127.0.0.1:${closedPort()}/attach` })
+      );
+      const malformed = attachDevtools(runtime, optionsFor({ url: "not a url" }));
+      // No signal marks a failed dial, so the attachments get time to fail and dial again.
+      await run(Effect.sleep("100 millis"));
+      await refused.close();
+      await malformed.close();
+      await malformed.close();
     } finally {
-      await Effect.runPromise(Fiber.interrupt(fiber));
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
     }
+    expect(logged).toStrictEqual([]);
+  });
+
+  test("throws a RangeError for an option out of range, before it dials", () => {
+    expect(() => attachDevtools(runtime, optionsFor({ backlogCapacity: 0 }))).toThrow(RangeError);
+    expect(() => attachDevtools(runtime, optionsFor({ depthLimit: 1.5 }))).toThrow(RangeError);
+    expect(hub.accepted()).toBe(0);
+  });
+
+  test("answers a snapshot request with no entries once the runtime stopped", async () => {
+    const attachment = attachDevtools(runtime, optionsFor());
+    const connection = await hub.connection();
+    await connection.next();
+    await run(runtime.handle(Desk).read);
+    expect((await snapshot(connection, "before")).entries).toHaveLength(1);
+
+    await run(runtime.stop);
+    expect((await snapshot(connection, "after")).entries).toStrictEqual([]);
+    await attachment.close();
+  });
+});
+
+/**
+ * A server that notes when each dial came, refuses every dial it is not told to accept, and closes
+ * each connection it accepts at once.
+ */
+const dialCounter = () => {
+  const dials: Array<number> = [];
+  let accepting = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request, served) => {
+      dials.push(performance.now());
+      if (accepting > 0 && served.upgrade(request)) {
+        accepting -= 1;
+        return undefined;
+      }
+      return new Response("refused", { status: 403 });
+    },
+    websocket: {
+      open: (socket) => socket.close(),
+      message: () => undefined,
+    },
+  });
+  return {
+    url: `ws://127.0.0.1:${server.port}`,
+    dials,
+    /** The gaps between dials, in milliseconds. */
+    gaps: () => dials.slice(1).map((at, index) => at - (dials[index] ?? at)),
+    /** Accepts the next dial, then closes it. */
+    acceptNext: () => {
+      accepting += 1;
+    },
+    stop: () => server.stop(true),
+  };
+};
+
+const waitFor = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
+
+describe("dialing a hub that refuses", () => {
+  test("dials less often the longer no dial opens", async () => {
+    const server = dialCounter();
+    const attachment = attachDevtools(
+      runtime,
+      optionsFor({ url: server.url, reconnectDelay: "5 millis" })
+    );
+    await waitFor(400);
+    await attachment.close();
+    server.stop();
+    // Every 5 milliseconds would be about 80 dials; doubling up to 80 milliseconds is about 9.
+    expect(server.dials.length).toBeGreaterThanOrEqual(4);
+    expect(server.dials.length).toBeLessThan(20);
+  });
+
+  test("stops lengthening the wait at 16 times reconnectDelay", async () => {
+    const server = dialCounter();
+    const attachment = attachDevtools(
+      runtime,
+      optionsFor({ url: server.url, reconnectDelay: "10 millis" })
+    );
+    // Waits of 10, 20, 40, 80, then 160 milliseconds each: the eighth dial comes by about 790.
+    await waitFor(1_300);
+    await attachment.close();
+    server.stop();
+    const gaps = server.gaps();
+    expect(gaps.length).toBeGreaterThanOrEqual(7);
+    // Doubling with no cap would wait 320, then 640 milliseconds.
+    for (const gap of gaps.slice(4, 7)) {
+      expect(gap).toBeGreaterThanOrEqual(140);
+      expect(gap).toBeLessThan(300);
+    }
+  });
+
+  test("dials again after one reconnectDelay once a connection that opened ends", async () => {
+    const server = dialCounter();
+    const attachment = attachDevtools(
+      runtime,
+      optionsFor({ url: server.url, reconnectDelay: "40 millis" })
+    );
+    // Four refused dials put the next wait at 320 milliseconds.
+    while (server.dials.length < 4) {
+      await waitFor(5);
+    }
+    server.acceptNext();
+    while (server.dials.length < 6) {
+      await waitFor(5);
+    }
+    await attachment.close();
+    server.stop();
+    const [, , , , accepted] = server.dials;
+    const [, , , , , next] = server.dials;
+    expect((next ?? 0) - (accepted ?? 0)).toBeLessThan(200);
   });
 });

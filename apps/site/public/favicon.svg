@@ -1,0 +1,8 @@
+<!-- The header mark, drawn as beams on a 64-unit grid: a green frame at 70% with its corners lit, the stem with five leaflets alternating up it, and a cyan tip. A bright edge also keeps Safari from framing the dark icon in a light border of its own. Stroke width 2 lands the frame on whole pixels at 32px. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect width="64" height="64" fill="#090D12"/>
+  <rect x="1" y="1" width="62" height="62" fill="none" stroke="#91F29A" stroke-opacity=".7" stroke-width="2"/>
+  <path d="M0 0H4V4H0ZM60 0H64V4H60ZM0 60H4V64H0ZM60 60H64V64H60Z" fill="#91F29A"/>
+  <path d="M32 55V19M32 50L17 42M32 44L47 36M32 37.5L19.5 30.5M32 31L44.5 24M32 25L24 19.5" fill="none" stroke="#91F29A" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 10H35V16H29Z" fill="#3CCFED"/>
+</svg>

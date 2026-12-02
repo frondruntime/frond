@@ -2,7 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "."
+    "rootDir": ".",
+    "types": ["bun"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "test/typecheck/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts"],
+  "exclude": ["test/host-meta/**/*.ts", "test/compile-errors/**/*.ts"]
 }

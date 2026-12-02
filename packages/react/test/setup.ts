@@ -1,8 +1,5 @@
-// The DOM environment only. Each test file registers its own
-// `afterEach(cleanup)`: bun evaluates this module once per run, so a hook
-// registered here would attach only to the first test file that loads it.
-import "global-jsdom/register";
+// Registers a DOM for the React tests only: core's tests run without one.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-(
-  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+GlobalRegistrator.register();
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

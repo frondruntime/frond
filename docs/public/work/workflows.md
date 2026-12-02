@@ -1,0 +1,34 @@
+---
+title: Workflows
+description: Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right.
+---
+
+## Example
+
+`SignOut` is the chat app's sign-out: it clears the kept name, then evicts `Session` ([Dependencies](../nodes/dependencies.md)), which closes `Transport` and every node that read either. `recover` evicts the session when the program failed before its evict landed.
+
+<!-- region workflows.ts#signOut -->
+
+`SignIn` takes the name as its input, keeps it, and retries `Session`. A host outside Effect runs it with `Frond.runEffect` ([Operations](./operations.md)).
+
+<!-- region workflows.ts#signIn -->
+
+## Rules
+
+- A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.
+- The runtime owns the run, so a caller that stops waiting, such as an unmounted component, leaves it running. `runtime.stop` interrupts every run without `recover`; callers answer `Interrupted` with reason `Stopped`.
+- Each step lands on its own and nothing undoes it. `recover` runs after the program fails or dies, before the next run, and puts right the steps that landed. Its answer is dropped; callers get the program's failure.
+- A workflow has no timeout, and a program that never ends holds every later run. Bound each step with `Frond.timeout` ([Failures](../failures/failures.md)).
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `Frond.Workflow.define(spec)` | A `Workflow`. `spec` is a `WorkflowSpec`: a code identifier `name`, `program(runtime, input)`, and `recover(cause, runtime, input)`, all required. The input is the program's second parameter. |
+| `runtime.workflow(definition, input?)` | An Effect answering the program's value, or its failure as a `ReadError`. Takes the input when the program does. Inputs compare as an operation's `join` compares them, and never reach events or reports. |
+
+## See also
+
+- [Operations](./operations.md): the steps a program calls
+- [Failures](../failures/failures.md): timeouts and typed failures
+- [Observability](../tools/observability.md): `WorkflowEnded` and its `recover` end

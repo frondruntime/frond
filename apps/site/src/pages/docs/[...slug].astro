@@ -1,0 +1,42 @@
+---
+import "@frondruntime/site-kit/styles/docs.css";
+import { getCollection, render } from "astro:content";
+import DocsShell from "@frondruntime/site-kit/components/DocsShell.astro";
+import SiteFooter from "@frondruntime/site-kit/components/SiteFooter.astro";
+import SiteHeader from "@frondruntime/site-kit/components/SiteHeader.astro";
+import BaseLayout from "@frondruntime/site-kit/layouts/BaseLayout.astro";
+import { markdownPath } from "@frondruntime/site-kit/llms";
+import { docsPath } from "@frondruntime/site-kit/sidebar";
+import Brand from "../../components/Brand.astro";
+import ReleaseBanner from "../../components/ReleaseBanner.astro";
+import { footer, headerLinks, sidebar, site } from "../../site";
+import "../../styles/site.css";
+
+export async function getStaticPaths() {
+  const entries = await getCollection("docs");
+  return entries
+    .filter((entry) => entry.data.draft !== true)
+    .map((entry) => ({ params: { slug: entry.id }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+const { Content, headings } = await render(entry);
+const title = `${entry.data.title} | ${site.name}`;
+---
+
+<BaseLayout site={site} title={title} description={entry.data.description}>
+  <link slot="head" rel="alternate" type="text/markdown" href={markdownPath(entry)} />
+  <ReleaseBanner />
+  <SiteHeader brand={Brand} links={headerLinks} current="docs" showMenuToggle />
+  <DocsShell
+    brand={Brand}
+    title={entry.data.title}
+    slug={entry.id}
+    headings={headings}
+    sidebar={sidebar}
+    contextLinks={[{ label: "Agent skills", href: docsPath("start/skills") }]}
+  >
+    <Content />
+    <SiteFooter slot="footer" {...footer} />
+  </DocsShell>
+</BaseLayout>

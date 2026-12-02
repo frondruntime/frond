@@ -9,6 +9,9 @@
     "ignoreUnknown": false,
     "includes": ["**", "!bun.lock", "!*.lock", "!node_modules", "!**/dist", "!.claude/worktrees"]
   },
+  "html": {
+    "experimentalFullSupportEnabled": true
+  },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
@@ -57,7 +60,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/core/src/**/*.ts", "packages/core/src/**/*.tsx"],
+      "includes": ["packages/core/src/kernel/**/*.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -65,18 +68,9 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@frondruntime/react": "Runtime code must not import adapter packages.",
-                  "@frondruntime/react/testing": "Runtime code must not import adapter packages.",
-                  "mobx-react-lite": "Runtime code must not import React adapter packages.",
-                  "react": "Runtime code must not import React.",
-                  "react-dom": "Runtime code must not import React."
-                },
-                "patterns": [
-                  {
-                    "group": ["@frondruntime/react/**"],
-                    "message": "Runtime code must not import adapter packages."
-                  }
-                ]
+                  "@frondruntime/sorus": "The kernel is pure: the runtime owns the Sorus realm.",
+                  "react": "The kernel is pure: it never imports React."
+                }
               }
             }
           }
@@ -84,24 +78,8 @@
       }
     },
     {
-      "includes": [
-        "packages/**/*.ts",
-        "packages/**/*.tsx",
-        "!packages/**/test/**",
-        "!packages/**/*.test.ts",
-        "!packages/**/*.test.tsx",
-        "!packages/core/src/runtime/**",
-        "!packages/core/src/testing/**"
-      ],
-      "plugins": ["./.biome/plugins/no-raw-runtime-command-objects.grit"]
-    },
-    {
-      "includes": [
-        "packages/core/src/**/*.ts",
-        "packages/core/src/**/*.tsx",
-        "!packages/core/src/testing/**"
-      ],
-      "plugins": ["./.biome/plugins/no-new-promise-in-runtime-core.grit"]
+      "includes": ["packages/core/src/**"],
+      "plugins": ["./.biome/plugins/no-new-promise-in-core.grit"]
     }
   ],
   "plugins": [
@@ -116,10 +94,7 @@
     "./.biome/plugins/no-effect-v3-service-map-import.grit",
     "./.biome/plugins/no-conditional-object-spread.grit",
     "./.biome/plugins/no-object-hasown.grit",
-    "./.biome/plugins/no-runtime-readiness-private-calls.grit",
-    "./.biome/plugins/no-null-return-in-effect-gen.grit",
-    "./.biome/plugins/no-raw-clock-in-effect-driver.grit",
-    "./.biome/plugins/no-raw-timers-in-driver-live-resource.grit"
+    "./.biome/plugins/no-null-return-in-effect-gen.grit"
   ],
   "javascript": {
     "formatter": {

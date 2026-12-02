@@ -1,0 +1,416 @@
+---
+import SiteFooter from "@frondruntime/site-kit/components/SiteFooter.astro";
+import SiteHeader from "@frondruntime/site-kit/components/SiteHeader.astro";
+import BaseLayout from "@frondruntime/site-kit/layouts/BaseLayout.astro";
+import { docsPath } from "@frondruntime/site-kit/sidebar";
+import Brand from "../components/Brand.astro";
+import { EventLog } from "../components/landing/EventLog";
+import ReleaseBanner from "../components/ReleaseBanner.astro";
+import effectTest from "../landing/effect.test.ts?raw";
+import effectSamples from "../landing/effect.tsx?raw";
+import lateResult from "../landing/fixtures/lateResult.json";
+import signOut from "../landing/fixtures/signOut.json";
+import ticker from "../landing/fixtures/ticker.json";
+import landingSections from "../landing/sections.tsx?raw";
+import { highlightSample } from "../lib/highlightSample";
+import { footer, headerLinks, site } from "../site";
+import "@frondruntime/site-kit/styles/landing.css";
+import "../styles/site.css";
+import "../styles/landing.css";
+
+// Hidden: the leading underscore keeps Astro from building it, and the header no longer links
+// it. Rename it to `effect.astro` and restore the header link to bring it back.
+// /effect: Frond for a developer who already writes Effect. Its samples are regions of
+// `landing/sections.tsx` and `landing/effect.tsx`, which the site's type check compiles, and of
+// `landing/effect.test.ts`, which the site's tests run. Its logs are fixtures of test runs that
+// `demoRuns.test.ts` holds to a fresh run.
+const title = "Frond for Effect";
+const description =
+  "Frond for Effect users: nodes are Effect programs with a key, a lifetime, and a React edge, run in the context the runtime started in.";
+
+const transportHtml = await highlightSample(landingSections, "signOutNodes");
+const contextHtml = await highlightSample(effectSamples, "context");
+const nodeHtml = await highlightSample(landingSections, "node");
+const outcomeHtml = await highlightSample(effectSamples, "outcome");
+const liveHtml = await highlightSample(landingSections, "live");
+const clockHtml = await highlightSample(effectTest, "clock");
+---
+
+<BaseLayout site={site} title={title} description={description}>
+  <ReleaseBanner />
+  <SiteHeader brand={Brand} links={headerLinks} current="effect" />
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-content">
+        <h1 id="hero-title" class="hero-title">
+          <span class="hero-line">Frond for</span>
+          <span class="hero-line"><span class="lit-word hue-effect">Effect</span>.</span>
+        </h1>
+
+        <p class="lede">
+          A node is an Effect program with a key, a lifetime, and a React edge. You keep Effect's
+          own tools: generators, <code>Scope</code>, <code>Schedule</code>, typed errors, the
+          context, and the test clock. Frond adds the instances, their order, and their end.
+        </p>
+
+        <div class="hero-actions">
+          <a href={docsPath("nodes/nodes")} class="action btn-primary">Documentation</a>
+          <a
+            href={site.repositoryUrl}
+            class="action btn-secondary"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="programs" aria-labelledby="programs-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#programs" aria-label="Link to section: programs"
+          >programs</a
+        >
+        <header class="section-header">
+          <h2 id="programs-title">A node is an Effect program.</h2>
+          <p>
+            Acquire, operations, live work, and workflows are generators that yield Effects. What
+            an acquire opens with <code>Effect.acquireRelease</code> is released when the node
+            ends, and the runtime's stop ends every node.
+          </p>
+          <a href={docsPath("nodes/nodes")} class="section-doclink">How a node is written</a>
+        </header>
+
+        <div class="points">
+          <article class="point point-sticky">
+            <div class="point-text">
+              <h3>The release is the scope's.</h3>
+              <p>
+                <code>Transport</code> opens a connection with the session's token
+                and closes it in its release. Nothing calls <code>close</code> by hand: the
+                incarnation's scope does, on an evict, its cascade, or the stop.
+              </p>
+              <p>
+                Frond's core has no React in it. Only <code>@frondruntime/react</code> does.
+              </p>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a session, a transport it opens, a directory over it</span></div>
+              <div set:html={transportHtml} />
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="context" aria-labelledby="context-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#context" aria-label="Link to section: context"
+          >context</a
+        >
+        <header class="section-header">
+          <h2 id="context-title">Your context comes along.</h2>
+          <p>
+            <code>Frond.Runtime.start</code> is an Effect, and the nodes run in the context it ran
+            in, captured at start: your loggers, your references, your clock. A read later, from
+            another fiber, does not change it. A body may require only <code>Scope</code> or a
+            reference with a default. The type check refuses a service without one.
+          </p>
+          <p>
+            That context is ambience, the same for the whole run. A service with a lifetime of its
+            own, such as a session that ends at sign-out, is a node. A transport you build from a
+            Layer stays yours: provide the Layer inside your client's Effect, before a node calls it.
+          </p>
+          <a href={docsPath("nodes/nodes")} class="section-doclink">How a node is written</a>
+        </header>
+
+        <div class="points">
+          <article class="point">
+            <div class="point-text">
+              <h3>Provide it once, at start.</h3>
+              <p>
+                The runtime starts with a region and a JSON logger provided, and
+                the <code>Catalog</code> acquire reads both. A test in the site's source starts this
+                runtime and reads the catalog's region back.
+              </p>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a runtime started with a reference and a logger</span></div>
+              <div set:html={contextHtml} />
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="layers" aria-labelledby="layers-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#layers" aria-label="Link to section: layers">layers</a>
+        <header class="section-header">
+          <h2 id="layers-title">What a Layer does not keep.</h2>
+          <p>
+            A Layer builds a service once for its scope. A node is an instance per key, built when
+            something reads it, ended with the nodes that depend on it, and built again on the next
+            read.
+          </p>
+          <a href={docsPath("nodes/dependencies")} class="section-doclink">
+            How dependencies are declared
+          </a>
+        </header>
+
+        <div class="points">
+          <article class="point">
+            <div class="point-text">
+              <h3>One instance per key.</h3>
+              <p>
+                <code>Profile</code> declares a key, so each user id names its own instance, with
+                its own boxes and its own end. Its acquire retries on Effect's
+                own <code>Schedule</code>.
+              </p>
+              <p>
+                Effect's <code>LayerMap</code> also keeps scoped services by key, built from
+                layers, and releases an entry after it sits unused. It is marked unstable. Frond
+                adds what the graph knows: an evict ends the node's dependents with it, a node runs
+                one change at a time, and a component reads it with <code>useNode</code>.
+              </p>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a node with a key</span></div>
+              <div set:html={nodeHtml} />
+            </div>
+          </article>
+
+          <article class="point">
+            <div class="point-text">
+              <h3>An evict takes its dependents.</h3>
+              <p>
+                The sign-out workflow clears the kept name and evicts the session. <code>Transport</code>
+                and <code>Directory</code> depend on it, so their incarnations end with it, and each closes
+                its own scope.
+              </p>
+            </div>
+            <figure class="demo">
+              <div class="frond-widget">
+                <EventLog
+                  events={signOut.events}
+                  shown={signOut.events.length}
+                  rows={signOut.events.length}
+                  idle=""
+                />
+              </div>
+              <figcaption>
+                The events of one test run of the <code>SignOut</code> workflow, as the runtime
+                emitted them.
+              </figcaption>
+            </figure>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="outcomes" aria-labelledby="outcomes-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#outcomes" aria-label="Link to section: outcomes"
+          >outcomes</a
+        >
+        <header class="section-header">
+          <h2 id="outcomes-title">Errors keep their type to the edge.</h2>
+          <p>
+            A failure keeps the type its node or operation declared, all the way to the promise
+            code that called it. A defect is never reported as a failure.
+          </p>
+          <div class="section-doclinks">
+            <a href={docsPath("tools/observability")} class="section-doclink">How errors are reported</a>
+            <a href={docsPath("failures/failures")} class="section-doclink">
+              How failures are declared
+            </a>
+          </div>
+        </header>
+
+        <div class="points">
+          <article class="point">
+            <div class="point-text">
+              <h3>Work ends with an outcome.</h3>
+              <p>
+                <code>Frond.runEffect</code> resolves to an outcome and never rejects. Throw only
+                when you choose to, with <code>Frond.Outcome.getOrThrow</code>. Inside a
+                component, <code>useNode</code> hands a failed read to your error boundary.
+              </p>
+              <table class="term-table">
+                <caption class="visually-hidden">The four outcomes work ends with</caption>
+                <tbody>
+                  <tr class="is-success">
+                    <th scope="row"><code>Success</code></th>
+                    <td>Finished with a value</td>
+                  </tr>
+                  <tr class="is-failed">
+                    <th scope="row"><code>Failure</code></th>
+                    <td>Finished with an error it declared, typed</td>
+                  </tr>
+                  <tr class="is-failed">
+                    <th scope="row"><code>Defect</code></th>
+                    <td>Died of something it never declared</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>Interrupted</code></th>
+                    <td>Stopped with nothing to show, and says why</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>signing out from a handler</span></div>
+              <div set:html={outcomeHtml} />
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="interruption" aria-labelledby="interruption-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#interruption" aria-label="Link to section: interruption"
+          >interruption</a
+        >
+        <header class="section-header">
+          <h2 id="interruption-title">Interruption is the cleanup.</h2>
+          <p>
+            An evict interrupts the incarnation's work: its live body, and an acquire still in
+            flight, whose reader is answered with the reason.
+          </p>
+          <div class="section-doclinks">
+            <a href={docsPath("work/live")} class="section-doclink">How live work runs</a>
+            <a href={docsPath("failures/lifetime")} class="section-doclink">How cleanup runs</a>
+          </div>
+        </header>
+
+        <div class="points">
+          <article class="point point-sticky">
+            <div class="point-text">
+              <h3>An evict ends the poll.</h3>
+              <p>
+                The ticker's live body is an Effect repeated on a <code>Schedule</code>. It runs in
+                a scope of its own, which closes before the incarnation's, so an evict interrupts
+                it with nothing else to write.
+              </p>
+            </div>
+            <div class="point-stack">
+              <div class="code-block code-block-frond">
+                <div class="code-bar"><span>the ticker node and its price</span></div>
+                <div set:html={liveHtml} />
+              </div>
+              <figure class="demo">
+                <div class="frond-widget">
+                  <EventLog
+                    events={ticker.evict}
+                    shown={ticker.evict.length}
+                    rows={ticker.evict.length}
+                    idle=""
+                  />
+                </div>
+                <figcaption>
+                  The events of one ticker's evict in a test run, as the runtime emitted
+                  them. <code>IncarnationEnded</code> is emitted when the incarnation ends, and its
+                  close, which ends the live body, may still be running then.
+                </figcaption>
+              </figure>
+            </div>
+          </article>
+
+          <article class="point">
+            <div class="point-text">
+              <h3>An evict interrupts the acquire in flight.</h3>
+              <p>
+                In this run a profile is evicted while its acquire still waits on its client. The
+                acquire is interrupted, the reader is answered <code>Interrupted</code> with the
+                reason <code>Evicted</code>, and the handle reads <code>Idle</code>. The guarantee
+                behind it is "stale work does not land": a result commits only while the incarnation
+                that produced it is current.
+              </p>
+            </div>
+            <figure class="demo">
+              <div class="frond-widget">
+                <EventLog
+                  events={lateResult.events}
+                  shown={lateResult.events.length}
+                  rows={lateResult.events.length}
+                  idle=""
+                />
+                <dl class="demo-reads">
+                  <dt>state before the evict</dt>
+                  <dd><code>{lateResult.before}</code></dd>
+                  <dt>the reader got</dt>
+                  <dd><code>{lateResult.read._tag} · {lateResult.read.reason}</code></dd>
+                  <dt>state after</dt>
+                  <dd><code>{lateResult.after}</code></dd>
+                </dl>
+              </div>
+              <figcaption>
+                One test run of a keyed <code>Profile</code> node, evicted while its acquire was in
+                flight: the events the runtime emitted, and the handle's state read before and
+                after.
+              </figcaption>
+            </figure>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tests" aria-labelledby="tests-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#tests" aria-label="Link to section: tests">tests</a>
+        <header class="section-header">
+          <h2 id="tests-title">Tests use Effect's clock.</h2>
+          <p>
+            <code>Testing.start</code> runs the real graph in the caller's context. Time is
+            Effect's: provide <code>TestClock.layer()</code> and move it
+            with <code>TestClock.adjust</code> to reach a client's answer, a timeout, or a poll.
+          </p>
+          <a href={docsPath("tools/testing")} class="section-doclink">How tests run the graph</a>
+        </header>
+
+        <div class="points">
+          <article class="point">
+            <div class="point-text">
+              <h3>No test waits on the wall.</h3>
+              <p>
+                The session's client answers after 100 milliseconds of Effect's clock. Under the test
+                clock the read waits until the test moves it. This test is in the site's source and
+                runs as printed.
+              </p>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a read on the test clock</span></div>
+              <div set:html={clockHtml} />
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="reference" aria-labelledby="reference-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#reference" aria-label="Link to section: reference"
+          >reference</a
+        >
+        <header class="section-header">
+          <h2 id="reference-title">Reference.</h2>
+          <p>Each page states the rules for one part of Frond.</p>
+          <div class="section-doclinks">
+            <a href={docsPath("nodes/nodes")} class="section-doclink">Nodes</a>
+            <a href={docsPath("work/operations")} class="section-doclink">Operations</a>
+            <a href={docsPath("work/live")} class="section-doclink">Live work</a>
+            <a href={docsPath("work/workflows")} class="section-doclink">Workflows</a>
+            <a href={docsPath("failures/failures")} class="section-doclink">Errors</a>
+            <a href={docsPath("failures/failures")} class="section-doclink">Failures</a>
+            <a href={docsPath("tools/testing")} class="section-doclink">Testing</a>
+            <a href={docsPath("reference/vocabulary")} class="section-doclink">Vocabulary</a>
+          </div>
+        </header>
+      </div>
+    </section>
+  </main>
+
+  <SiteFooter {...footer} />
+</BaseLayout>

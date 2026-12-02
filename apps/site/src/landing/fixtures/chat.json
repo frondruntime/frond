@@ -1,0 +1,211 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "at": 0,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 2,
+      "at": 0,
+      "node": "Transport",
+      "instance": 2,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 3,
+      "at": 0,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 4,
+      "at": 0,
+      "node": "Session",
+      "instance": 4,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 5,
+      "at": 100,
+      "node": "Session",
+      "instance": 4,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 6,
+      "at": 200,
+      "node": "Transport",
+      "instance": 2,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 7,
+      "at": 300,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 8,
+      "at": 300,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "LiveStarted",
+      "run": 1
+    },
+    {
+      "seq": 9,
+      "at": 300,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "LiveEnded",
+      "run": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 10,
+      "at": 300,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 11,
+      "at": 2000,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallStarted",
+      "job": 2,
+      "call": "join"
+    },
+    {
+      "seq": 12,
+      "at": 2100,
+      "node": "Room",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallEnded",
+      "job": 2,
+      "call": "join",
+      "end": "Success"
+    },
+    {
+      "seq": 13,
+      "at": 4000,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallStarted",
+      "job": 2,
+      "call": "send"
+    },
+    {
+      "seq": 14,
+      "at": 4100,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallEnded",
+      "job": 2,
+      "call": "send",
+      "end": "Success"
+    },
+    {
+      "seq": 15,
+      "at": 6000,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallStarted",
+      "job": 3,
+      "call": "send"
+    },
+    {
+      "seq": 16,
+      "at": 6100,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CallEnded",
+      "job": 3,
+      "call": "send",
+      "end": "Failure"
+    }
+  ],
+  "refused": {
+    "_tag": "Failed"
+  },
+  "reports": [
+    {
+      "code": "Undelivered",
+      "outcome": "Failure",
+      "recovery": "retry",
+      "report": "report",
+      "node": {
+        "name": "Chat",
+        "instance": 1,
+        "incarnation": 1
+      },
+      "work": {
+        "kind": "call",
+        "call": "send",
+        "run": null,
+        "job": 3
+      },
+      "workflow": null,
+      "cause": [
+        {
+          "name": "Undelivered",
+          "fields": {
+            "status": 503
+          }
+        }
+      ],
+      "truncated": false,
+      "fingerprint": "Undelivered|Chat|call"
+    }
+  ]
+}

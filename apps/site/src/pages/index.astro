@@ -1,0 +1,585 @@
+---
+import SiteFooter from "@frondruntime/site-kit/components/SiteFooter.astro";
+import SiteHeader from "@frondruntime/site-kit/components/SiteHeader.astro";
+import BaseLayout from "@frondruntime/site-kit/layouts/BaseLayout.astro";
+import { docsPath } from "@frondruntime/site-kit/sidebar";
+import { codeToHtml } from "shiki";
+import corePackage from "../../../../packages/core/package.json";
+import reactPackage from "../../../../packages/react/package.json";
+import Brand from "../components/Brand.astro";
+import { AdmissionsIsland } from "../components/landing/AdmissionsIsland";
+import ByHandCompare from "../components/landing/ByHandCompare.astro";
+import { LiveTickerIsland } from "../components/landing/LiveTickerIsland";
+import { RuntimeGraphIsland } from "../components/landing/RuntimeGraphIsland";
+import { SignOutGraphIsland } from "../components/landing/SignOutGraphIsland";
+import SorusBand from "../components/landing/SorusBand.astro";
+import ReleaseBanner from "../components/ReleaseBanner.astro";
+import landingSections from "../landing/sections.tsx?raw";
+import signOutTest from "../landing/signOut.test.ts?raw";
+import { codeTheme } from "../lib/codeTheme";
+import { highlightSample } from "../lib/highlightSample";
+import { footer, headerLinks, site, sorusSite } from "../site";
+import "@frondruntime/site-kit/styles/landing.css";
+import "../styles/site.css";
+import "../styles/landing.css";
+
+const title = "Frond — a node graph runtime for TypeScript and React";
+
+
+const sample = (region: string | ReadonlyArray<string>) => highlightSample(landingSections, region);
+
+// The page is written for a reader who has never heard of Frond, and for the agent that reader
+// asks: what it is, what it needs, and that 1.0 is an alpha (the hero), the rules it keeps and what
+// each costs, its building blocks package by package (core, then the React and devtools
+// layers), sign-out as an evict, the blocks those leave out, when to reach for it and when not, and the install. A body marks its identifiers with backticks; the page renders them as
+// `<code>`.
+
+const withCode = (text: string): string =>
+  text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+// The principles: one card per guarantee or group of guarantees, each ending with what the
+// rule costs.
+const principles: ReadonlyArray<{ readonly title: string; readonly body: string }> = [
+  {
+    title: "One change at a time.",
+    body: "A node runs its changes one after another. Each operation declares what a second call does while the first is in flight: wait, be refused, join it, or replace it. A write from an evicted instance changes nothing. The cost: two calls on one node never run at once.",
+  },
+  {
+    title: "Undeclared reads don't compile.",
+    body: "A node reaches another only through the dependencies it declares, and the type check refuses any other read. A cycle is refused before any acquire runs. The cost: no node looks another up on its own; every edge is written down.",
+  },
+  {
+    title: "Evicting a node takes its dependents.",
+    body: "Evict the session and every node that depends on it closes, dependents first. It is the runtime's one implicit cascade, so what sign-out clears is the graph. The cost: a dependent acquires again on its next read, even if its value still held.",
+  },
+  {
+    title: "Live work stops with its node.",
+    body: "A poll or a socket is a node's live body. It starts once the node is `Ready` and runs until the node ends, and every resource it holds closes in a finalizer. The cost: there is no background task that outlives its node, and a poll that should pause while nothing watches says so itself.",
+  },
+  {
+    title: "A failure is a value.",
+    body: "A call fails with a typed error, and through `Frond.runEffect` it never rejects: it resolves to an `Outcome`. An operation lists its failures by tag, and a `Sensitive` value prints redacted. The cost: every call site reads an `Outcome`; throwing is opt-in, through `Outcome.getOrThrow`.",
+  },
+  {
+    title: "Effect inside. React outside.",
+    body: "A node's work is Effect, which brings cancellation, retries, and timeouts; promise code comes in through `Frond.fromPromise`. Components stay plain React and never see Effect. The cost: writing a node means writing Effect.",
+  },
+];
+
+// Core's one sample: the transport as a node of its own, then the room over it.
+const coreHtml = await sample(["transport", "join"]);
+const signOutHtml = await sample("signOut");
+const undeclaredHtml = await sample("undeclared");
+// The options line of the join sample's operation, once per admission: the demo's runs differ in
+// this line alone (`landing/demoRuns.ts`). Each is marked with its admission; the widget shows the
+// selected one.
+const admissionLines = (
+  await Promise.all(
+    ["queue", "reject", "join", "latest"].map(
+      async (admission) =>
+        `<div data-admission-code="${admission}">${await codeToHtml(
+          `{ timeout: "5 seconds", admission: "${admission}" }`,
+          { lang: "ts", theme: codeTheme }
+        )}</div>`
+    )
+  )
+).join("");
+const failuresHtml = await sample("failures");
+// React's one sample: a component, the provider over it, and a boundary's fallback.
+const reactHtml = await sample(["component", "app", "retry"]);
+const actionHtml = await sample("action");
+const testHtml = await highlightSample(signOutTest, "test");
+const attachHtml = await sample("attach");
+// The hub's entry in an MCP client's configuration, as the devtools page prints it.
+const hubConfigHtml = await codeToHtml(
+  JSON.stringify({ mcpServers: { frond: { command: "frond-hub" } } }, null, 2),
+  { lang: "json", theme: codeTheme }
+);
+
+// The install section: one block per set of packages, the Bun command, then a comment naming the
+// other package managers' verb for the same packages. Frond's own packages take `@next`, where
+// 1.0 is published; `latest` is still 0.x. The Sorus packages take the exact version core and
+// react list as peers, read from their manifests so the command moves with the pin. Effect and
+// React install at their `latest`, which the peer ranges accept.
+const sorus = corePackage.peerDependencies["@frondruntime/sorus"];
+const sorusEffect = corePackage.peerDependencies["@frondruntime/sorus-effect"];
+const sorusReact = reactPackage.peerDependencies["@frondruntime/sorus-react"];
+const installSets: ReadonlyArray<{
+  readonly title: string;
+  readonly note: string;
+  readonly bar: string;
+  readonly html: string;
+}> = await Promise.all(
+  [
+    {
+      title: "Frond",
+      note: "`effect` 4.1 or a later 4.x, `sorus`, and `sorus-effect` are required peers: a node's work is Effect and its state is Sorus. The Sorus packages are pinned to the version core lists, so one copy serves Frond and the app.",
+      bar: "the runtime",
+      command: [
+        "bun add @frondruntime/core@next \\",
+        `  @frondruntime/sorus@${sorus} \\`,
+        `  @frondruntime/sorus-effect@${sorusEffect} effect`,
+        "# or npm install, pnpm add, yarn add",
+      ],
+    },
+    {
+      title: "+ React",
+      note: "Opt-in. `useNode` and `FrondProvider` come from `react`, `useValue` from `sorus-react`; React 19.2 or later.",
+      bar: "with the hooks",
+      command: [
+        "bun add @frondruntime/core@next \\",
+        "  @frondruntime/react@next \\",
+        `  @frondruntime/sorus@${sorus} \\`,
+        `  @frondruntime/sorus-effect@${sorusEffect} \\`,
+        `  @frondruntime/sorus-react@${sorusReact} effect react`,
+        "# or npm install, pnpm add, yarn add",
+      ],
+    },
+    {
+      title: "+ Devtools",
+      note: "Opt-in, for local builds. The app attaches with `devtools`; `hub` is the `frond-hub` MCP server your agent launches, and it runs on Bun.",
+      bar: "with the agent hub",
+      command: [
+        "bun add @frondruntime/devtools@next",
+        "bun add -d @frondruntime/hub@next",
+        "# or npm install -D, pnpm add -D, yarn add -D",
+      ],
+    },
+    {
+      title: "+ Agent skills",
+      note: "Opt-in. Frond's rules for an agent, split by task; `frond-overview` loads first and names the skill for each task.",
+      bar: "for your agent",
+      command: ["npx skills add frondruntime/frond"],
+    },
+  ].map(async (set) => ({
+    title: set.title,
+    note: set.note,
+    bar: set.bar,
+    html: await codeToHtml(set.command.join("\n"), { lang: "shellscript", theme: codeTheme }),
+  }))
+);
+
+const runtimeGraphHydration = { timeout: 1200 };
+const sectionHydration = { rootMargin: "200px" };
+---
+
+<BaseLayout site={site} title={title}>
+  <ReleaseBanner />
+  <SiteHeader brand={Brand} links={headerLinks} />
+  <main>
+    <!-- The hero's runtime graph sits behind the headline, and the comparison is the code under
+         it: the island's canvas and the comparison are laid out as the hero's own children. -->
+    <section class="hero runtime-hero" aria-labelledby="hero-title">
+      <div class="hero-content">
+        <h1 id="hero-title" class="hero-title">
+          <span class="hero-line"><span class="hue-react">React</span> is not</span>
+          <span class="hero-line">your runtime.</span>
+          <span class="hero-line"><span class="lit-word">Frond</span> is.</span>
+        </h1>
+
+        <p class="lede">
+          <span class="hue-frond">Frond</span> runs what a <span class="hue-react">React</span> app
+          does besides rendering: sessions, sockets, fetched data, polls, and sign-out. Each piece is a
+          node you write in <span class="hue-effect">Effect</span>. The runtime acquires a node when
+          something reads it, runs its calls one at a time, and closes it along with every node that
+          depends on it.
+        </p>
+        <p class="lede lede-small">
+          <code>@frondruntime/core</code> needs <code>effect</code> 4 and <a class="hue-sorus" href={sorusSite} target="_blank" rel="noopener noreferrer">Sorus</a> as peers; <code>@frondruntime/react</code> and <code>@frondruntime/devtools</code> are packages of their own. 1.0 is in alpha under npm's <code>next</code> tag.
+        </p>
+
+        <div class="hero-actions">
+          <a href={docsPath("start")} class="action btn-primary">Documentation</a>
+          <a
+            href={site.repositoryUrl}
+            class="action btn-secondary"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+
+      <RuntimeGraphIsland client:idle={runtimeGraphHydration} />
+      <ByHandCompare />
+    </section>
+
+    <section class="section" id="principles" aria-labelledby="principles-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#principles" aria-label="Link to section: principles"
+          >principles</a
+        >
+        <header class="section-header">
+          <h2 id="principles-title">The principles.</h2>
+          <p>Six rules the runtime keeps so the app doesn't have to, and what each one costs.</p>
+        </header>
+
+        <ol class="fused principles">
+          {
+            principles.map((item, index) => (
+              <Fragment key={item.title}>
+                <li class="fused-cell">
+                  <div class="fused-text">
+                    <span class="principle-number">{String(index + 1).padStart(2, "0")}</span>
+                    <h3>{item.title}</h3>
+                    <p set:html={withCode(item.body)} />
+                  </div>
+                </li>
+              </Fragment>
+            ))
+          }
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="building-blocks" aria-labelledby="building-blocks-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#building-blocks" aria-label="Link to section: blocks"
+          >blocks</a
+        >
+        <header class="section-header">
+          <h2 id="building-blocks-title">Building blocks.</h2>
+          <p>
+            Three packages. <code>@frondruntime/core</code> holds the runtime and knows nothing of
+            React; <code>react</code> and <code>devtools</code> are layers over it. Every
+            sample compiles under the site's type check, except the one under And more marked as a
+            compiler error.
+          </p>
+        </header>
+
+        <div class="part" id="core">
+          <header class="section-header part-header">
+            <h3>Core <code class="package-name">@frondruntime/core</code></h3>
+          </header>
+          <article class="part-point">
+            <ul class="point-list" aria-label="The main points of core">
+              <li>
+                <h4>A node is one value per key.</h4>
+                <p>
+                  A node class names its key, how long its acquire may take, and how it acquires
+                  its value. The runtime keeps one instance per key, acquires it when something
+                  reads it, and holds its quick state in Sorus boxes.
+                </p>
+                <a href={docsPath("nodes/nodes")} class="point-doclink">Nodes</a>
+              </li>
+              <li>
+                <h4>The dependencies are the graph.</h4>
+                <p>
+                  <code>Room</code> declares <code>transport</code>, which declares <code>session</code>. A node reads a dependency only once it is <code>Ready</code>, and an evict follows the same edges back up.
+                </p>
+                <a href={docsPath("nodes/dependencies")} class="point-doclink">Dependencies</a>
+              </li>
+              <li>
+                <h4>A double tap makes one request.</h4>
+                <p>
+                  An operation is a node's change. <code>Room.join</code> declares <code>admission: "join"</code>, so a second call with the same input joins the call in flight.
+                </p>
+                <a href={docsPath("work/operations")} class="point-doclink">Operations</a>
+              </li>
+              <li>
+                <h4>Live work ends with its node.</h4>
+                <p>
+                  A live body starts once its node is <code>Ready</code>. <code>Room</code> listens
+                  on the transport's socket for viewer counts; the ticker below polls a price. Evict
+                  the node and its listener or poll ends. Read it again and it starts anew.
+                </p>
+                <a href={docsPath("work/live")} class="point-doclink">Live work</a>
+              </li>
+            </ul>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>the transport, and a room over it</span></div>
+              <div set:html={coreHtml} />
+            </div>
+          </article>
+          <div class="part-demos">
+            <figure class="part-demo">
+              <figcaption class="part-demo-title">Two calls at once</figcaption>
+              <AdmissionsIsland client:visible={sectionHydration}>
+                <Fragment set:html={admissionLines} />
+              </AdmissionsIsland>
+            </figure>
+            <figure class="part-demo">
+              <figcaption class="part-demo-title">Evict a symbol, its poll ends</figcaption>
+              <LiveTickerIsland client:visible={sectionHydration} />
+            </figure>
+          </div>
+          <p class="point-note">
+            Both demos run these classes on a test runtime. Times are the test clock's: the
+            stand-in client answers in 100 ms.
+          </p>
+        </div>
+
+        <div class="part" id="react">
+          <header class="section-header part-header">
+            <h3>
+              React
+              <code class="package-name">@frondruntime/react</code>
+            </h3>
+            <p>
+              Its hooks suspend through React's <code>use</code>, throw failures to error boundaries, and work with transitions, <code>Activity</code>, and actions. Components never see Effect.
+            </p>
+          </header>
+          <article class="part-point is-mirrored">
+            <ul class="point-list" aria-label="The main points of react">
+              <li>
+                <h4>Suspense waits. A boundary retries.</h4>
+                <p>
+                  <code>useNode</code> suspends until <code>Profile</code> is <code>Ready</code>, and <code>useValue</code> renders again when the name's box changes. A <code>Failed</code> node is thrown to the nearest error boundary, and <code>handleOf</code> hands its fallback the node to retry.
+                </p>
+                <a href={docsPath("react/react")} class="point-doclink">Hooks</a>
+              </li>
+              <li>
+                <h4>Two nodes, one wait.</h4>
+                <p>
+                  <code>useNodes</code> starts every acquire in the same render, so two nodes load
+                  side by side, not one after the other.
+                </p>
+              </li>
+              <li>
+                <h4>Transitions keep the old value up.</h4>
+                <p>
+                  Change the key in a transition and the old value stays on screen, marked pending,
+                  until the new key's node is <code>Ready</code>. A hidden <code>Activity</code> still renders, so its node acquires before the tab opens.
+                </p>
+              </li>
+            </ul>
+            <div class="code-block code-block-react">
+              <div class="code-bar"><span>a component, the provider, a boundary's fallback</span></div>
+              <div set:html={reactHtml} />
+            </div>
+          </article>
+        </div>
+
+        <div class="part" id="agents">
+          <header class="section-header part-header">
+            <h3>
+              Devtools
+              <code class="package-name">@frondruntime/devtools</code>
+            </h3>
+            <p>
+              The hub is an MCP server your coding agent launches. The app attaches its runtime in a
+              local build.
+            </p>
+          </header>
+          <article class="part-point">
+            <ul class="point-list" aria-label="The main points of devtools">
+              <li>
+                <h4>Your agent reads the running graph.</h4>
+                <p>
+                  It reads each node's state, its events, and one instance's timeline, while the
+                  app runs.
+                </p>
+                <a href={docsPath("tools/devtools")} class="point-doclink">Devtools</a>
+              </li>
+              <li>
+                <h4>It writes only where the app lets it.</h4>
+                <p>
+                  The hub's write tools act only on the classes the app offered: here, <code>Room</code> and <code>Chat</code>.
+                </p>
+              </li>
+              <li>
+                <h4>Its name keeps it out of production.</h4>
+                <p>
+                  The attach call has no environment check, so its name says where it belongs. A <code>Sensitive</code> value reaches the agent as <code>"&lt;redacted&gt;"</code>.
+                </p>
+              </li>
+            </ul>
+            <div class="point-stack">
+              <div class="code-block code-block-frond">
+                <div class="code-bar"><span>attaching a runtime, in a local build</span></div>
+                <div set:html={attachHtml} />
+              </div>
+              <div class="code-block code-block-frond">
+                <div class="code-bar"><span>the hub, in your agent's MCP configuration</span></div>
+                <div set:html={hubConfigHtml} />
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="sign-out" aria-labelledby="sign-out-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#sign-out" aria-label="Link to section: sign-out"
+          >sign-out</a
+        >
+        <header class="section-header">
+          <h2 id="sign-out-title">Sign-out is an evict.</h2>
+          <p>
+            Sign-out tends to be a script that clears one store, closes one socket, and trusts the
+            list is whole. In Frond the list is the graph. The workflow clears the kept name and evicts
+            the session, and every node that reads it, directly or through another, closes with it,
+            the socket included.
+          </p>
+          <a href={docsPath("work/workflows")} class="section-doclink">How workflows run</a>
+        </header>
+
+        <figure class="demo demo-wide">
+          <SignOutGraphIsland client:visible={sectionHydration}>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>the workflow</span></div>
+              <div set:html={signOutHtml} />
+            </div>
+          </SignOutGraphIsland>
+          <figcaption>
+            One run of this <code>SignOut</code> on a test runtime, replayed. Each row is an event
+            the runtime emitted, in its order.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="more" aria-labelledby="more-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#more" aria-label="Link to section: more">more</a>
+        <header class="section-header">
+          <h2 id="more-title">And more.</h2>
+          <p>Blocks the samples above leave out. The docs cover each one and the rest.</p>
+        </header>
+        <ul class="fused fused-two" aria-label="Further blocks">
+          <li class="fused-cell">
+            <div class="fused-text">
+              <h3>Undeclared reads don't compile.</h3>
+              <p>
+                <code>Presence</code> reaches for a session it never declared, and the red line is
+                what the type check reports.
+              </p>
+              <a href={docsPath("nodes/dependencies")} class="point-doclink">Dependencies</a>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a read it never declared</span></div>
+              <div set:html={undeclaredHtml} />
+            </div>
+          </li>
+          <li class="fused-cell">
+            <div class="fused-text">
+              <h3>A failure says what happens next.</h3>
+              <p>
+                A call never rejects: <code>Frond.runEffect</code> resolves it to an <code>Outcome</code>. An operation lists its
+                failures by tag: whether a retry can help, whether your tracker hears of it, and
+                which fields may leave the process.
+              </p>
+              <a href={docsPath("failures/failures")} class="point-doclink">Failures</a>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>an operation's failures</span></div>
+              <div set:html={failuresHtml} />
+            </div>
+          </li>
+          <li class="fused-cell">
+            <div class="fused-text">
+              <h3>A form action calls an operation.</h3>
+              <p>
+                <code>useHandle</code> gives a component the node to act on without suspending or
+                rendering again. The action awaits the call's <code>Outcome</code>; nothing throws.
+              </p>
+              <a href={docsPath("react/react")} class="point-doclink">Hooks</a>
+            </div>
+            <div class="code-block code-block-react">
+              <div class="code-bar"><span>an action over Chat.send</span></div>
+              <div set:html={actionHtml} />
+            </div>
+          </li>
+          <li class="fused-cell" id="testing">
+            <div class="fused-text">
+              <h3>A test swaps one node.</h3>
+              <p>
+                A test runtime is a runtime. This test replaces the session with a ready fake and
+                signs out over the real nodes: <code>Directory</code> ends because it hangs off the
+                session, not because the test cleared it.
+              </p>
+              <a href={docsPath("tools/testing")} class="point-doclink">Testing</a>
+            </div>
+            <div class="code-block code-block-frond">
+              <div class="code-bar"><span>a test with one node replaced</span></div>
+              <div set:html={testHtml} />
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <SorusBand />
+
+    <section class="section" id="fit" aria-labelledby="fit-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#fit" aria-label="Link to section: fit">fit</a>
+        <header class="section-header">
+          <h2 id="fit-title">When it fits.</h2>
+        </header>
+
+        <ul class="fused fused-two" aria-label="When to reach for Frond, and when not">
+          <li class="fused-cell">
+            <div class="fused-text">
+              <h3>Reach for it when</h3>
+              <ul class="fit-reasons fit-reach">
+                <li>sign-out has to close a socket, stop the polls, and drop every cache per user.</li>
+                <li>a double tap or a retry must not send twice.</li>
+                <li>a poll or a socket should end exactly when the data it feeds does.</li>
+                <li>you want to test one piece with the rest of the runtime real.</li>
+              </ul>
+            </div>
+          </li>
+          <li class="fused-cell">
+            <div class="fused-text">
+              <h3>Skip it when</h3>
+              <ul class="fit-reasons fit-skip">
+                <li>the page fetches data and shows it: a query hook does that with less.</li>
+                <li>the team won't write Effect: every node is Effect.</li>
+                <li>
+                  the bundle budget is tight: Effect, Sorus, and the runtime ship to the client,
+                  and their size isn't measured yet.
+                </li>
+                <li>it has to run in production today: 1.0 is an alpha, and its API may change.</li>
+              </ul>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-title">
+      <div class="section-shell">
+        <a class="section-anchor" href="#install" aria-label="Link to section: install">install</a>
+        <header class="section-header">
+          <h2 id="install-title">Install.</h2>
+          <p>
+            1.0 is under the <code>next</code> tag; a bare <code>@frondruntime/core</code> installs
+            0.x. Frond's own packages take <code>@next</code>, Sorus the exact version core lists, and
+            Effect and React their latest.
+          </p>
+          <a href={docsPath("start")} class="section-doclink">Getting started</a>
+        </header>
+
+        <ul class="fused" aria-label="Install commands">
+          {
+            installSets.map((set) => (
+              <Fragment key={set.title}>
+                <li class="fused-cell">
+                  <div class="fused-text">
+                    <h3>{set.title}</h3>
+                    <p set:html={withCode(set.note)} />
+                  </div>
+                  <div class="code-block code-block-frond">
+                    <div class="code-bar">
+                      <span>{set.bar}</span>
+                    </div>
+                    <Fragment set:html={set.html} />
+                  </div>
+                </li>
+              </Fragment>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <SiteFooter {...footer} />
+</BaseLayout>

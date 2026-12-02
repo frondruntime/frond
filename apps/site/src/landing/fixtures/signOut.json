@@ -1,0 +1,113 @@
+{
+  "events": [
+    {
+      "seq": 7,
+      "at": 2000,
+      "_tag": "WorkflowStarted",
+      "workflow": "SignOut",
+      "run": 1
+    },
+    {
+      "seq": 8,
+      "at": 2000,
+      "node": "Session",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "IncarnationEnded",
+      "reason": "Evicted"
+    },
+    {
+      "seq": 9,
+      "at": 2000,
+      "node": "Session",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 10,
+      "at": 2000,
+      "node": "Transport",
+      "instance": 2,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "IncarnationEnded",
+      "reason": "Evicted"
+    },
+    {
+      "seq": 11,
+      "at": 2000,
+      "node": "Transport",
+      "instance": 2,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 12,
+      "at": 2000,
+      "node": "Directory",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "IncarnationEnded",
+      "reason": "Evicted"
+    },
+    {
+      "seq": 13,
+      "at": 2000,
+      "node": "Directory",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 14,
+      "at": 2000,
+      "_tag": "WorkflowEnded",
+      "workflow": "SignOut",
+      "run": 1,
+      "end": "Success",
+      "recover": "NotRun"
+    },
+    {
+      "seq": 15,
+      "at": 2000,
+      "node": "Directory",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    },
+    {
+      "seq": 16,
+      "at": 2000,
+      "node": "Transport",
+      "instance": 2,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    },
+    {
+      "seq": 17,
+      "at": 2000,
+      "node": "Session",
+      "instance": 3,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    }
+  ]
+}

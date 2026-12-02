@@ -1,0 +1,87 @@
+# Devtools
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/tools/devtools.md.
+
+## Example
+
+The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes`.
+
+```json
+{ "mcpServers": { "frond": { "command": "frond-hub" } } }
+```
+
+```ts
+import {
+  type AnyNodeClass,
+  ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+  type AttachOptions,
+  Protocol,
+} from "@frondruntime/devtools";
+
+export function attachLocalChat(
+  runtime: Parameters<typeof ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED>[0],
+  realm: NonNullable<AttachOptions["realm"]>,
+  nodes: ReadonlyArray<AnyNodeClass> = []
+) {
+  return ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
+    url: Protocol.defaultAttachUrl,
+    name: "chat",
+    realm,
+    actions: { nodes },
+  });
+}
+```
+
+A tap collects failure reports and log lines made before the attachment connects.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import {
+  type AttachOptions,
+  DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+} from "@frondruntime/devtools";
+import { Effect, Logger } from "effect";
+
+export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
+  const tap = DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED();
+  // The tap's reporter takes failure reports; its logger takes log lines.
+  const start = Frond.Runtime.start({
+    realm,
+    reporters: [tap.reporter],
+    closeTimeout: "5 seconds",
+  }).pipe(Effect.provide(Logger.layer([tap.logger], { mergeWithExisting: true })));
+  return { tap, start };
+}
+```
+
+## Rules
+
+- Attach in local builds only. Nothing checks the environment, the names carry the warning, and snapshots hold keys, params, values, and failures. `Frond.Sensitive` values encode as `"<redacted>"`.
+- Actions run only on node classes passed in `actions.nodes`. Without it every action is refused, so a read-only hub needs no list.
+- Create the tap before the runtime. A runtime takes its reporters and loggers at start, so an attachment made later cannot read them.
+- Take `runtimeId` from `list_runtimes` and `instance` from `read_state`. An action aimed at a runtime that replaced the attachment's name is refused.
+- The first `frond-hub` on a port owns it and later ones follow it, so agent sessions share one hub. Restart a follower once its owner exits; its reads say so. `--port <n>` picks a port, 0 any free one.
+
+## Answers
+
+| Call | Answers |
+| --- | --- |
+| `ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, options)` | An `Attachment` whose `close()` answers one promise. It redials after `reconnectDelay`, doubled after each refused dial up to 16 times `reconnectDelay`, since the browser logs each refused dial. Throws `RangeError` for an option out of range. |
+| `ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, options)` | The Effect form: runs until interrupted or its scope closes, and needs a `WebSocketConstructor`. |
+| `AttachOptions` | `url` (required), `name`, `realm`, `backlogCapacity`, `reconnectDelay`, `values`, `depthLimit`, `sorus`, `actions`, `tap`. |
+| `DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(options)` | A `Tap` with a `reporter` and a `logger`. `TapOptions.capacity` defaults to 1024. |
+| `encode(value, options)` | JSON-safe `Encoded` data; never throws. |
+| `Protocol` | `defaultPort` (17391), `defaultAttachUrl`, and the wire types. |
+| `AnyNodeClass` | A node class the app may offer in `actions.nodes`. |
+| `list_runtimes`, `read_state`, `read_node`, `read_events`, `read_timeline`, `read_sorus_snapshot`, `search_log` | Read tools: attachments, instances, one instance in full, retained events, and the log. |
+| `evict`, `retry`, `invalidate`, `refresh`, `call_operation` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. |
+| `start(options?)` | From `@frondruntime/hub`: an Effect that starts a hub on 127.0.0.1 and answers a `Started` (`port`, `attachUrl`, `readUrl`) once it listens. Closing its scope stops it. Fails with `PortTaken`. |
+| `StartOptions` | `port` (default `Protocol.defaultPort`, 0 for any free port), `ringSize` (events kept per runtime, default 10,000), `answerTimeout` (default 5 seconds), `observe` (sees every frame and connection close, in order). |
+| `follow(readUrl)` | An Effect answering the `HubReads` of the hub whose read routes start at `readUrl`. It never fails: a hub it cannot reach or read shows in each read. |
+
+## See also
+
+- [Observability](observability.md): reports and events the hub shows
+- [Testing](testing.md): test runtimes without a hub
+- [Agent skills](https://frondruntime.dev/docs/start/skills): installing the skills for an agent

@@ -1,0 +1,145 @@
+---
+import profileByHand from "../../landing/byHand/profile.tsx?raw";
+import landingSections from "../../landing/sections.tsx?raw";
+import { highlightMarked, type SampleMark } from "../../lib/highlightSample";
+
+// The hero graph's Profile and the component that reads it, two ways: plain React with no
+// library, and Frond. Both
+// solve the same numbered problems, and each line that solves one carries its number. The hook is
+// type-checked under `landing/byHand`; the node is a region of `landing/sections.tsx`.
+
+const problems: ReadonlyArray<readonly [number, string]> = [
+  [1, "Wait for the socket before fetching."],
+  [2, "One fetch per user, however many components read it."],
+  [3, "Retry three times, backing off."],
+  [4, "Give up after ten seconds."],
+  [5, "Drop an answer for another user, or from before sign-out."],
+  [6, "A failure reaches the nearest error boundary."],
+];
+
+interface File {
+  readonly name: string;
+  readonly source: string;
+  readonly regions: ReadonlyArray<string>;
+  readonly marks: ReadonlyArray<SampleMark>;
+}
+
+const byHand: File = {
+  name: "profile.tsx",
+  source: profileByHand,
+  regions: ["file"],
+  marks: [
+    ["const caches = new WeakMap", 5],
+    ["const cache = caches.get(socket)", 2],
+    ["caches.set(socket, cache);", 2],
+    ["const cached = cache.get(userId);", 2],
+    ["if (cached !== undefined) return cached;", 2],
+    ["AbortSignal.timeout(10_000)", 4],
+    ["retry({ times: 3", 3],
+    ["cache.set(userId, request);", 2],
+    ["request.catch(", 2],
+    ["type Answer", 5],
+    ["| { readonly cause: unknown }", 6],
+    ["if (socket === undefined) return;", 1],
+    ["let current = true;", 5],
+    ["current && setAnswer({ socket, userId, cause })", 6],
+    ["current = false;", 5],
+    ["}, [socket, userId]);", 1],
+    ["if (answer?.socket !== socket", 5],
+    ["throw answer.cause", 6],
+  ],
+};
+
+const frond: File = {
+  name: "profile.tsx",
+  source: landingSections,
+  regions: ["node", "component"],
+  marks: [
+    ["key: Frond.Key.structure", 2],
+    ['{ timeout: "10 seconds" }', 4],
+    ["dependencies: () => ({ transport: Frond.Dependency.on(Transport) })", 1],
+    ["Effect.retry(", 3],
+  ],
+};
+
+const sides = [
+  { label: "by hand", tone: "react", ...(await highlightMarked(byHand.source, byHand.regions, byHand.marks)) },
+  { label: "frond", tone: "frond", ...(await highlightMarked(frond.source, frond.regions, frond.marks)) },
+] as const;
+---
+
+<div class="compare" data-compare>
+  <ul class="fused fused-two compare-files">
+    {
+      sides.map((side) => (
+        <Fragment key={side.label}>
+          <li class={`fused-cell is-${side.tone}`}>
+            <div class={`code-block code-block-${side.tone}`}>
+              <div class="code-bar">
+                <span>{side.label}</span>
+                <span>{side.lines} lines</span>
+              </div>
+              <Fragment set:html={side.html} />
+            </div>
+            {side.tone === "frond" && (
+              <fieldset class="compare-legend">
+                <legend class="visually-hidden">The problems both sides solve</legend>
+                {problems.map(([number, text]) => (
+                  <Fragment key={number}>
+                    <button type="button" class="compare-problem" data-mark={number} aria-pressed="false">
+                      <span class="code-mark">{number}</span>
+                      <span>{text}</span>
+                    </button>
+                  </Fragment>
+                ))}
+              </fieldset>
+            )}
+          </li>
+        </Fragment>
+      ))
+    }
+  </ul>
+  <p class="compare-foot">
+    Frond has no line for 5 or 6: the runtime interrupts an acquire whose node closes, and a failed
+    node is thrown to the nearest boundary. Lines count code, not imports, blank lines, or
+    comments; the hook's <code>retry</code> helper is not counted.
+  </p>
+</div>
+
+<script>
+  // Hover or focus a problem, a numbered line, or one of its numbers, and every line with that
+  // number lights; a line with two numbers lights both. A click on a problem pins it, so a touch
+  // screen can light one too.
+  for (const compare of document.querySelectorAll<HTMLElement>("[data-compare]")) {
+    const buttons = [...compare.querySelectorAll<HTMLButtonElement>(".compare-problem")];
+    let pinned: string | undefined;
+    const pinnedMarks = (): ReadonlyArray<string> => (pinned === undefined ? [] : [pinned]);
+    const light = (marks: ReadonlyArray<string>) => {
+      for (const line of compare.querySelectorAll<HTMLElement>(".line[data-marks]")) {
+        const own = line.dataset.marks?.split(" ") ?? [];
+        line.classList.toggle("is-lit", own.some((mark) => marks.includes(mark)));
+      }
+      for (const button of buttons) {
+        button.classList.toggle("is-lit", marks.includes(button.dataset.mark ?? ""));
+        button.setAttribute("aria-pressed", String(button.dataset.mark === pinned));
+      }
+      compare.classList.toggle("has-lit", marks.length > 0);
+    };
+    const marksOf = (target: EventTarget | null): ReadonlyArray<string> | undefined => {
+      if (!(target instanceof Element)) return undefined;
+      const one = target.closest<HTMLElement>(".compare-problem, .code-mark")?.dataset.mark;
+      if (one !== undefined) return [one];
+      return target.closest<HTMLElement>(".line[data-marks]")?.dataset.marks?.split(" ");
+    };
+    compare.addEventListener("pointerover", (event) => light(marksOf(event.target) ?? pinnedMarks()));
+    compare.addEventListener("pointerleave", () => light(pinnedMarks()));
+    compare.addEventListener("focusin", (event) => light(marksOf(event.target) ?? pinnedMarks()));
+    compare.addEventListener("focusout", () => light(pinnedMarks()));
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        pinned = pinned === button.dataset.mark ? undefined : button.dataset.mark;
+        light(pinnedMarks());
+      });
+    }
+  }
+</script>

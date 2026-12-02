@@ -1,275 +1,97 @@
-import type * as Frond from "@frondruntime/core";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { useRuntime } from "./context";
-import { assertInsideObserver } from "./developmentChecks";
-import {
-  assertStableKeySet as assertStableNodeKeySet,
-  type PreparedReactNodeMapEntry,
-  prepareReactNodeMap,
-  type ReactNodeMapEntry,
-} from "./nodeInputMap";
-import { makeReactNodeStore } from "./nodeStore";
-import { makeRevivableStoreSubscriptions } from "./storeSubscriptions";
-import { compositeSuspendPromise, type SuspendPromise, type SuspenseRead } from "./suspendPromise";
-import type {
-  CheckedReactNodeInputMap,
-  ReactNodeInputMap,
-  ReactNodeRuntime,
-  ReactNodeSpec,
-  UseNodesResult,
-} from "./types";
-import { useReadyRead } from "./useReadyRead";
+// Several nodes' values in one render, read side by side. The render finds every node's state
+// before it waits on any, so each `Idle` node's read starts in the same render and the nodes
+// acquire at once, not one after another; it then waits on all their reads together. The nodes
+// come as a map, whose names stay the same, in the same order, on every render, since a value is
+// known by its name, or as a list, which may change between renders, its values in its order.
+import type { Frond } from "@frondruntime/core";
+import { use, useState } from "react";
+import type { NodeArguments } from "./params";
+import { answeredReadOf, joinedReadsOf, type ReadAnswer } from "./reads";
+import { type ErasedEntry, useWatchedNodes } from "./useWatchedNode";
+import { findValue, waitValue } from "./value";
 
 /**
- * Reads several ready Frond nodes as one Suspense unit.
- *
- * The map key set must stay stable. Individual args may update when they keep
- * the same Frond node identity.
- *
- * Call it inside a MobX `observer` component. A plain-data write rerenders the
- * observers that read that node's `result`. A share patch on MobX-observable
- * models notifies only readers of the changed observable fields. Non-observable
- * non-plain values (plain classes, Map, Set, Date) outside observable boundaries
- * still make a share patch notify every `node.result` reader.
- * Runtimes created with `development: true` throw
- * `FrondReactUsageError` on every call outside an observer.
+ * An entry of `useNodes` checked against its node: the node class, then the arguments `useNode`
+ * takes after it.
  */
-export function useNodes<const TMap extends ReactNodeInputMap>(
-  map: TMap & CheckedReactNodeInputMap<TMap>
-): UseNodesResult<TMap> {
-  return useNodeMap(map, true);
-}
+export type NodeEntry<Entry> = Entry extends readonly [
+  Frond.NodeClass<infer A, infer E, infer Ops, infer K, infer P, infer R>,
+  ...ReadonlyArray<unknown>,
+]
+  ? readonly [Frond.NodeClass<A, E, Ops, K, P, R>, ...NodeArguments<K, P, R>]
+  : never;
+
+/** A map or a list of entries, each checked against its node. */
+export type NodeEntries<Nodes> = { readonly [Name in keyof Nodes]: NodeEntry<Nodes[Name]> };
 
 /**
- * `useNodes` without the observer check, for a caller that reads no result,
- * such as `Preload`.
+ * The values `useNodes` answers: each entry's node's value, under the entry's name in a map, at the
+ * entry's place in a list.
  */
-export function useNodeMap<const TMap extends ReactNodeInputMap>(
-  map: TMap & CheckedReactNodeInputMap<TMap>,
-  readsResult: boolean
-): UseNodesResult<TMap> {
-  const runtime = useRuntime();
-  const initialKeys = useRef<ReadonlyArray<string> | undefined>(undefined);
-  const prepared = prepareReactNodeMap({ hook: "useNodes", runtime, map });
-  if (readsResult && runtime.development) {
-    assertInsideObserver(
-      "useNodes",
-      prepared.entries.map((entry) => entry.spec)
+export type NodeValues<Nodes> = {
+  readonly [Name in keyof Nodes]: Nodes[Name] extends readonly [
+    new () => infer I,
+    ...ReadonlyArray<unknown>,
+  ]
+    ? I
+    : never;
+};
+
+/** Entries whose node classes are erased: a map of them, or a list. */
+export type ErasedEntries = Readonly<Record<string, ErasedEntry>> | ReadonlyArray<ErasedEntry>;
+
+/** What must stay the same between renders: a map's names, in their order, or that it is a list. */
+const shapeOf = (nodes: ErasedEntries): string =>
+  Array.isArray(nodes) ? "a list" : JSON.stringify(Object.keys(nodes));
+
+/** `useNodes` over entries whose node classes are erased, for `Preload`. */
+export const useNodeList = (nodes: ErasedEntries): unknown => {
+  const [shape] = useState(() => shapeOf(nodes));
+  if (shapeOf(nodes) !== shape) {
+    throw new TypeError(
+      `useNodes takes a map with the same names, in the same order, or a list, on every render: it took ${shape}, then ${shapeOf(nodes)}`
     );
   }
-
-  assertStableNodeKeySet({
-    hook: "useNodes",
-    initialKeys,
-    nextKeys: prepared.keys,
-  });
-
-  // Biome cannot see that identity encodes the map's stable key set and node ids.
-  // Including map would recreate stores for inline literals with the same Frond keys.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: identity is the stable Frond set identity.
-  const store = useMemo(
-    () => makeReactNodesStore(runtime, prepared.entries),
-    [runtime, prepared.identity]
-  );
-  const entriesRef = useRef(prepared.entries);
-  entriesRef.current = prepared.entries;
-  // The entries the last effect forwarded, and the runtime it forwarded them
-  // to. A new key for one entry rebuilds every child store, so the composite
-  // compares against these, not against its children, to tell an entry that
-  // mounts from an unchanged sibling. Entries forwarded to another runtime do not count: every
-  // entry mounts afresh on a new runtime.
-  const committedEntriesRef = useRef<ReadonlyArray<ReactNodeStoreEntry> | undefined>(undefined);
-  const committedRuntimeRef = useRef<ReactNodeRuntime | undefined>(undefined);
-
-  useEffect(() => () => store.dispose(), [store]);
-  // Before the args effect: an Activity reveal runs effects in hook order, and
-  // this subscription revives the store the hide disposed, so the args effect
-  // after it submits args that changed while hidden.
-  useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: prepared.argsIdentity stands in for entriesRef.current.
-  useEffect(() => {
-    const committed =
-      committedRuntimeRef.current === runtime ? committedEntriesRef.current : undefined;
-    committedEntriesRef.current = entriesRef.current;
-    committedRuntimeRef.current = runtime;
-    void store.updateArgs(entriesRef.current, committed).catch(() => undefined);
-  }, [prepared.argsIdentity, runtime, store]);
-
-  return useReadyRead(store.read) as UseNodesResult<TMap>;
-}
-
-export type ReactNodeStoreEntry = ReactNodeMapEntry &
-  Partial<Pick<PreparedReactNodeMapEntry, "argsFingerprint">>;
-
-export interface ReactNodesStore {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly getVersion: () => number;
-  readonly read: () => SuspenseRead<Record<string, object>>;
-  /**
-   * Forwards every entry to its child store, which submits the entry's args
-   * when they differ from the last args it submitted. Only an entry that is
-   * new, or whose node id or args fingerprint differs from the same entry in
-   * `committed`, counts as a mount that aligns a node holding other args.
-   * Without `committed`, every entry is new.
-   */
-  readonly updateArgs: (
-    entries: ReadonlyArray<ReactNodeStoreEntry>,
-    committed?: ReadonlyArray<ReactNodeStoreEntry> | undefined
-  ) => Promise<void>;
-  readonly dispose: () => void;
-}
-
-export function makeReactNodesStore(
-  runtime: ReactNodeRuntime,
-  entries: ReadonlyArray<ReactNodeStoreEntry>
-): ReactNodesStore {
-  const stores = entries.map((entry) => ({
-    key: entry.key,
-    store: makeReactNodeStore<Frond.Key.KeyInput, object, unknown, object>(
-      runtime,
-      {
-        spec: entry.spec as ReactNodeSpec<Frond.Key.KeyInput, object, unknown, object>,
-        args: entry.args as Frond.Key.KeyInput,
-        nodeId: entry.nodeId,
-        argsFingerprint: entry.argsFingerprint,
-      },
-      "result"
-    ),
-  }));
-  const storeByKey = new Map(stores.map((entry) => [entry.key, entry.store]));
-  let childUnsubscribers: ReadonlyArray<() => void> = [];
-  let cachedReadyVersion = -1;
-  let cachedReadyNodes: Record<string, object> | undefined;
-  let updateBuffer: Array<Promise<void>> | undefined = [];
-
-  // Child stores revive themselves on subscribe; the composite must do the
-  // same so a StrictMode/Activity effect replay does not leave it dead.
-  const subscriptions = makeRevivableStoreSubscriptions({
-    attach: () => {
-      if (childUnsubscribers.length === 0) {
-        childUnsubscribers = stores.map(({ store }) => store.subscribe(subscriptions.emit));
-      }
-    },
-    detach: () => {
-      unsubscribeChildren(childUnsubscribers);
-      childUnsubscribers = [];
-    },
-  });
-
-  const read = (): SuspenseRead<Record<string, object>> => {
-    if (
-      childUnsubscribers.length > 0 &&
-      cachedReadyNodes !== undefined &&
-      cachedReadyVersion === subscriptions.getVersion()
-    ) {
-      return { _tag: "Ready", value: cachedReadyNodes };
-    }
-
-    const nodes: Record<string, object> = {};
-    let pendingAttempts: Array<SuspendPromise> | undefined;
-
-    for (const { key, store } of stores) {
-      const child = store.read();
-      switch (child._tag) {
-        case "Ready":
-          nodes[key] = child.value.node;
-          break;
-        case "Pending":
-          pendingAttempts ??= [];
-          pendingAttempts.push(child.promise);
-          break;
-        default: {
-          const unreachable: never = child;
-          throw unreachable;
-        }
-      }
-    }
-
-    if (pendingAttempts !== undefined) {
-      cachedReadyNodes = undefined;
-      cachedReadyVersion = -1;
-      return { _tag: "Pending", promise: compositeSuspendPromise(pendingAttempts) };
-    }
-
-    // Detached reads must validate every child, but unchanged children can
-    // still share the previous map identity.
-    if (
-      cachedReadyNodes === undefined ||
-      stores.some(({ key }) => cachedReadyNodes?.[key] !== nodes[key])
-    ) {
-      cachedReadyNodes = nodes;
-    }
-    cachedReadyVersion = subscriptions.getVersion();
-    return { _tag: "Ready", value: cachedReadyNodes };
-  };
-
-  return {
-    subscribe: subscriptions.subscribe,
-    getVersion: subscriptions.getVersion,
-    read,
-    updateArgs: async (nextEntries, committed) => {
-      cachedReadyNodes = undefined;
-      cachedReadyVersion = -1;
-      // Reused across calls: `Promise.all` reads it before returning. A call
-      // that starts while another fills it takes a fresh array.
-      const updates = updateBuffer ?? [];
-      updateBuffer = undefined;
-      for (let index = 0; index < nextEntries.length; index += 1) {
-        const entry = nextEntries[index];
-        if (entry === undefined) {
-          continue;
-        }
-        // An unchanged entry is not a mount, even in a child store rebuilt for
-        // a sibling's new key: it never pushes its args over another request's,
-        // but it still retries its own change that failed.
-        const update = storeByKey
-          .get(entry.key)
-          ?.updateArgs(
-            entry.args as Frond.Key.KeyInput,
-            entry.argsFingerprint,
-            !sameEntry(committed?.[index], entry)
-          );
-        if (update !== undefined) {
-          updates.push(update);
-        }
-      }
-      const settled = Promise.all(updates);
-      updates.length = 0;
-      updateBuffer = updates;
-      await settled;
-    },
-    dispose: () => {
-      if (!subscriptions.dispose()) {
-        return;
-      }
-
-      for (const { store } of stores) {
-        store.dispose();
-      }
-
-      cachedReadyNodes = undefined;
-      cachedReadyVersion = -1;
-    },
-  };
-}
-
-// An entry without a fingerprint never counts as the same: its child store
-// computes one and dedupes the request itself.
-function sameEntry(
-  committed: ReactNodeStoreEntry | undefined,
-  entry: ReactNodeStoreEntry
-): boolean {
-  return (
-    committed !== undefined &&
-    committed.key === entry.key &&
-    committed.nodeId === entry.nodeId &&
-    entry.argsFingerprint !== undefined &&
-    committed.argsFingerprint === entry.argsFingerprint
-  );
-}
-
-function unsubscribeChildren(unsubscribers: ReadonlyArray<() => void>): void {
-  for (const unsubscribe of unsubscribers) {
-    unsubscribe();
+  const entries: ReadonlyArray<readonly [string, ErasedEntry]> = Array.isArray(nodes)
+    ? nodes.map((entry, index) => [String(index), entry])
+    : Object.entries(nodes);
+  const { nodes: watched, refreshDefect } = useWatchedNodes(entries.map(([, entry]) => entry));
+  if (refreshDefect !== undefined) {
+    throw refreshDefect.defect;
   }
-}
+  // Every read starts, and every failure is thrown in the order of the entries, before the render
+  // waits on any read, so a failed node reaches the boundary while another still acquires.
+  const found = watched.map((node) => findValue(node));
+  // The render waits on every read at once, so reads that answer one by one wake it once, after the
+  // last. The reads of the nodes already `Ready` are among them, answered, so the render waits on
+  // the same promise when React replays it after the reads answered.
+  const reads = found.flatMap((node): ReadonlyArray<Promise<ReadAnswer>> => {
+    const read = node._tag === "Waiting" ? node.read : answeredReadOf(node.watched);
+    return read === undefined ? [] : [read];
+  });
+  if (reads.length > 0) {
+    use(joinedReadsOf(reads));
+  }
+  const values = found.map((node) => waitValue(node));
+  return Array.isArray(nodes)
+    ? values
+    : Object.fromEntries(entries.map(([name], index) => [name, values[index]]));
+};
+
+/**
+ * The values of several nodes in the nearest `FrondProvider`'s runtime, from entries that are each
+ * a node class followed by the arguments `useNode` takes after it. A map answers a map:
+ * `useNodes({ orders: [Orders, { shopId }, { page }], settings: [Settings] })` answers
+ * `{ orders, settings }`. A list answers a list, in its order:
+ * `useNodes(shops.map((shopId) => [Orders, { shopId }, Frond.Params.keep] as const))`, for a parent
+ * that reads the nodes of its rows, which starts every row's acquire in its own render where rows
+ * under one Suspense boundary would each start theirs only once the row before it answered. Starts
+ * every `Idle` node's acquire in the same render, suspends until every node is `Ready`, and renders
+ * again on every commit of any of them; each node's params refresh it as in `useNode`, apart from
+ * the others. Throws as `useNode` throws, the first failure in the order of the entries, at once
+ * even while an earlier node still acquires, and a `TypeError` when a map's names or their order
+ * change between renders, or a map turns into a list or back.
+ */
+export const useNodes = <const Nodes extends NodeEntries<Nodes>>(nodes: Nodes): NodeValues<Nodes> =>
+  // Each value is the one its entry's node answers, which the erased list cannot carry by name.
+  useNodeList(nodes as ErasedEntries) as NodeValues<Nodes>;

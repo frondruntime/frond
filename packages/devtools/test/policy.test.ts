@@ -1,43 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { resolvePolicy } from "../src/policy.ts";
-import type { ValuePolicy } from "../src/protocol.ts";
+import { encode } from "../src/encoder";
+import { encodeAt, resolvePolicy } from "../src/policy";
+import * as Protocol from "../src/protocol";
 
-const POLICIES: ReadonlyArray<ValuePolicy> = ["none", "shape", "full"];
-
-describe("value policy negotiation", () => {
-  test("the hub's request wins when it asks for less than the ceiling", () => {
-    expect(resolvePolicy("shape", "full")).toBe("shape");
-    expect(resolvePolicy("none", "shape")).toBe("none");
-  });
-
-  test("the ceiling wins when the hub asks for more", () => {
-    expect(resolvePolicy("full", "shape")).toBe("shape");
-    expect(resolvePolicy("shape", "none")).toBe("none");
-  });
-
-  test("an equal request and ceiling resolve to themselves", () => {
-    for (const policy of POLICIES) {
-      expect(resolvePolicy(policy, policy)).toBe(policy);
-    }
-  });
-
-  /**
-   * The rule this whole function exists for, asserted over the entire domain
-   * rather than at the two boundaries: a sender may answer with less than it
-   * was asked for and may never answer with more. Nine cases is cheap, and the
-   * failure it guards against — a clamp that inverts — reads as correct in
-   * every individual example.
-   */
-  test("the result never exceeds either the request or the ceiling", () => {
-    const rank = { none: 0, shape: 1, full: 2 } as const;
-
-    for (const requested of POLICIES) {
-      for (const ceiling of POLICIES) {
+describe("the value policy", () => {
+  test("has full alone so far, and answers a request at most at the ceiling", () => {
+    expect(Protocol.valuePolicies).toStrictEqual(["full"]);
+    for (const requested of Protocol.valuePolicies) {
+      for (const ceiling of Protocol.valuePolicies) {
         const resolved = resolvePolicy(requested, ceiling);
-
-        expect(rank[resolved]).toBeLessThanOrEqual(rank[requested]);
-        expect(rank[resolved]).toBeLessThanOrEqual(rank[ceiling]);
+        expect(Protocol.valuePolicies.indexOf(resolved)).toBeLessThanOrEqual(
+          Math.min(
+            Protocol.valuePolicies.indexOf(requested),
+            Protocol.valuePolicies.indexOf(ceiling)
+          )
+        );
       }
     }
+  });
+
+  test("encodes at full as encode does", () => {
+    const value = { seats: 4, at: new Date(0), tags: new Set(["a"]) };
+    expect(encodeAt("full", value, {})).toStrictEqual(encode(value));
   });
 });

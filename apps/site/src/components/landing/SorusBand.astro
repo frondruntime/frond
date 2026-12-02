@@ -1,0 +1,25 @@
+---
+// The band in Sorus's hue, edge to edge: Sorus's own mark beside what it is, and under them one
+// action to its site.
+// The hue names Sorus and the band links out to it (LOOK-02). The mark's beams are copied from the
+// Sorus site's `Brand.astro`.
+import { sorusSite } from "../../site";
+---
+
+<section class="sorus-band" id="sorus" aria-labelledby="sorus-title">
+  <div class="sorus-band-shell">
+    <span class="mark sorus-band-mark" aria-hidden="true">
+      <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36">
+        <rect class="mark-frame" x="0.5" y="0.5" width="35" height="35" />
+        <path class="mark-corner" d="M0 0H2V2H0ZM34 0H36V2H34ZM0 34H2V36H0ZM34 34H36V36H34Z" />
+        <path class="mark-beam" d="M18 30V11M18 25L11 20.5M18 25L25 20.5M18 18L13 14.5M18 18L23 14.5" />
+        <path class="mark-tip" d="M16.5 6.5H19.5V9.5H16.5Z" />
+      </svg>
+    </span>
+    <div class="sorus-band-text">
+      <h2 id="sorus-title">State that knows its readers.</h2>
+      <p>A node's state is <span class="hue-sorus">Sorus</span>, a reactive state library of its own.</p>
+    </div>
+    <a href={sorusSite} class="action btn-primary btn-sorus" target="_blank" rel="noopener noreferrer">Sorus</a>
+  </div>
+</section>

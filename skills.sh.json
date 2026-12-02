@@ -3,42 +3,29 @@
   "notGrouped": "bottom",
   "groupings": [
     {
-      "title": "Official Frond Skills",
-      "description": "The consumer set, for applications building on @frondruntime/*. These six are the supported install; they reference each other and are meant to be installed together.",
-      "skills": [
-        "frond-node-authoring",
-        "frond-graph-topology",
-        "frond-node-testing",
-        "frond-react",
-        "frond-debugging",
-        "frond-review"
-      ]
+      "title": "Overview",
+      "description": "Where each Frond call lives, the rules every body follows, and which skill covers each task.",
+      "skills": ["frond-overview"]
     },
     {
-      "title": "Repository Maintainer Skills (not for consumers)",
-      "description": "Internal workflows for developing the Frond repository itself - Effect, Bun, release, refactoring, and monorepo policy. These are discoverable because the CLI scans .agents/skills, but they are not part of the official set and should not be installed into an application repository.",
-      "skills": [
-        "agent-self-check",
-        "biome-grit-rules",
-        "biome-tooling",
-        "bun-test",
-        "bun-workspace",
-        "cleanup-audit",
-        "code-review",
-        "effect-concurrency-lifecycle",
-        "effect-errors-schema",
-        "effect-observability-time",
-        "effect-services-layers",
-        "effect-testing-runtime",
-        "effect-v4",
-        "frond-architecture-review",
-        "monorepo-maintenance",
-        "official-skills-routing",
-        "refactoring-discipline",
-        "release-flow",
-        "testing-patterns",
-        "typescript-strict"
-      ]
+      "title": "Nodes and work",
+      "description": "Declaring nodes, their keys, dependencies, and refresh, and changing their state with operations, live work, and workflows.",
+      "skills": ["frond-nodes", "frond-operations-and-workflows"]
+    },
+    {
+      "title": "Failures",
+      "description": "Typed failures, retries, timeouts, every error tag, and what closes with an incarnation.",
+      "skills": ["frond-failures-and-cleanup"]
+    },
+    {
+      "title": "React",
+      "description": "Reading and acting on nodes from components with @frondruntime/react.",
+      "skills": ["frond-react"]
+    },
+    {
+      "title": "Testing and tools",
+      "description": "Test runtimes and fakes, reports and events, and the devtools an agent attaches.",
+      "skills": ["frond-testing-and-tools"]
     }
   ]
 }

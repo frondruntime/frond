@@ -1,0 +1,232 @@
+{
+  "open": [
+    {
+      "seq": 1,
+      "at": 0,
+      "node": "Ticker",
+      "instance": 1,
+      "identity": "{\"symbol\":\"ACME\"}",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 2,
+      "at": 100,
+      "node": "Ticker",
+      "instance": 1,
+      "identity": "{\"symbol\":\"ACME\"}",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 3,
+      "at": 100,
+      "node": "Ticker",
+      "instance": 1,
+      "identity": "{\"symbol\":\"ACME\"}",
+      "incarnation": 1,
+      "_tag": "LiveStarted",
+      "run": 1
+    },
+    {
+      "seq": 4,
+      "at": 2000,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 5,
+      "at": 2100,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 6,
+      "at": 2100,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "LiveStarted",
+      "run": 1
+    },
+    {
+      "seq": 7,
+      "at": 4000,
+      "node": "Ticker",
+      "instance": 3,
+      "identity": "{\"symbol\":\"INITECH\"}",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 8,
+      "at": 4100,
+      "node": "Ticker",
+      "instance": 3,
+      "identity": "{\"symbol\":\"INITECH\"}",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 9,
+      "at": 4100,
+      "node": "Ticker",
+      "instance": 3,
+      "identity": "{\"symbol\":\"INITECH\"}",
+      "incarnation": 1,
+      "_tag": "LiveStarted",
+      "run": 1
+    }
+  ],
+  "evict": [
+    {
+      "seq": 10,
+      "at": 6000,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "IncarnationEnded",
+      "reason": "Evicted"
+    },
+    {
+      "seq": 11,
+      "at": 6000,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 12,
+      "at": 6000,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "LiveEnded",
+      "run": 1,
+      "end": "Interrupted"
+    },
+    {
+      "seq": 13,
+      "at": 6000,
+      "node": "Ticker",
+      "instance": 2,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    }
+  ],
+  "read": [
+    {
+      "seq": 14,
+      "at": 10000,
+      "node": "Ticker",
+      "instance": 4,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 15,
+      "at": 10100,
+      "node": "Ticker",
+      "instance": 4,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Success"
+    },
+    {
+      "seq": 16,
+      "at": 10100,
+      "node": "Ticker",
+      "instance": 4,
+      "identity": "{\"symbol\":\"GLOBEX\"}",
+      "incarnation": 1,
+      "_tag": "LiveStarted",
+      "run": 1
+    }
+  ],
+  "pollMillis": 1100,
+  "prices": [
+    {
+      "ACME": 110.24,
+      "GLOBEX": 47.14,
+      "INITECH": 22.54
+    },
+    {
+      "ACME": 111.28,
+      "GLOBEX": 47.05,
+      "INITECH": 22.61
+    },
+    {
+      "ACME": 112.56,
+      "GLOBEX": 47.27,
+      "INITECH": 22.81
+    },
+    {
+      "ACME": 113.65,
+      "GLOBEX": 47.73,
+      "INITECH": 23.07
+    },
+    {
+      "ACME": 114.21,
+      "GLOBEX": 48.28,
+      "INITECH": 23.31
+    },
+    {
+      "ACME": 114.05,
+      "GLOBEX": 48.74,
+      "INITECH": 23.45
+    },
+    {
+      "ACME": 113.22,
+      "GLOBEX": 48.95,
+      "INITECH": 23.44
+    },
+    {
+      "ACME": 111.99,
+      "GLOBEX": 48.86,
+      "INITECH": 23.28
+    },
+    {
+      "ACME": 110.77,
+      "GLOBEX": 48.49,
+      "INITECH": 23.04
+    },
+    {
+      "ACME": 109.94,
+      "GLOBEX": 47.96,
+      "INITECH": 22.78
+    },
+    {
+      "ACME": 109.79,
+      "GLOBEX": 47.44,
+      "INITECH": 22.6
+    }
+  ]
+}

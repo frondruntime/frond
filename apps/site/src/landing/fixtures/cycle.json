@@ -1,0 +1,53 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "at": 0,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireStarted",
+      "job": 1
+    },
+    {
+      "seq": 2,
+      "at": 0,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "AcquireEnded",
+      "job": 1,
+      "end": "Defect"
+    },
+    {
+      "seq": 3,
+      "at": 0,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseStarted",
+      "job": 2
+    },
+    {
+      "seq": 4,
+      "at": 0,
+      "node": "Chat",
+      "instance": 1,
+      "identity": "",
+      "incarnation": 1,
+      "_tag": "CloseEnded",
+      "job": 2,
+      "end": "Success"
+    }
+  ],
+  "answer": {
+    "_tag": "Defect"
+  },
+  "defect": {
+    "_tag": "DependencyCycle",
+    "message": "Chat -> Presence -> Room -> Chat"
+  }
+}
