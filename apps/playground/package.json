@@ -13,8 +13,8 @@
     "@frondruntime/core": "workspace:*",
     "@frondruntime/devtools": "workspace:*",
     "@frondruntime/react": "workspace:*",
-    "@frondruntime/sorus": "0.3.0",
-    "@frondruntime/sorus-react": "0.3.0",
+    "@frondruntime/sorus": "0.3.1",
+    "@frondruntime/sorus-react": "0.3.1",
     "effect": "4.1.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"

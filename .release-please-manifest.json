@@ -1,0 +1,6 @@
+{
+  "packages/core": "1.0.0-alpha.0",
+  "packages/react": "1.0.0-alpha.0",
+  "packages/devtools": "1.0.0-alpha.0",
+  "packages/hub": "1.0.0-alpha.0"
+}

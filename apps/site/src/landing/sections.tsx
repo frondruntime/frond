@@ -178,7 +178,7 @@ class Presence extends Frond.Node(
   {
     name: "Presence",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ self: any; viewers: readonly string[] }>(),
+    result: Frond.Result.type<{ self: string; viewers: readonly string[] }>(),
     dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
   },
   {
