@@ -1,6 +1,43 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "github": { "silent": true },
+  "redirects": [
+    {
+      "source": "/ai-use",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/README.md#ai-use",
+      "permanent": false
+    },
+    {
+      "source": "/docs/start/install",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/core/README.md#install",
+      "permanent": false
+    },
+    {
+      "source": "/docs/start/first-node",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/core/README.md#minimal-node",
+      "permanent": false
+    },
+    {
+      "source": "/docs/reference/public-surface",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/core/README.md",
+      "permanent": false
+    },
+    {
+      "source": "/docs/react/provider",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/react/README.md#provider",
+      "permanent": false
+    },
+    {
+      "source": "/docs/react/use-node",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/react/README.md#read-a-node",
+      "permanent": false
+    },
+    {
+      "source": "/docs/react/suspense-and-errors",
+      "destination": "https://github.com/frondruntime/frond/blob/0.x/packages/react/README.md#read-without-suspense",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
