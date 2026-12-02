@@ -1,6 +1,6 @@
 {
   "name": "@frondruntime/hub",
-  "version": "1.0.0-alpha.0",
+  "version": "1.0.0-alpha.1",
   "description": "Headless devtools hub for the Frond runtime: takes attachments and serves them over MCP.",
   "license": "MIT",
   "homepage": "https://frondruntime.dev",

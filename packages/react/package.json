@@ -1,6 +1,6 @@
 {
   "name": "@frondruntime/react",
-  "version": "1.0.0-alpha.0",
+  "version": "1.0.0-alpha.1",
   "description": "React bindings for the Frond runtime: a provider, useNode, useNodeRead, and useHandle.",
   "license": "MIT",
   "homepage": "https://frondruntime.dev",
@@ -37,7 +37,7 @@
     "prepack": "bun run build"
   },
   "peerDependencies": {
-    "@frondruntime/core": "1.0.0-alpha.0",
+    "@frondruntime/core": "1.0.0-alpha.1",
     "@frondruntime/sorus": "0.3.1",
     "@frondruntime/sorus-react": "0.3.1",
     "effect": ">=4.1.0 <5.0.0",
