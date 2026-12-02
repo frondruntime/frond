@@ -9,7 +9,7 @@ export const site: SiteIdentity = {
   url: "https://frondruntime.dev",
   description: "Frond — a node graph runtime for TypeScript and React, built on Sorus and Effect.",
   ogImageAlt:
-    "React renders. The runtime is Frond. Beside the headline, a graph of runtime nodes with one path lit.",
+    "React is not your runtime. Frond is. Beside it, the chat app's nodes branch off one runtime stem.",
   repositoryUrl: "https://github.com/frondruntime/frond",
   licenseUrl: "https://opensource.org/licenses/MIT",
   author: {
