@@ -32,7 +32,7 @@ function SignInForm() {
         void Frond.runEffect(runtime.workflow(SignIn, name));
       }}
     >
-      <input value={name} onChange={(event) => setName(event.target.value)} />
+      <input aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} />
       <button type="submit" disabled={name.trim() === ""}>
         Sign in
       </button>

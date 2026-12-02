@@ -21,7 +21,7 @@ settled.
 - **Everything else is ported from spec**, not from code: `docs/guarantees.md` says what is built
   so far.
 - **Packages keep their names** (`@frondruntime/core` and the rest), at a `1.0.0` prerelease
-  version, `private: true` until the owner publishes.
+  version (`1.0.0-alpha.0`), set up to publish under the `next` tag. Only the owner publishes.
 
 ## Layout
 

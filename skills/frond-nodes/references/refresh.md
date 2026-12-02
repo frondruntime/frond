@@ -97,6 +97,7 @@ export function DirectoryScreen() {
   return (
     <section>
       <input
+        aria-label="Filter rooms"
         defaultValue={params.filter}
         onChange={(event) => void Frond.runEffect(handle.refresh({ filter: event.target.value }))}
       />

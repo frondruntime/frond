@@ -19,6 +19,7 @@ class Profile extends Frond.Node(
       function* (context) {
         const load = Frond.fromPromise("ProfileUnavailable", async (signal) => {
           const response = await fetch(`/api/users/${context.key.userId}`, { signal });
+          if (!response.ok) throw new Error(`Profile request failed with ${response.status}`);
           return (await response.json()) as UserProfile;
         });
         return yield* load.pipe(Effect.retry({ times: 2 }));

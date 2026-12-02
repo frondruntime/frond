@@ -7,6 +7,9 @@ import { makeRuntime } from "../../src/runtime/runtime";
 import { readyResult } from "../readyResult";
 import { host, run, turns } from "./runtimeTestFixtures";
 
+// A symbol a key type names; only its type is read, so it needs no value.
+declare const symbolKey: unique symbol;
+
 const stateOf = <A>(realm: Realm, handle: Frond.Handle<A>): Frond.State<unknown> =>
   readyResult(Realm.untracked(realm, (read) => read(handle.state)));
 
@@ -1656,7 +1659,6 @@ export const contracts = (): unknown => {
     const noneForKey = runtime.handle(Orders, Frond.Key.none);
     return [orders, unkeyed, mistyped, extra, none, noneForKey];
   };
-  const tag: unique symbol = Symbol("tag");
   Frond.Node(
     {
       name: "DateKey",
@@ -1688,9 +1690,9 @@ export const contracts = (): unknown => {
   // @ts-expect-error `any` may hold anything, at the top as in a field
   Frond.Key.structure<Parsed>();
   // @ts-expect-error a field keyed by a symbol is not plain data, as `handle` refuses it
-  Frond.Key.structure<{ readonly [tag]: string }>();
+  Frond.Key.structure<{ readonly [symbolKey]: string }>();
   // @ts-expect-error a symbol-keyed field is refused however deep it sits
-  Frond.Key.structure<{ readonly shop: { readonly id: string; readonly [tag]: string } }>();
+  Frond.Key.structure<{ readonly shop: { readonly id: string; readonly [symbolKey]: string } }>();
   // An array's own symbol-keyed members, such as its iterator, are not fields.
   Frond.Key.structure<{ readonly ids: ReadonlyArray<string> }>();
   // A projection reads the declared key and answers plain data.

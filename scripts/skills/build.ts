@@ -279,7 +279,7 @@ function skillText(hub: Hub, skill: Skill, covered: Set<Block>): string {
           "| --- | --- |",
           ...skill.references.map(
             (reference) =>
-              `| [${reference.file}](references/${reference.file}) | ${whenOf(reference).replace(/\|/g, "\\|")} |`
+              `| [${reference.file}](references/${reference.file}) | ${whenOf(reference).replace(/[\\|]/g, "\\$&")} |`
           ),
           "",
         ];
