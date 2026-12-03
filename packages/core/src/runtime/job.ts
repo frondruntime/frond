@@ -143,12 +143,18 @@ export class InstanceJobs<A> implements Jobs {
   // operation's validity mark. A stage whose recipe throws as it replays undoes only its own
   // writes, and `land` answers the throw as the call's defect, so the job's own writes still
   // land. Carrying an order runs no author code: each carrier forks and yields first. An update
-  // that writes nothing notifies nobody.
+  // that writes nothing notifies nobody. A job that runs once `stop` has answered steps without
+  // entering the realm: a request still in flight then is answered, and the realm the host may
+  // already have disposed is never touched.
   postSteps(label: string, steps: (commits: Commits) => void, done?: Output): void {
-    const { realm, scheduler } = this.#shared;
+    const { realm, scheduler, options } = this.#shared;
     scheduler.post(
       label,
       () => {
+        if (options.stopped?.() === true) {
+          steps(new Set());
+          return [];
+        }
         Realm.update(realm, (_read, write) => {
           const commits: Commits = new Set();
           steps(commits);

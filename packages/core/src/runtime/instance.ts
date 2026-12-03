@@ -131,6 +131,11 @@ export interface InstanceOptions<A, E> {
    * forgets it in the same job and commits with it.
    */
   readonly destroyed?: (commits: Commits) => void;
+  /**
+   * Whether the runtime's `stop` has answered. A job that runs after that still steps and answers
+   * its callers, but writes nothing to the realm, which the host may have disposed by then.
+   */
+  readonly stopped?: () => boolean;
 }
 
 export interface Instance<A> {

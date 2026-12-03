@@ -471,6 +471,8 @@ export const makeRuntime = ({
     >();
     let ordinals = 0;
     let closing: Fiber.Fiber<void> | undefined;
+    // Set as the shutdown's last act, before any caller of `stop` resumes.
+    let stopped = false;
     const workflows = makeWorkflows({
       context,
       stopping: () => closing !== undefined,
@@ -536,12 +538,14 @@ export const makeRuntime = ({
       }
 
       // A read, call or refresh reaches the key's instance, made if there is none; the key keeps
-      // this handle while it is held, so making the instance binds it.
+      // this handle while it is held, so making the instance binds it. Once `stop` began it posts
+      // nothing: a job posted after its instance's dispose and closes have run is one `stop` would
+      // not wait for, and it would write the realm after `stop` answered.
       protected using<X>(
         then: (each: Instance<unknown>) => Effect.Effect<X, ReadError>
       ): Effect.Effect<X, ReadError> {
         return Effect.suspend(() => {
-          const each = instanceOf(this.#kept.instance);
+          const each = closing === undefined ? instanceOf(this.#kept.instance) : undefined;
           if (each === undefined) {
             return stoppedRead;
           }
@@ -890,6 +894,7 @@ export const makeRuntime = ({
             destroyed: (commits) => {
               forget(instance, made, own, commits);
             },
+            stopped: () => stopped,
             ...(refresh === undefined ? {} : { refresh }),
             ...(live === undefined ? {} : { live }),
             ...(dependencies === undefined
@@ -1049,7 +1054,10 @@ export const makeRuntime = ({
       return Effect.runForkWith(context)(
         Effect.ensuring(
           Effect.andThen(workflows.stop, Scope.close(scope, Exit.void)),
-          Effect.sync(() => events.stop())
+          Effect.sync(() => {
+            events.stop();
+            stopped = true;
+          })
         )
       );
     };

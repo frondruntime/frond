@@ -1659,7 +1659,14 @@ const runModel = async (seed: number): Promise<void> => {
   }
 
   stopBegun = true;
-  await Effect.runPromise(runtime.stop);
+  // The app disposes the realm the moment `stop` answers, as one that owns it in a scope does, so
+  // a job that ran after `stop` answered would be reported writing a disposed realm.
+  await Effect.runPromise(
+    Effect.andThen(
+      runtime.stop,
+      Effect.sync(() => Realm.dispose(realm))
+    )
+  );
   expect({ seed, inspected: runtime.inspect() }).toEqual({ seed, inspected: [] });
   // The runtime's stop waits for every close its instances ordered, and for every workflow run.
   expect({ seed, closedCounts }).toEqual({ seed, closedCounts: closedCounts.map(() => 1) });
