@@ -1012,6 +1012,202 @@ describe("stop", () => {
     expect(failures).toEqual([]);
   });
 
+  // An app that owns the realm in a scope, as `Realm.scoped()` does, disposes it as soon as `stop`
+  // answers, so a job of the shutdown still to run would meet a disposed realm.
+  test.each([
+    ["one node", false],
+    ["a node and its dependency", true],
+  ] as const)("answers only once its last job has run, with %s read", async (_shape, chained) => {
+    const lines: Array<unknown> = [];
+    const logger = Logger.make(({ message, cause }) => {
+      lines.push([message, Cause.squash(cause)]);
+    });
+    class Transport extends Frond.Node(
+      {
+        name: "Transport",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("socket");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(`desk over ${ctx.dependencies.transport.result}`);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const read = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const realm = yield* Realm.scoped();
+          const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "5 seconds" });
+          yield* Effect.addFinalizer(() => runtime.stop);
+          return (yield* (chained ? runtime.handle(Desk) : runtime.handle(Transport)).read).result;
+        })
+      ).pipe(Effect.provide(Logger.layer([logger])))
+    );
+    expect(read).toBe(chained ? "desk over socket" : "socket");
+    // A defect is logged from a task of its own, so the wait lets one land.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(lines).toEqual([]);
+  });
+
+  // A request can still reach a node once `stop` answered: through a node the host kept, or one
+  // queued on an instance an evict destroyed just before `stop` began. Its job answers `Stopped`
+  // without entering the realm, which the host disposed.
+  const logged = () => {
+    const lines: Array<unknown> = [];
+    const logger = Logger.make(({ message, cause }) => {
+      lines.push([message, Cause.squash(cause)]);
+    });
+    return { lines, layer: Logger.layer([logger]) };
+  };
+  const stopped: Exit.Exit<never, Frond.ReadError<never>> = Exit.fail({
+    _tag: "Interrupted",
+    reason: "Stopped",
+  });
+
+  test("a call on a node kept past stop answers Stopped once the realm is disposed", async () => {
+    const { lines, layer } = logged();
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          book: Frond.Operation(
+            function* () {
+              return yield* Effect.succeed(2);
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const desk = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const realm = yield* Realm.scoped();
+          const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "5 seconds" });
+          yield* Effect.addFinalizer(() => runtime.stop);
+          return yield* runtime.handle(Desk).read;
+        })
+      ).pipe(Effect.provide(layer))
+    );
+    expect(await run(Effect.exit(desk.operations.book()))).toEqual(stopped);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(lines).toEqual([]);
+  });
+
+  test("a read queued behind the evict that stop follows answers Stopped once the realm is disposed", async () => {
+    const { lines, layer } = logged();
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.fail("down");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const reading = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const realm = yield* Realm.scoped();
+          const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "5 seconds" });
+          yield* Effect.addFinalizer(() => runtime.stop);
+          const desk = runtime.handle(Desk);
+          yield* Effect.exit(desk.read);
+          const evicting = yield* Effect.forkDetach(desk.evict);
+          const reader = yield* Effect.forkDetach(Effect.exit(desk.read));
+          yield* Fiber.join(evicting);
+          return reader;
+        })
+      ).pipe(Effect.provide(layer))
+    );
+    expect(await run(Fiber.join(reading))).toEqual(stopped);
+    expect(lines).toEqual([]);
+  });
+
+  test("a close past its limit leaves no write behind once stop answered", async () => {
+    const { lines, layer } = logged();
+    const entered = Deferred.makeUnsafe<void>();
+    const opened = Deferred.makeUnsafe<void>();
+    class Socket extends Frond.Node(
+      {
+        name: "Socket",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            // Opening the socket is the acquire half of acquireRelease, which no interrupt stops,
+            // so the close runs past its limit until the test lets the socket open.
+            return yield* Effect.acquireRelease(
+              Effect.andThen(
+                Deferred.succeed(entered, undefined),
+                Effect.as(Deferred.await(opened), "socket")
+              ),
+              () => Effect.void
+            );
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const realm = yield* Realm.scoped();
+          const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "20 millis" });
+          yield* Effect.addFinalizer(() => runtime.stop);
+          yield* Effect.forkDetach(runtime.handle(Socket).read);
+          yield* Deferred.await(entered);
+        })
+      ).pipe(Effect.provide(layer))
+    );
+    // `stop` answered and the realm is disposed; only now does the overrun's acquire end.
+    Deferred.doneUnsafe(opened, Exit.void);
+    await run(turns);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The overrun is reported, and nothing else is.
+    expect(lines.map((line) => (line as [unknown, unknown])[1])).toEqual([
+      expect.objectContaining({ _tag: "TimedOut" }),
+    ]);
+  });
+
   test("a read queued before stop never starts its acquire", async () => {
     const { runtime, failures } = host();
     let acquires = 0;
