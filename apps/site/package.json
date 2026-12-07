@@ -20,7 +20,7 @@
     "@frondruntime/sorus": "0.3.1",
     "@frondruntime/sorus-react": "0.3.1",
     "@frondruntime/react": "workspace:*",
-    "@frondruntime/site-kit": "github:frondruntime/site-kit#bf2dd62e2bef1653f2c6bcc42c06965d5d5db929",
+    "@frondruntime/site-kit": "github:frondruntime/site-kit#e202481fdd996663a76a9ca26d8ef552792b71db",
     "@xyflow/react": "12.12.0",
     "astro": "7.4.2",
     "effect": "4.1.2",

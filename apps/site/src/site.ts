@@ -3,6 +3,13 @@ import { docsPath } from "@frondruntime/site-kit/sidebar";
 import type { HeaderLink, SidebarGroup, SiteIdentity } from "@frondruntime/site-kit/types";
 import nav from "./config/nav.json";
 
+/**
+ * The site's search endpoint for agents (Context7 Ask), with its site key. The head tag, the
+ * hidden note, the agent files' Search section, and the `Link` header in `vercel.json` all come
+ * from it (`@frondruntime/site-kit/agent-search`).
+ */
+export const search = "https://context7.com/api/v2/ask?siteKey=ask_7a9f122a73189ba17c759233";
+
 /** What every page's head says about the site (`BaseLayout` in `@frondruntime/site-kit`). */
 export const site: SiteIdentity = {
   name: "Frond",
@@ -30,6 +37,7 @@ export const site: SiteIdentity = {
     url: "https://frondruntime.dev",
     profile: "https://github.com/frondruntime",
   },
+  search,
 };
 
 export const sidebar: ReadonlyArray<SidebarGroup> = nav.groups;
@@ -66,4 +74,5 @@ export const llms: LlmsSite = {
   fullIntro:
     "This file is generated mechanically from the Markdown source for the Frond documentation.",
   sidebar,
+  search,
 };
