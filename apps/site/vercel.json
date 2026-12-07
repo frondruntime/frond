@@ -41,7 +41,12 @@
   "headers": [
     {
       "source": "/(.*)",
-      "headers": [{ "key": "Link", "value": "</llms.txt>; rel=\"describedby\"" }]
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</llms.txt>; rel=\"describedby\", <https://context7.com/api/v2/ask?siteKey=ask_7a9f122a73189ba17c759233>; rel=\"search\"; type=\"text/plain\"; title=\"Search frondruntime.dev\""
+        }
+      ]
     },
     {
       "source": "/docs/(.*)\\.md",
