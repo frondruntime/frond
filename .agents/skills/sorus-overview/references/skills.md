@@ -19,6 +19,10 @@ npx skills add frondruntime/sorus
 - `node_modules/@frondruntime/sorus/AGENTS.md` wins where it and a skill
   differ: it ships with the installed version, and the skills install from the
   repository.
+- Every published Sorus package ships its TypeScript source. Where a skill
+  and the docs leave a question open, the agent reads
+  `node_modules/@frondruntime/<package>/src`, whose comments give the reason
+  for each choice.
 - An agent without skills reads `/llms.txt`, which links each page's Markdown
   with its description, or `/llms-full.txt`, every page in one file.
 
@@ -35,6 +39,7 @@ skill differs from them.
 | `sorus-with-effect` | Effect Schema boxes and models, decoding from the wire, and Effect programs |
 | `sorus-stages-and-live-data` | writes held until asynchronous work ends, optimistic writes, and state from a request or a socket |
 | `sorus-saving-and-history` | snapshots, restore, undo, redo, and a log of every write |
+| `sorus-forms` | forms with `@frondruntime/sorus-form` (alpha): fields, validation, issue codes, submit, and the React hooks |
 | `sorus-testing-and-errors` | a test of code on Sorus, and an error to trace |
 | `sorus-from-mobx` | code moving from MobX |
 

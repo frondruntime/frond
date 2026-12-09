@@ -13,12 +13,12 @@ import type { Read, Write } from "@frondruntime/sorus-effect";
 import type { Effect, Scope } from "effect";
 import type { DependencyViews, NoDependencies } from "./dependency";
 import {
+  type BodyChecked,
   type DeclaredOutsideItsNode,
-  type FailureMap,
-  type Failures,
   type FailureYielded,
   generated,
   type OperationContext,
+  type YieldedOf,
 } from "./operation";
 import type { Fault, ReadError } from "./runtime/answer";
 import { bounded, type TimedOutOf, type Timeout, timeoutOf } from "./timeout";
@@ -42,12 +42,7 @@ export interface RefreshContext<
 }
 
 /** What a refresh takes beside its body, as an acquire does. */
-export interface RefreshOptions<Failure, T = Timeout> {
-  /**
-   * How each failure of the body is classified; read by the reports. `TimedOut` is among them
-   * unless `timeout` is `"unbounded"`.
-   */
-  readonly failures?: Failures<Failure | TimedOutOf<T>>;
+export interface RefreshOptions<T = Timeout> {
   /**
    * How long the body may run once the lane runs it: past it, the body is interrupted and the
    * refresh fails with `TimedOut`, leaving the params as they were. Every refresh declares its
@@ -58,17 +53,14 @@ export interface RefreshOptions<Failure, T = Timeout> {
 }
 
 /** A node's refresh, typed by the node's result, its dependency views, its key, and its params. */
-export interface Refresh<
+// A function type, so the node hands the body its context, as an operation's call signature does.
+export type Refresh<
   A,
   Failure,
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
-> {
-  // A call signature, so the node hands the body its context, as an operation's.
-  (ctx: RefreshContext<A, Views, K, P>): Effect.Effect<void, Failure, Scope.Scope>;
-  readonly failures: FailureMap;
-}
+> = (ctx: RefreshContext<A, Views, K, P>) => Effect.Effect<void, Failure, Scope.Scope>;
 
 /**
  * A node's refresh as a consumer calls it: with the whole params it aims at, or with none to fetch
@@ -80,9 +72,54 @@ export type RefreshCall<P, E = unknown> = [P] extends [undefined]
   ? () => Effect.Effect<void, ReadError<E>>
   : (params?: P) => Effect.Effect<void, ReadError<E>>;
 
+declare const refreshBodyKey: unique symbol;
+declare const refreshTimeoutKey: unique symbol;
+
+/** A refresh as a node's `refresh` field expects it: only the context it is handed. */
+export interface RefreshFor<
+  A,
+  Views = DependencyViews<NoDependencies>,
+  K = undefined,
+  P = undefined,
+> {
+  (ctx: RefreshContext<A, Views, K, P>): unknown;
+  // Only `Frond.Refresh` answers it, so a function made otherwise is refused at its own line.
+  readonly "frond: declare a refresh with Frond.Refresh(body, { timeout })": true;
+}
+
+/** A refresh as its node declares it: the body kept whole, so its failure is read only on use. */
+export interface RefreshOf<
+  F,
+  T extends Timeout,
+  A,
+  Views = DependencyViews<NoDependencies>,
+  K = undefined,
+  P = undefined,
+> extends RefreshFor<A, Views, K, P> {
+  readonly [refreshBodyKey]?: F;
+  readonly [refreshTimeoutKey]?: T;
+}
+
 /** The failure a node's refresh body can end in: none when it declares no refresh. */
-export type RefreshFailureOf<R> =
-  R extends Refresh<infer _A, infer Failure, infer _Views, infer _K, infer _P> ? Failure : never;
+export type RefreshFailureOf<R> = R extends {
+  readonly [refreshBodyKey]?: infer F;
+  readonly [refreshTimeoutKey]?: infer T extends Timeout;
+}
+  ? FailureYielded<YieldedOf<F>> | TimedOutOf<T>
+  : R extends Refresh<infer _A, infer Failure, infer _Views, infer _K, infer _P>
+    ? Failure
+    : never;
+
+/** Whether a declared refresh's body has the shape a refresh needs; `true` without a refresh. */
+export type RefreshChecked<R> = [R] extends [never]
+  ? true
+  : R extends { readonly [refreshBodyKey]?: infer F }
+    ? BodyChecked<
+        F,
+        Effect.Effect<unknown, unknown, Scope.Scope>,
+        "frond: a refresh body is a generator that yields Effects needing only Scope"
+      >
+    : true;
 
 /**
  * Where a node's refreshes stand: none in flight, one in flight, or the last one failed with
@@ -98,24 +135,31 @@ export type RefreshState<E = unknown> =
  * field, which types the body's `ctx.result` and `ctx.params` by the node's result and params.
  */
 export const Refresh = <
+  // `any` keeps TypeScript from reading the body's answer while it types the node's class.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer bound of `unknown` reads the body early
+  F extends (ctx: never) => any,
   A = DeclaredOutsideItsNode,
-  Yielded extends Effect.Effect<unknown, unknown, Scope.Scope> = never,
-  T extends Timeout = Timeout,
   // A part the node does not declare is not inferred, so it takes the default the node takes.
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
+  T extends Timeout = Timeout,
 >(
-  body: (ctx: RefreshContext<A, Views, K, P>) => Generator<Yielded, void, never>,
-  options: RefreshOptions<FailureYielded<Yielded>, T>
-): Refresh<A, FailureYielded<Yielded> | TimedOutOf<T>, Views, K, P> => {
+  // The intersection hands the body its context, and checks it against nothing but itself.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
+  body: F & ((ctx: RefreshContext<A, Views, K, P>) => any),
+  options: RefreshOptions<T>
+): RefreshOf<F, T, A, Views, K, P> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "a refresh");
-  // `bounded` adds `TimedOut` unless the refresh runs `"unbounded"`, which `TimedOutOf` types.
-  const run = (ctx: RefreshContext<A, Views, K, P>) =>
+  // The body's shape is checked where the node class is first used, so it is run as it is.
+  const generator = body as unknown as (
+    ctx: unknown
+  ) => Generator<Effect.Effect<unknown, unknown, Scope.Scope>, void, never>;
+  // `bounded` adds `TimedOut` unless the refresh runs `"unbounded"`.
+  return ((ctx: unknown) =>
     bounded(
-      generated(() => body(ctx)),
+      generated(() => generator(ctx)),
       timeout
-    ) as Effect.Effect<void, FailureYielded<Yielded> | TimedOutOf<T>, Scope.Scope>;
-  return Object.assign(run, { failures: options?.failures ?? {} });
+    )) as unknown as RefreshOf<F, T, A, Views, K, P>;
 };

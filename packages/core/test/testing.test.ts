@@ -34,7 +34,7 @@ class Desk extends Frond.Node(
     name: "Desk",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({ quote: Frond.Dependency.on(Quote) }),
+    dependencies: Frond.Dependencies(() => ({ quote: Frond.Dependency.on(Quote) })),
   },
   {
     acquire: Frond.Acquire(
@@ -269,7 +269,7 @@ describe("a replaced node", () => {
         name: "FakeDesk",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ quote: Frond.Dependency.on(Quote) }),
+        dependencies: Frond.Dependencies(() => ({ quote: Frond.Dependency.on(Quote) })),
       },
       {
         acquire: Frond.Acquire(
@@ -570,7 +570,7 @@ export const fits = () => {
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -600,7 +600,7 @@ export const fits = () => {
       name: "FakeOrders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -632,7 +632,7 @@ export const fits = () => {
       name: "OtherResult",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -665,7 +665,7 @@ export const fits = () => {
       name: "NoOperation",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -690,7 +690,7 @@ export const fits = () => {
       name: "OtherKey",
       key: Frond.Key.structure<{ readonly shopId: number }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -723,7 +723,7 @@ export const fits = () => {
       name: "NoRefresh",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -750,7 +750,7 @@ export const fits = () => {
       name: "OtherParams",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: "first" }),
+      params: Frond.Params(() => ({ page: "first" })),
     },
     {
       acquire: Frond.Acquire(
@@ -783,7 +783,7 @@ export const fits = () => {
       name: "NarrowerResult",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly "open"[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -816,7 +816,7 @@ export const fits = () => {
       name: "ExtraOperation",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<readonly string[]>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(

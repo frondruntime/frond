@@ -39,10 +39,11 @@ export const bodyContext = <A, E>(
   options: InstanceOptions<A, E>,
   incarnation: Incarnation,
   value: unknown
-): ErasedContext & { readonly result: A; readonly node: NodeBase<A> } => ({
+): ErasedContext & { readonly result: A; readonly self: () => NodeBase<A> } => ({
   // The value an incarnation holds is its node instance, which holds the acquire's result.
   result: (value as NodeBase<A>).result,
-  node: value as NodeBase<A>,
+  // `ctx.self<Room>()` only names the class for the types: it answers the instance it holds.
+  self: () => value as NodeBase<A>,
   key: options.key,
   dependencies: incarnation.dependencies,
   params: shared.params.value,
@@ -67,7 +68,7 @@ export const startCall = <A>(
   job: number,
   call: Call
 ): void => {
-  const { context, operations, trace, spans, options } = shared;
+  const { context, trace, spans, options } = shared;
   const { phase } = shared.cell;
   const incarnation = shared.current;
   if (phase._tag !== "Running" || incarnation === undefined) {
@@ -97,7 +98,6 @@ export const startCall = <A>(
   const parent = shared.calling?.get(call.id)?.parent;
   // The span the body ran in, which its report names.
   let span: Tracer.AnySpan | undefined;
-  const refreshes = call.name === refreshName;
   const started: Running = {
     job,
     bodyStarted: false,
@@ -141,7 +141,6 @@ export const startCall = <A>(
       call: call.name,
       run: null,
       incarnation: number,
-      failures: refreshes ? options.refresh?.failures : operations.get(call.name)?.failures,
       span,
     };
     shared.reports.settled(settled, exit, occurrence);

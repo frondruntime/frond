@@ -227,7 +227,7 @@ describe("useNodeRead", () => {
         name: "Desk",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<never>(),
-        params: () => ({ floor: 1 }),
+        params: Frond.Params(() => ({ floor: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -380,7 +380,7 @@ describe("useNodeRead", () => {
         name: "Orders",
         key: Frond.Key.structure<{ readonly shopId: string }>(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -419,7 +419,7 @@ describe("useNodeRead", () => {
         name: "Orders",
         key: Frond.Key.structure<{ readonly shopId: string }>(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -458,7 +458,7 @@ export const contracts = () => {
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<never>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(

@@ -58,7 +58,7 @@ class Orders extends Frond.Node(
     name: "Orders",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ page: number }>(),
-    params: (): Page => ({ page: 1 }),
+    params: Frond.Params((): Page => ({ page: 1 })),
   },
   {
     acquire: Frond.Acquire(
@@ -235,6 +235,7 @@ describe("Frond.runEffect", () => {
       Frond.ReadError<Full | "no desk" | Frond.NodeConstructionFailed>
     > = closed.operations.book(1);
     // @ts-expect-error a call can answer the node's own failure, not only the operation's
+    // @effect-diagnostics-next-line missingEffectError:off
     const narrowCall: Effect.Effect<number, Frond.ReadError<Full>> = closed.operations.book(1);
     const orders = runtime.handle(Orders);
     const refresh: Effect.Effect<
@@ -243,6 +244,7 @@ describe("Frond.runEffect", () => {
     > = orders.refresh();
     const refreshState: Computed<Frond.RefreshState<"unavailable">> = orders.refreshState;
     // @ts-expect-error a read can answer the node's failure, so it is not typed as never failing
+    // @effect-diagnostics-next-line missingEffectError:off
     const narrowRead: Effect.Effect<
       { readonly seats: number },
       Frond.ReadError<never>

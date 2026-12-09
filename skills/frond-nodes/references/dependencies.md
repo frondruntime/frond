@@ -11,7 +11,7 @@ Sections: Example, Rules, Answers, See also.
 
 ```ts
 import { Frond } from "@frondruntime/core";
-import { Context, Data, Effect } from "effect";
+import { Context, Effect } from "effect";
 
 // Where the host keeps the name the person signed in with. It has no default a body could use, so
 // the default throws and the host provides it around `Frond.Runtime.start`.
@@ -28,7 +28,10 @@ const Names = Context.Reference<NameStore>("app/Names", {
 });
 
 /** No name is kept, so nobody is signed in: the screen shows the sign-in form. */
-class SignedOut extends Data.TaggedError("SignedOut") {}
+class SignedOut extends Frond.Failure.Tagged("SignedOut")({
+  recovery: "retry",
+  report: "expected",
+}) {}
 
 class Session extends Frond.Node(
   {
@@ -45,7 +48,7 @@ class Session extends Frond.Node(
         }
         return yield* Effect.succeed({ token: Frond.Sensitive.seal(`token-${name}`) });
       },
-      { timeout: "10 seconds", failures: { SignedOut: { recovery: "retry", report: "expected" } } }
+      { timeout: "10 seconds" }
     ),
   }
 ) {}
@@ -73,7 +76,7 @@ class Transport extends Frond.Node(
     name: "Transport",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<Socket>(),
-    dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+    dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
   },
   {
     acquire: Frond.Acquire(
@@ -105,7 +108,7 @@ class Directory extends Frond.Node(
     name: "Directory",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -214,9 +217,9 @@ class Thread extends Frond.Node(
     key: Frond.Key.structure<{ readonly channelId: string; readonly postId: number }>(),
     result: Frond.Result.type<{ $replies: Computed<ReadonlyArray<Post>> }>(),
     // The channel's key is read from the thread's own key.
-    dependencies: (key) => ({
+    dependencies: Frond.Dependencies((key) => ({
       channel: Frond.Dependency.on(Channel, { channelId: key.channelId }),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -290,7 +293,7 @@ test("a thread replies through its channel and shows the reply from the channel'
 
 | Call | Answers |
 | --- | --- |
-| `dependencies: (key) => record` | Names the nodes an acquire reads, each under a name. `context.dependencies` holds those names and no others; any other is a compile error. |
+| `dependencies: Frond.Dependencies((key) => record)` | Names the nodes an acquire reads, each under a name. `context.dependencies` holds those names and no others; any other is a compile error. |
 | `Frond.Dependency.on(Node, key?)` | Names one dependency. A keyed node takes its key, built from the dependent's own; a node without a key takes none. A bare class, a key left out, or a key for a node without one is a compile error. |
 | `DependencyView` | One dependency as its dependent sees it: `result`, `operations`, `params`, `validity`, and `refresh` when the dependency declares one. |
 | `DependencyViews` | The views of a record of dependencies, by the names declared. |

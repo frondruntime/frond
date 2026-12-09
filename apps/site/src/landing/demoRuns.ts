@@ -193,7 +193,7 @@ const roomAdmitting = (admission: Frond.Admission) =>
       name: "Room",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<{ title: string; $joined: Box<boolean>; $viewers: Box<number> }>(),
-      dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+      dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
     },
     {
       acquire: Frond.Acquire(
@@ -299,11 +299,13 @@ class LoopRoom extends Frond.Node(
     name: "Room",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ readonly title: string }>(),
-    dependencies: (): {
-      readonly chat: Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown>>;
-    } => ({
-      chat: Frond.Dependency.on(LoopChat as Frond.NodeClass<unknown, unknown, unknown>),
-    }),
+    dependencies: Frond.Dependencies(
+      (): {
+        readonly chat: Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown>>;
+      } => ({
+        chat: Frond.Dependency.on(LoopChat as Frond.NodeClass<unknown, unknown, unknown>),
+      })
+    ),
   },
   {
     acquire: Frond.Acquire(
@@ -320,7 +322,7 @@ class LoopPresence extends Frond.Node(
     name: "Presence",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({ room: Frond.Dependency.on(LoopRoom) }),
+    dependencies: Frond.Dependencies(() => ({ room: Frond.Dependency.on(LoopRoom) })),
   },
   {
     acquire: Frond.Acquire(
@@ -337,7 +339,7 @@ class LoopChat extends Frond.Node(
     name: "Chat",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({ presence: Frond.Dependency.on(LoopPresence) }),
+    dependencies: Frond.Dependencies(() => ({ presence: Frond.Dependency.on(LoopPresence) })),
   },
   {
     acquire: Frond.Acquire(

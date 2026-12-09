@@ -147,4 +147,4 @@ Open a file under `references/` when its condition holds.
 - `sorus-saving-and-history`: undo of writes that already landed.
 - `sorus-react-components`: making and disposing the realm in a component.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

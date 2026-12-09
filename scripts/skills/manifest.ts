@@ -91,6 +91,7 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "why.md", page: "start/why.md" },
       { file: "skills.md", page: "start/skills.md" },
       { file: "vocabulary.md", page: "reference/vocabulary.md" },
+      { file: "changelog.md", page: "reference/changelog.md" },
     ],
     neighbors: [neighbor.nodes, neighbor.work, neighbor.failures, neighbor.react, neighbor.tools],
     budget: 120,
@@ -270,11 +271,14 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-react",
     title: "Frond in React components",
     description:
-      "Use when a React component works with Frond (@frondruntime/react): FrondProvider, useNode, useNodes, useNodeRead, useHandle, Preload, Suspense, and an error boundary that retries through handleOf. For declaring the nodes a component reads use frond-nodes.",
+      "Use when a React component works with Frond (@frondruntime/react): FrondProvider, useNode, useNodes, useNodeRead, useHandle, Preload, Suspense, an error boundary that retries through handleOf, and a Sorus Form submitting via an operation. For declaring the nodes a component reads use frond-nodes.",
     claim:
       "Shows nodes in React: the provider the host hands its runtime to, the hooks that read and act on nodes, and the boundaries the app owns.",
     hub: [{ rule: 13 }, { section: "In a component" }],
-    references: [{ file: "react.md", page: "react/react.md" }],
+    references: [
+      { file: "react.md", page: "react/react.md" },
+      { file: "forms.md", page: "react/forms.md" },
+    ],
     neighbors: [
       neighbor.overview,
       neighbor.nodes,
@@ -291,6 +295,7 @@ export const skills: ReadonlyArray<Skill> = [
         "Read three nodes in one component without a waterfall.",
         "Show a spinner and the failure myself instead of suspending.",
         "Hand the new runtime to FrondProvider on a hot reload.",
+        "Show a taken-title failure from a create operation on the form's title field.",
       ],
       skips: [
         {

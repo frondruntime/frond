@@ -22,7 +22,7 @@ import type { RealmService } from "@frondruntime/sorus-effect";
 import type { Effect, Scope } from "effect";
 import type { Subscribe } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
-import { type DeclaredOutsideItsNode, generated } from "./operation";
+import { type BodyChecked, type DeclaredOutsideItsNode, generated } from "./operation";
 import type { RefreshContext } from "./refresh";
 
 /**
@@ -45,26 +45,59 @@ export type Live<A, Views = DependencyViews<NoDependencies>, K = undefined, P = 
   ctx: LiveContext<A, Views, K, P>
 ) => Effect.Effect<void, never, Scope.Scope | RealmService>;
 
+declare const liveBodyKey: unique symbol;
+
+/** A live body as a node's `live` field expects it: only the context it is handed. */
+export interface LiveFor<A, Views = DependencyViews<NoDependencies>, K = undefined, P = undefined> {
+  (ctx: LiveContext<A, Views, K, P>): unknown;
+  // Only `Frond.Live` answers it, so a function made otherwise is refused at its own line.
+  readonly "frond: declare a live body with Frond.Live(body)": true;
+}
+
+/** A live body as its node declares it: the body kept whole, so its yields are read only on use. */
+export interface LiveOf<F, A, Views = DependencyViews<NoDependencies>, K = undefined, P = undefined>
+  extends LiveFor<A, Views, K, P> {
+  readonly [liveBodyKey]?: F;
+}
+
+/** Whether a declared live body cannot fail and needs only its scope or the realm. */
+export type LiveChecked<L> = [L] extends [never]
+  ? true
+  : L extends { readonly [liveBodyKey]?: infer F }
+    ? BodyChecked<
+        F,
+        Effect.Effect<unknown, never, Scope.Scope | RealmService>,
+        "frond: a live body yields only Effects that cannot fail and need only Scope or the realm"
+      >
+    : true;
+
 /**
  * Declares a node's live body: `Frond.Live(body)`, placed in a node's `live` field, which types
  * its `ctx`. Every Effect it yields fails with `never`, and requires nothing but `Scope.Scope`, the
- * realm, or a `Context.Reference`, which adds no requirement.
+ * realm, or a `Context.Reference`, which adds no requirement. The body's shape is checked where
+ * the node class is first used.
  */
-export const Live =
-  <
-    A = DeclaredOutsideItsNode,
-    Yielded extends Effect.Effect<unknown, never, Scope.Scope | RealmService> = never,
-    // A part the node does not declare is not inferred, so it takes the default the node takes.
-    Views = DependencyViews<NoDependencies>,
-    K = undefined,
-    P = undefined,
-  >(
-    body: (ctx: LiveContext<A, Views, K, P>) => Generator<Yielded, void, never>
-  ): Live<A, Views, K, P> =>
-  (ctx) =>
-    // `Yielded`'s bound keeps the failure `never`, which `FailureYielded` cannot reduce to.
-    generated<Yielded, void, Scope.Scope | RealmService>(() => body(ctx)) as Effect.Effect<
+export const Live = <
+  // `any` keeps TypeScript from reading the body's answer while it types the node's class.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer bound of `unknown` reads the body early
+  F extends (ctx: never) => any,
+  A = DeclaredOutsideItsNode,
+  // A part the node does not declare is not inferred, so it takes the default the node takes.
+  Views = DependencyViews<NoDependencies>,
+  K = undefined,
+  P = undefined,
+>(
+  // The intersection hands the body its context, and checks it against nothing but itself.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
+  body: F & ((ctx: LiveContext<A, Views, K, P>) => any)
+): LiveOf<F, A, Views, K, P> => {
+  const generator = body as unknown as (
+    ctx: unknown
+  ) => Generator<Effect.Effect<unknown, never, Scope.Scope | RealmService>, void, never>;
+  return ((ctx: unknown) =>
+    generated<
+      Effect.Effect<unknown, never, Scope.Scope | RealmService>,
       void,
-      never,
       Scope.Scope | RealmService
-    >;
+    >(() => generator(ctx))) as unknown as LiveOf<F, A, Views, K, P>;
+};

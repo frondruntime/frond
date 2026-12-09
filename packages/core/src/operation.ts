@@ -10,11 +10,12 @@
 // passes in as it types the record. The body comes first, and
 // its one input is its second parameter. The body runs in a
 // scope of its call's own, so it may require `Scope.Scope`: what it adds is released as it ends,
-// and an evict interrupts it. The `failures` map is typed against the tags the body can fail with and stored as declared.
+// and an evict interrupts it. Its failures are classified by their error classes, or by a
+// `Frond.Failure.classify` wrap in the body, never by its options.
 // The required `timeout` bounds the body's run and adds `TimedOut` to its failures, unless it is
 // `"unbounded"`.
 import type { Read, Realm, Write } from "@frondruntime/sorus-effect";
-import { type Cause, Effect, type Scope } from "effect";
+import { Effect, type Scope } from "effect";
 import type { Publish } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
 import type { Admission } from "./kernel/admission";
@@ -45,10 +46,12 @@ export interface OperationContext<
   /** The value the incarnation's acquire answered. */
   readonly result: A;
   /**
-   * The node class's instance for the incarnation, typed as the base `Frond.Node` made: a cast
-   * to the class reaches the members it declares.
+   * The node class's instance for the incarnation, typed as the class named:
+   * `ctx.self<Room>()`. The type argument is checked only against the base `Frond.Node` made, so
+   * a class of the same shape passes; the constraint makes TypeScript finish the class before a
+   * body reads its members, so it is not loosened.
    */
-  readonly node: NodeBase<A, Views, K, P>;
+  readonly self: <Self extends NodeBase<A, Views, K, P>>() => Self;
   /** The key the instance was named with, as its acquire read it. */
   readonly key: K;
   /** The node's dependencies, as its acquire read them. */
@@ -79,55 +82,10 @@ export interface OperationContext<
   readonly validity: OperationValidity<V>;
 }
 
-/** Whether a new attempt the host starts can succeed. */
-export type Recovery = "retry" | "terminal" | "none" | "unknown";
-
-/** Where a failure goes: to the error tracker, counted only, or nowhere. */
-export type Reporting = "report" | "expected" | "silent";
-
-type TagOf<Failure> = Failure extends { readonly _tag: infer Tag extends string } ? Tag : never;
-
-// An error's own fields: never its message, its tag, or what every Effect error has.
-type FieldOf<Failure> = Exclude<keyof Failure, keyof Cause.YieldableError | "_tag"> & string;
-
-/** One tag's entry: its two axes, the fields safe to send, and its fingerprint group. */
-export interface FailureEntry<Field extends string> {
-  readonly recovery: Recovery;
-  readonly report: Reporting;
-  readonly fields?: ReadonlyArray<Field>;
-  readonly group?: string;
-}
-
-/** The entry for a failure no tag names; its fields are not known, so none is sent. */
-export interface DefaultEntry {
-  readonly recovery: Recovery;
-  readonly report: Reporting;
-  readonly group?: string;
-}
-
-type Entries<Failure> = {
-  readonly [Tag in TagOf<Failure>]: FailureEntry<FieldOf<Extract<Failure, { readonly _tag: Tag }>>>;
-};
-
-/**
- * The `failures` map of a body failing with `Failure`: any of its tags, with or without a
- * `default`. The type is no conditional on `Failure`: one fixes the body's type parameters before
- * an inline body is inferred, so its `ctx` and input would read `unknown`.
- */
-export type Failures<Failure> = Partial<Entries<Failure>> & { readonly default?: DefaultEntry };
-
-/** A `failures` map as the runtime keeps it, whatever body it was declared for. */
-export type FailureMap = Readonly<Record<string, FailureEntry<string> | DefaultEntry | undefined>>;
-
 /** What an operation takes beside its body. */
-export interface OperationOptions<Failure, T = Timeout> {
+export interface OperationOptions<T = Timeout> {
   /** What a call does when another call of the node runs or waits. Every operation names one. */
   readonly admission: Admission;
-  /**
-   * How each failure of the body is classified; read by the reports. `TimedOut` is among them
-   * unless `timeout` is `"unbounded"`.
-   */
-  readonly failures?: Failures<Failure | TimedOutOf<T>>;
   /**
    * How long the body may run once the lane runs it: past it, the body is interrupted and the call
    * fails with `TimedOut`. Every operation declares one; `"unbounded"` declares none, for a body
@@ -157,7 +115,6 @@ export interface Operation<
     input: Input
   ): Effect.Effect<Output, Failure, Scope.Scope>;
   readonly admission: Admission;
-  readonly failures: FailureMap;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -177,47 +134,142 @@ export const generated = <Yielded extends Effect.Effect<unknown, unknown, R>, A,
 ): Effect.Effect<A, FailureYielded<Yielded>, R> =>
   Effect.gen(body) as Effect.Effect<A, FailureYielded<Yielded>, R>;
 
+declare const bodyKey: unique symbol;
+declare const timeoutKey: unique symbol;
+
+/** An operation as a node's `operations` record expects it: only the context it is handed. */
+export interface OperationFor<
+  A,
+  Views = DependencyViews<NoDependencies>,
+  K = undefined,
+  P = undefined,
+  V extends ValidityPolicy = ValidityPolicy,
+> {
+  // A call signature, so the record hands each body its context, and nothing of its answer.
+  (ctx: OperationContext<A, Views, K, P, V>, input: never): unknown;
+  readonly admission: Admission;
+  // Only `Frond.Operation` answers it, so a function made otherwise is refused at its own line.
+  readonly "frond: declare an operation with Frond.Operation(body, { admission, timeout })": true;
+}
+
+/** An operation as its node declares it: the body kept whole, so its answer is read only on use. */
+export interface OperationOf<
+  F,
+  T extends Timeout,
+  A,
+  Views = DependencyViews<NoDependencies>,
+  K = undefined,
+  P = undefined,
+  V extends ValidityPolicy = ValidityPolicy,
+> extends OperationFor<A, Views, K, P, V> {
+  readonly [bodyKey]?: F;
+  readonly [timeoutKey]?: T;
+}
+
+/** What a body kept whole yields. */
+export type YieldedOf<F> = F extends (...input: never) => Generator<infer Y, unknown, never>
+  ? Y
+  : never;
+type OutputOfBody<F> = F extends (...input: never) => Generator<unknown, infer R, never>
+  ? R
+  : never;
+// `None`, `void`, for a body without an input, so the consumer calls it with no argument. An input
+// parameter left unannotated reads the `never` the helper hands it, and takes no input either.
+type InputOfBody<F, None = void> = F extends (ctx: never, ...input: infer I) => unknown
+  ? I extends readonly []
+    ? None
+    : [I[0]] extends [never]
+      ? None
+      : I[0]
+  : never;
+
+/** What a body that is not a generator of Effects needing only a scope reads as where it is used. */
+export interface BodyRefused {
+  readonly "frond: an operation body is a generator that yields Effects needing only Scope": never;
+}
+
+/** A declared operation read as its input, output and failure: resolved where a consumer uses it. */
+export type Shaped<O> = O extends {
+  readonly [bodyKey]?: infer F;
+  readonly [timeoutKey]?: infer T extends Timeout;
+}
+  ? [YieldedOf<F>] extends [Effect.Effect<unknown, unknown, Scope.Scope>]
+    ? F extends (...input: never) => Generator<unknown, unknown, never>
+      ? Operation<
+          unknown,
+          InputOfBody<F>,
+          OutputOfBody<F>,
+          FailureYielded<YieldedOf<F>> | TimedOutOf<T>
+        >
+      : BodyRefused
+    : BodyRefused
+  : O;
+
+/** `true` when a body kept whole is a generator yielding only `Allowed`; else the message. */
+export type BodyChecked<F, Allowed, Message> = F extends (...input: never) => infer Answer
+  ? 0 extends 1 & Answer
+    ? // A body whose declaration already failed reads `any`: it is reported there, not twice.
+      true
+    : Answer extends Generator<infer Y, unknown, never>
+      ? [Y] extends [Allowed]
+        ? true
+        : Message
+      : Message
+  : Message;
+
+/** Whether a declared operation's body has the shape an operation needs. */
+export type OperationChecked<O> = O extends { readonly [bodyKey]?: infer F }
+  ? BodyChecked<
+      F,
+      Effect.Effect<unknown, unknown, Scope.Scope>,
+      "frond: an operation body is a generator that yields Effects needing only Scope"
+    >
+  : true;
+
 /**
  * Declares an operation: `Frond.Operation(body, { admission, timeout })`, placed in a node's
  * `operations` record, which types its `ctx` by the node's result, dependencies, key, params and
- * validity policy. The input type is the body's second parameter, `void` for a body without one,
- * so the consumer calls it with no argument; `NoInfer` keeps the `operations` record from inferring
- * it.
+ * validity policy. The body is kept whole: its input (its second parameter, `void` for a body
+ * without one), output and failure are read only where a consumer uses the operation, so a body
+ * may answer members of its own class, read with `ctx.self<Room>()`.
  */
 export const Operation = <
-  Output,
+  // `any` keeps TypeScript from reading the body's answer while it types the node's class.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer bound of `unknown` reads the body early
+  F extends (ctx: never, input: never) => any,
   A = DeclaredOutsideItsNode,
-  Yielded extends Effect.Effect<unknown, unknown, Scope.Scope> = never,
-  Input = void,
-  T extends Timeout = Timeout,
   // A part the node does not declare is not inferred, so it takes the default the node takes.
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
   V extends ValidityPolicy = "static",
+  T extends Timeout = Timeout,
 >(
-  body: (
-    ctx: OperationContext<A, Views, K, P, V>,
-    input: Input
-  ) => Generator<Yielded, Output, never>,
-  options: OperationOptions<FailureYielded<Yielded> | TimedOutOf<T>, T>
-): Operation<
-  A,
-  NoInfer<Input>,
-  Output,
-  FailureYielded<Yielded> | TimedOutOf<T>,
-  Views,
-  K,
-  P,
-  V
-> => {
+  // The intersection hands the body its context, and checks it against nothing but itself.
+  // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
+  body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: never) => any),
+  options: OperationOptions<T>
+): OperationOf<F, T, A, Views, K, P, V> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an operation");
-  // `bounded` adds `TimedOut` unless the timeout is `"unbounded"`, which `TimedOutOf` types.
-  const run = (ctx: OperationContext<A, Views, K, P, V>, input: Input) =>
+  // The body's shape is checked where the node class is first used, so it is run as it is.
+  const generator = body as unknown as (
+    ctx: unknown,
+    input: unknown
+  ) => Generator<Effect.Effect<unknown, unknown, Scope.Scope>, unknown, never>;
+  // `bounded` adds `TimedOut` unless the timeout is `"unbounded"`.
+  const run = (ctx: unknown, input: unknown) =>
     bounded(
-      generated(() => body(ctx, input)),
+      generated(() => generator(ctx, input)),
       timeout
-    ) as Effect.Effect<Output, FailureYielded<Yielded> | TimedOutOf<T>, Scope.Scope>;
-  return Object.assign(run, { admission: options.admission, failures: options.failures ?? {} });
+    );
+  return Object.assign(run, { admission: options.admission }) as unknown as OperationOf<
+    F,
+    T,
+    A,
+    Views,
+    K,
+    P,
+    V
+  >;
 };

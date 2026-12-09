@@ -55,8 +55,8 @@ while writing code.
     - Retry transient failures inside the acquire with `Effect.retry`, so
       the node fails only when the retries do. The acquire's timeout bounds
       all attempts together.
-    - `failures` maps a failure tag to `recovery` and `report`; a tag with
-      no entry takes `default`. A defect always reports.
+    - An app's error extends `Frond.Failure.Tagged`, whose class names
+      its `recovery` and `report`. A defect always reports.
 
 12. **What an acquire opens closes with its incarnation.**
     - A resource added to the acquire's scope closes on an evict or
@@ -98,7 +98,7 @@ Open a file under `references/` when its condition holds.
 
 | File | Read when |
 | --- | --- |
-| [failures.md](references/failures.md) | Read when an acquire or a call can fail or hang. How a failure stands until a retry, how each tag is classified, and how every body names a timeout. |
+| [failures.md](references/failures.md) | Read when an acquire or a call can fail or hang. How a failure stands until a retry, how a failure is classified for its report, and how every body names a timeout. |
 | [lifetime.md](references/lifetime.md) | Read when a node opens something that must close, or when the host starts or stops a runtime. |
 | [errors.md](references/errors.md) | Look up a Frond failure tag, interruption reason, thrown error, devtools refusal, or hub error, with its cause and the page that owns it. |
 
@@ -110,4 +110,4 @@ Open a file under `references/` when its condition holds.
 - `frond-react`: a React component that reads nodes or calls their operations.
 - `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
 
-`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

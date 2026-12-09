@@ -25,6 +25,9 @@ The test reads `Transport`, stops the runtime, and checks that the socket closed
 - A close past its `closeTimeout`, the runtime's or the acquire's own, reports a defect with
   `TimedOut` and counts as closed while its cleanup runs on unawaited. Give a node with a slow
   finalizer its own `closeTimeout`.
+- Once `runtime.stop` begins, a read, call, or refresh through a handle answers `Interrupted` with
+  `Stopped`. Once `runtime.stop` answers, Frond writes nothing more to the realm, so the host may dispose the
+  realm then.
 
 ## Answers
 

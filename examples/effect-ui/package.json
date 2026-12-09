@@ -1,0 +1,20 @@
+{
+  "name": "frond-effect-ui-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun ./index.html",
+    "test": "bun --conditions=source test ./test",
+    "typecheck": "bunx tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
+    "@frondruntime/core": "1.0.0-alpha.0",
+    "@frondruntime/sorus": "0.3.2",
+    "@frondruntime/sorus-effect": "0.3.2",
+    "effect": "4.1.6"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

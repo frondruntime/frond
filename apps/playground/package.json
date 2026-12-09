@@ -13,8 +13,8 @@
     "@frondruntime/core": "workspace:*",
     "@frondruntime/devtools": "workspace:*",
     "@frondruntime/react": "workspace:*",
-    "@frondruntime/sorus": "0.3.1",
-    "@frondruntime/sorus-react": "0.3.1",
+    "@frondruntime/sorus": "0.3.2",
+    "@frondruntime/sorus-react": "0.3.2",
     "effect": "4.1.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -24,7 +24,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vite": "8.4.0"
   }
 }

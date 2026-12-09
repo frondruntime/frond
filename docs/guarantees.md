@@ -225,7 +225,13 @@ limit is reported and counts as closed, and its cleanup goes on in the backgroun
 does not wait for. Once `stop` begins a publish does nothing, and every channel
 subscription ends without `stop` waiting on its consumer. The runtime's events end last, once every
 node has closed, so a reader that kept up sees each start's end; then `stop` interrupts each sink
-without waiting on it, and a sink still in a `receive` loses the events it had not read. An evict
+without waiting on it, and a sink still in a `receive` loses the events it had not read. When
+`stop` answers, Frond has made its own last write to the realm, so the host may dispose the realm
+at once, as `Realm.scoped()` does: what still reaches a node after that, such as a call on a node
+the host kept or the end of a close that ran past its limit, is answered without touching the
+realm. A read, a call or a refresh begun through a handle once `stop` began answers `Stopped`
+without reaching its node; a refresh's params that are not plain data die with their `TypeError`
+first. An evict
 cleans up the same way for one
 node and its dependents. A resource kept outside a node's scope is the author's to release. What
 an operation's or a refresh's body adds to its scope is released as the body ends, however it
@@ -252,13 +258,14 @@ app's loggers, annotated with the runtime's id and, when a node's work found it,
 instance's ordinal and the incarnation its spans carry.
 
 A failure or a defect of an acquire, a call or a refresh has one report, built where its work
-ended and classified by its body's `failures` entry (an acquire's `acquireFailures`), else its
-`default`, else as unknown and reported; a `silent` one has none. A failure's code is its tag,
-`frond/failure` for one with none, and a defect's is `frond/defect`, so a `TimedOut` is one more
-declared failure. A call whose body interrupted
+ended and classified by the entry for its tag of a `Frond.Failure.classify` wrap it passed in
+that body, else its error class's own classification, else the wrap's `default`, else as unknown
+and reported; a `silent` one has none. A failure's code is its tag, `frond/failure` for one with
+none, and a defect's is `frond/defect`, so a `TimedOut` is one more declared failure, classified
+`retry` and reported. A call whose body interrupted
 itself is answered as a defect and has a defect's report. Every reader and caller answered with that occurrence, and every
-dependent that failed with `DependencyFailed` for it, which its own `acquireFailures` never
-classifies, finds the same report, or none when the dependency's was silenced, through
+dependent that failed with `DependencyFailed` for it, which nothing in the dependent
+reclassifies, finds the same report, or none when the dependency's was silenced, through
 `Frond.Report.from`, which needs no runtime, as does what `useNode` throws for a failed node. A
 live body's defect, a finalizer's, and a workflow program's or recover's own failure or defect has
 one too; a program that ends with a call's failure answers that call's report. Each report of the

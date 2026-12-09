@@ -60,7 +60,7 @@ describe("a node's name in a runtime", () => {
         name: "Desk",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ wallet: Frond.Dependency.on(Other) }),
+        dependencies: Frond.Dependencies(() => ({ wallet: Frond.Dependency.on(Other) })),
       },
       {
         acquire: Frond.Acquire(

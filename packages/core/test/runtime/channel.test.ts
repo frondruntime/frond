@@ -175,7 +175,7 @@ describe("a channel", () => {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ filter: "a" }),
+        params: Frond.Params(() => ({ filter: "a" })),
       },
       {
         acquire: Frond.Acquire(
@@ -358,7 +358,7 @@ describe("a channel", () => {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -387,7 +387,7 @@ describe("a channel", () => {
       }
     );
     await run(feed.refresh({ page: 2 }));
-    await run(Queue.take(runs));
+    await run(Effect.asVoid(Queue.take(runs)));
     const seen = await run(Stream.runCollect(previous));
     unwatch();
     await run(runtime.stop);
@@ -442,7 +442,7 @@ export const contracts = (): unknown => {
         Frond.Result.type<
           readonly [Stream.Stream<string, never, never>, Stream.Stream<number, never, never>]
         >(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(

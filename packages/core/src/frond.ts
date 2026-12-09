@@ -10,8 +10,18 @@ import * as workflow from "./workflow";
 
 export type { Publish, Subscribe, SubscribeOptions } from "./channel";
 export type { DependencyView, DependencyViews, KeyedDependency, ViewOf } from "./dependency";
-export { Dependency, DependencyCycle, DependencyFailed } from "./dependency";
+export {
+  Dependency,
+  DependencyCycle,
+  DependencyFailed,
+  declareDependencies as Dependencies,
+} from "./dependency";
 export type { RecoverEnd, RuntimeEvent, Sink, WorkEnd } from "./event";
+/**
+ * How a failure is classified for its report: `Frond.Failure.Tagged` and
+ * `Frond.Failure.SchemaTagged` for an app's errors, `Frond.Failure.classify` around a call.
+ */
+export * as Failure from "./failure";
 export type { KeyArguments, KeyType, PlainData } from "./key";
 export { Key } from "./key";
 export type { LiveContext } from "./live";
@@ -34,7 +44,6 @@ export { metaOf } from "./nodeMeta";
 export type {
   Admission,
   DeclaredOutsideItsNode,
-  Failures,
   OperationContext,
   OperationOptions,
 } from "./operation";

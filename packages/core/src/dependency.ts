@@ -1,6 +1,6 @@
 // A dependency is a node another node's acquire reads before its body runs. A node declares them
-// as `dependencies: () => ({ transport: Dependency.on(Transport) })`, a function so a class can
-// name one declared below it, and its acquire and its operations read each as
+// as `dependencies: Frond.Dependencies(() => ({ transport: Dependency.on(Transport) }))`, a
+// function so a class can name one declared below it, and its acquire and its operations read each as
 // `ctx.dependencies.transport`: the result of the dependency's incarnation, and its operations,
 // each call pinned to that incarnation. Every dependency is named through `Dependency.on`, so one
 // form reads for every node: a keyed one names its key, `Dependency.on(Shop, { id: key.shopId })`,
@@ -45,6 +45,24 @@ export const Dependency = {
     // `KeyArguments<K>` is `[]` only where `K` is `undefined`, so the first argument is the key.
     ({ node, key: key[0] as KeyOf<C> }),
 } as const;
+
+/**
+ * What `Frond.Dependencies(...)` answers, and the only function a node's `dependencies` field
+ * takes: a bare function is refused by the member below, whose name says what to write.
+ */
+export interface DeclaredDependencies<K, Deps> {
+  (key: K): Deps;
+  readonly "frond: declare dependencies with Frond.Dependencies((key) => ...)": true;
+}
+
+/**
+ * Declares a node's dependencies: `dependencies: Frond.Dependencies((key) => ({ ... }))`. The call
+ * types `key` from the node before TypeScript reads any body, which a bare function does not once
+ * a body reads its own class.
+ */
+export const declareDependencies = <K, Deps>(
+  declare: (key: K) => Deps
+): DeclaredDependencies<K, Deps> => declare as unknown as DeclaredDependencies<K, Deps>;
 
 /**
  * The dependencies a node declares, by the name its acquire reads each under, each named through

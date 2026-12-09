@@ -56,7 +56,7 @@ export const runEffect = <A, E>(
 let construct: <Tag extends string>(tag: Tag, cause: unknown) => PromiseError<Tag>;
 
 /**
- * How a `fromPromise` call failed: its `_tag` is the caller's tag, so `failures` and
+ * How a `fromPromise` call failed: its `_tag` is the caller's tag, so `Frond.Failure.classify` and
  * `Effect.catchTag` read it, its message is the tag alone, and its `cause` is what the promise
  * rejected with or `run` threw, which a report walks as a cause and never sends as a field. Only
  * `fromPromise` builds one.

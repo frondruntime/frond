@@ -116,4 +116,4 @@ Open a file under `references/` when its condition holds.
 - `sorus-from-mobx`: a component wrapped in MobX's `observer`.
 - `sorus-stages-and-live-data`: data a screen fetches when it opens.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

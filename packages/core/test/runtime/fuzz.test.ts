@@ -36,14 +36,17 @@ const scripts: ReadonlyArray<Script> = [
   "hang",
 ];
 
-/** Each class reached: `Busy` is reported, `Gone` expected, and a `TimedOut` silent. */
-const failures = {
-  Busy: { recovery: "retry", report: "report" },
-  Gone: { recovery: "terminal", report: "expected" },
-  TimedOut: { recovery: "retry", report: "silent" },
-} as const;
+/** Each class reached: `Busy` is reported, `Gone` expected, and a `TimedOut` reported. */
+const classified = (effect: Effect.Effect<number, Busy | Gone>) =>
+  Frond.Failure.classify(effect, {
+    Busy: { recovery: "retry", report: "report" },
+    Gone: { recovery: "terminal", report: "expected" },
+  });
 
-const scripted = (script: Script, value: number): Effect.Effect<number, Busy | Gone> => {
+const scripted = (script: Script, value: number): Effect.Effect<number, Busy | Gone> =>
+  classified(unclassified(script, value));
+
+const unclassified = (script: Script, value: number): Effect.Effect<number, Busy | Gone> => {
   switch (script) {
     case "succeed":
       return Effect.succeed(value);
@@ -68,7 +71,7 @@ const declare = (next: () => Script) => {
       name: "Quote",
       key: Frond.Key.structure<{ readonly shard: number }>(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -76,39 +79,39 @@ const declare = (next: () => Script) => {
           made += 1;
           return yield* scripted(next(), ctx.key.shard * 1000 + made);
         },
-        { timeout: timeout, failures: failures }
+        { timeout: timeout }
       ),
       operations: {
         bump: Frond.Operation(
           function* (ctx) {
             return yield* scripted(next(), ctx.result + 1);
           },
-          { admission: "queue", failures, timeout }
+          { admission: "queue", timeout }
         ),
         poll: Frond.Operation(
           function* (ctx) {
             return yield* scripted(next(), ctx.result);
           },
-          { admission: "join", failures, timeout }
+          { admission: "join", timeout }
         ),
         latest: Frond.Operation(
           function* (ctx) {
             return yield* scripted(next(), ctx.result);
           },
-          { admission: "latest", failures, timeout }
+          { admission: "latest", timeout }
         ),
         once: Frond.Operation(
           function* (ctx) {
             return yield* scripted(next(), ctx.result);
           },
-          { admission: "reject", failures, timeout }
+          { admission: "reject", timeout }
         ),
       },
       refresh: Frond.Refresh(
         function* () {
           yield* scripted(next(), 0);
         },
-        { failures, timeout }
+        { timeout }
       ),
     }
   ) {}
@@ -118,16 +121,16 @@ const declare = (next: () => Script) => {
       name: "Board",
       key: Frond.Key.structure<{ readonly shard: number }>(),
       result: Frond.Result.type<number>(),
-      dependencies: (key) => ({
+      dependencies: Frond.Dependencies((key) => ({
         quote: Frond.Dependency.on(Quote, { shard: key.shard }),
-      }),
+      })),
     },
     {
       acquire: Frond.Acquire(
         function* (ctx) {
           return yield* scripted(next(), ctx.dependencies.quote.result);
         },
-        { timeout: timeout, failures: failures }
+        { timeout: timeout }
       ),
     }
   ) {}
@@ -228,12 +231,8 @@ const answerFaults = (
       return faults;
     case "Failed": {
       const failure = error.failure;
-      if (failure instanceof Frond.TimedOut) {
-        if (report !== undefined) {
-          faults.push("a silent TimedOut has a report");
-        }
-      } else if (failure instanceof Busy || failure instanceof Gone) {
-        const expected = failure instanceof Busy ? "report" : "expected";
+      if (failure instanceof Frond.TimedOut || failure instanceof Busy || failure instanceof Gone) {
+        const expected = failure instanceof Gone ? "expected" : "report";
         if (report?.code !== failure._tag || report.report !== expected) {
           faults.push(`a ${failure._tag} answer's report is ${report?.code}/${report?.report}`);
         }
@@ -303,9 +302,9 @@ const stoppedFaults = (at: Started, seen: ReadonlySet<Frond.Report>): Array<stri
     if (report.report !== "report") {
       faults.push(`delivered a ${report.report} report`);
     }
-    // Only `Busy` is reported and a defect always is: a dependent answers its dependency's
-    // report, never one of its own, and a silenced or expected failure reaches no reporter.
-    if (report.code !== "Busy" && report.code !== "frond/defect") {
+    // Only `Busy` and `TimedOut` are reported and a defect always is: a dependent answers its
+    // dependency's report, never one of its own, and an expected failure reaches no reporter.
+    if (report.code !== "Busy" && report.code !== "TimedOut" && report.code !== "frond/defect") {
       faults.push(`delivered a ${report.code} report for ${report.node?.name}`);
     }
     if (ids.has(report.id)) {

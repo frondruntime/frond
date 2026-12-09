@@ -35,7 +35,7 @@ A keyed node builds its dependency's key from its own. `Thread` is keyed by chan
 
 | Call | Answers |
 | --- | --- |
-| `dependencies: (key) => record` | Names the nodes an acquire reads, each under a name. `context.dependencies` holds those names and no others; any other is a compile error. |
+| `dependencies: Frond.Dependencies((key) => record)` | Names the nodes an acquire reads, each under a name. `context.dependencies` holds those names and no others; any other is a compile error. |
 | `Frond.Dependency.on(Node, key?)` | Names one dependency. A keyed node takes its key, built from the dependent's own; a node without a key takes none. A bare class, a key left out, or a key for a node without one is a compile error. |
 | `DependencyView` | One dependency as its dependent sees it: `result`, `operations`, `params`, `validity`, and `refresh` when the dependency declares one. |
 | `DependencyViews` | The views of a record of dependencies, by the names declared. |

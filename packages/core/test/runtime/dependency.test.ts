@@ -61,7 +61,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ url: string; greeting: string }>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -135,10 +135,10 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({
+        dependencies: Frond.Dependencies(() => ({
           transport: Frond.Dependency.on(Transport),
           storage: Frond.Dependency.on(Storage),
-        }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -197,7 +197,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -245,7 +245,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -293,7 +293,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -350,7 +350,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -408,7 +408,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -425,7 +425,7 @@ describe("a dependency", () => {
         name: "Inbox",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
       },
       {
         acquire: Frond.Acquire(
@@ -492,10 +492,10 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({
+        dependencies: Frond.Dependencies(() => ({
           transport: Frond.Dependency.on(Transport),
           clock: Frond.Dependency.on(Clock),
-        }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -546,7 +546,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -603,7 +603,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -619,7 +619,7 @@ describe("a dependency", () => {
         name: "Presence",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -667,7 +667,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -712,7 +712,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<never>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -771,7 +771,7 @@ describe("a dependency", () => {
         name: "Session",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -816,11 +816,13 @@ describe("a dependency", () => {
         name: "First",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: (): {
-          readonly second: Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown>>;
-        } => ({
-          second: Frond.Dependency.on(Second as AnyNode),
-        }),
+        dependencies: Frond.Dependencies(
+          (): {
+            readonly second: Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown>>;
+          } => ({
+            second: Frond.Dependency.on(Second as AnyNode),
+          })
+        ),
       },
       {
         acquire: Frond.Acquire(
@@ -837,7 +839,7 @@ describe("a dependency", () => {
         name: "Second",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ first: Frond.Dependency.on(First) }),
+        dependencies: Frond.Dependencies(() => ({ first: Frond.Dependency.on(First) })),
       },
       {
         acquire: Frond.Acquire(
@@ -854,7 +856,7 @@ describe("a dependency", () => {
         name: "Third",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ first: Frond.Dependency.on(First) }),
+        dependencies: Frond.Dependencies(() => ({ first: Frond.Dependency.on(First) })),
       },
       {
         acquire: Frond.Acquire(
@@ -912,9 +914,9 @@ describe("a keyed dependency", () => {
         name: "Orders",
         key: Frond.Key.structure<{ readonly shopId: string; readonly page: number }>(),
         result: Frond.Result.type<string>(),
-        dependencies: (key) => ({
+        dependencies: Frond.Dependencies((key) => ({
           shop: Frond.Dependency.on(Shop, { id: key.shopId }),
-        }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -966,9 +968,9 @@ describe("a keyed dependency", () => {
         name: "Orders",
         key: Frond.Key.structure<{ readonly shopId: string }>(),
         result: Frond.Result.type<string>(),
-        dependencies: (key) => ({
+        dependencies: Frond.Dependencies((key) => ({
           shop: Frond.Dependency.on(Shop, { id: key.shopId }),
-        }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -997,8 +999,10 @@ describe("a keyed dependency", () => {
         name: "Page",
         key: Frond.Key.structure<{ readonly index: number }>(),
         result: Frond.Result.type<number[]>(),
-        dependencies: (key): Readonly<Record<string, AnyKeyed>> =>
-          key.index === 0 ? {} : { previous: Frond.Dependency.on(Page, { index: key.index - 1 }) },
+        dependencies: Frond.Dependencies(
+          (key): Readonly<Record<string, AnyKeyed>> =>
+            key.index === 0 ? {} : { previous: Frond.Dependency.on(Page, { index: key.index - 1 }) }
+        ),
       },
       {
         acquire: Frond.Acquire(
@@ -1027,8 +1031,10 @@ describe("a keyed dependency", () => {
         name: "Level",
         key: Frond.Key.structure<{ readonly index: number }>(),
         result: Frond.Result.type<number>(),
-        dependencies: (key): Readonly<Record<string, AnyKeyed>> =>
-          key.index === 0 ? {} : { below: Frond.Dependency.on(Level, { index: key.index - 1 }) },
+        dependencies: Frond.Dependencies(
+          (key): Readonly<Record<string, AnyKeyed>> =>
+            key.index === 0 ? {} : { below: Frond.Dependency.on(Level, { index: key.index - 1 }) }
+        ),
       },
       {
         acquire: Frond.Acquire(
@@ -1060,9 +1066,11 @@ describe("a keyed dependency", () => {
         name: "Ring",
         key: Frond.Key.structure<{ readonly at: number }>(),
         result: Frond.Result.type<number>(),
-        dependencies: (key): Readonly<Record<string, AnyKeyed>> => ({
-          next: Frond.Dependency.on(Ring, { at: (key.at + 1) % 2 }),
-        }),
+        dependencies: Frond.Dependencies(
+          (key): Readonly<Record<string, AnyKeyed>> => ({
+            next: Frond.Dependency.on(Ring, { at: (key.at + 1) % 2 }),
+          })
+        ),
       },
       {
         acquire: Frond.Acquire(
@@ -1079,9 +1087,11 @@ describe("a keyed dependency", () => {
         name: "Folder",
         key: Frond.Key.structure<{ readonly id: string }>(),
         result: Frond.Result.type<number>(),
-        dependencies: (key): Readonly<Record<string, AnyKeyed>> => ({
-          parent: Frond.Dependency.on(Folder, key),
-        }),
+        dependencies: Frond.Dependencies(
+          (key): Readonly<Record<string, AnyKeyed>> => ({
+            parent: Frond.Dependency.on(Folder, key),
+          })
+        ),
       },
       {
         acquire: Frond.Acquire(
@@ -1130,11 +1140,11 @@ describe("a keyed dependency", () => {
         name: "Orders",
         key: Frond.Key.structure<{ readonly shopId: string }>(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({
+        dependencies: Frond.Dependencies(() => ({
           shop: Frond.Dependency.on(Shop, { id: new Date(0) } as unknown as {
             readonly id: string;
           }),
-        }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -1187,7 +1197,7 @@ export const contracts = () => {
       name: "Session",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+      dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
     },
     {
       acquire: Frond.Acquire(
@@ -1220,6 +1230,7 @@ export const contracts = () => {
     Session;
   const plain: Frond.NodeClass<{ readonly url: string }, Frond.NodeConstructionFailed> = Transport;
   // @ts-expect-error a node with dependencies can fail
+  // @effect-diagnostics-next-line missingEffectError:off
   const unfailing: Frond.NodeClass<unknown, Frond.NodeConstructionFailed> = Session;
 
   Frond.Node(
@@ -1245,7 +1256,7 @@ export const contracts = () => {
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
       // @ts-expect-error a dependency is a node class
-      dependencies: () => ({ transport: 1 }),
+      dependencies: Frond.Dependencies(() => ({ transport: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -1310,9 +1321,9 @@ export const contracts = () => {
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<string>(),
-      dependencies: (key) => ({
+      dependencies: Frond.Dependencies((key) => ({
         shop: Frond.Dependency.on(Shop, { id: key.shopId }),
-      }),
+      })),
     },
     {
       acquire: Frond.Acquire(
@@ -1330,7 +1341,7 @@ export const contracts = () => {
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
       // @ts-expect-error a keyed dependency names its key
-      dependencies: () => ({ shop: Shop }),
+      dependencies: Frond.Dependencies(() => ({ shop: Shop })),
     },
     {
       acquire: Frond.Acquire(
@@ -1347,7 +1358,7 @@ export const contracts = () => {
       key: Frond.Key.singleton(),
       result: Frond.Result.type<number>(),
       // @ts-expect-error the dependency's key has its declared type
-      dependencies: () => ({ shop: Frond.Dependency.on(Shop, { id: 1 }) }),
+      dependencies: Frond.Dependencies(() => ({ shop: Frond.Dependency.on(Shop, { id: 1 }) })),
     },
     {
       acquire: Frond.Acquire(
@@ -1364,7 +1375,7 @@ export const contracts = () => {
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
       // @ts-expect-error every dependency is named through `Dependency.on`, a node without a key too
-      dependencies: () => ({ transport: Transport }),
+      dependencies: Frond.Dependencies(() => ({ transport: Transport })),
     },
     {
       acquire: Frond.Acquire(
@@ -1381,7 +1392,7 @@ export const contracts = () => {
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
       // @ts-expect-error a keyed dependency's key is not left out
-      dependencies: () => ({ shop: Frond.Dependency.on(Shop) }),
+      dependencies: Frond.Dependencies(() => ({ shop: Frond.Dependency.on(Shop) })),
     },
     {
       acquire: Frond.Acquire(
@@ -1397,8 +1408,10 @@ export const contracts = () => {
       name: "KeyForSingleton",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      // @ts-expect-error a node without a key is named with none
-      dependencies: () => ({ transport: Frond.Dependency.on(Transport, undefined) }),
+      dependencies: Frond.Dependencies(() => ({
+        // @ts-expect-error a node without a key is named with none
+        transport: Frond.Dependency.on(Transport, undefined),
+      })),
     },
     {
       acquire: Frond.Acquire(
@@ -1415,7 +1428,7 @@ export const contracts = () => {
       name: "Through",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<string>(),
-      dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+      dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
     },
     {
       acquire: Frond.Acquire(

@@ -133,4 +133,4 @@ Open a file under `references/` when its condition holds.
 - `sorus-saving-and-history`: the fix for a snapshot, restore, or record message.
 - `sorus-with-effect`: the program under test.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

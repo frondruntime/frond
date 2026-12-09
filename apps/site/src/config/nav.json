@@ -33,7 +33,10 @@
     },
     {
       "label": "React",
-      "items": [{ "label": "React", "slug": "react/react" }]
+      "items": [
+        { "label": "React", "slug": "react/react" },
+        { "label": "Forms", "slug": "react/forms" }
+      ]
     },
     {
       "label": "Tools",
@@ -47,7 +50,8 @@
       "label": "Reference",
       "items": [
         { "label": "Vocabulary", "slug": "reference/vocabulary" },
-        { "label": "Error catalogue", "slug": "reference/errors" }
+        { "label": "Error catalogue", "slug": "reference/errors" },
+        { "label": "Changelog", "slug": "reference/changelog" }
       ]
     }
   ]

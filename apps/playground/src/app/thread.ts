@@ -16,9 +16,9 @@ export class Thread extends Frond.Node(
       $root: Computed<Message | undefined>;
       $replies: Computed<ReadonlyArray<Message>>;
     }>(),
-    dependencies: (key) => ({
+    dependencies: Frond.Dependencies((key) => ({
       room: Frond.Dependency.on(Room, { roomId: key.roomId }),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(

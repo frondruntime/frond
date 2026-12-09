@@ -12,7 +12,14 @@
 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import {
+  isImportDeclaration,
+  isStringLiteral,
+  isTypeAliasDeclaration,
+} from "typescript/unstable/ast/is";
+// TypeScript 7 ships its checker only behind this API, marked unstable: the pin is exact, and a
+// change to the API fails this check on the next pin move, not silently.
+import { API, SymbolFlags, type Symbol as TypeSymbol } from "typescript/unstable/async";
 import { fail } from "./slices.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -42,9 +49,11 @@ const entries = [
 /** The packages whose hooks a skill may name. */
 const hookEntries: ReadonlyArray<string> = ["frondReact", "sorusReact", "react"];
 
-export function loadNames(): Names {
-  // The file sits in the React package, where `react` and Sorus React resolve.
+export async function loadNames(): Promise<Names> {
+  // The file sits in the React package, where `react` and Sorus React resolve. Neither it nor
+  // its project exists on disk: the checker reads both from here.
   const file = join(root, "packages/react/src/skill-names.ts");
+  const project = join(root, "packages/react/skill-names.tsconfig.json");
   const text = [
     ...entries.map(([name, specifier]) => `import * as ${name} from "${specifier}";`),
     `import type { Frond } from "@frondruntime/core";`,
@@ -57,99 +66,119 @@ export function loadNames(): Names {
     "  | keyof Frond.OperationContext<unknown>",
     "  | keyof Frond.RefreshContext<unknown>",
     "  | keyof Frond.LiveContext<unknown>;",
+    // The language's own errors, such as `TypeError`, are globals.
+    "export type Global = keyof typeof globalThis;",
     `export type Uses = [${entries.map(([name]) => `typeof ${name}`).join(", ")}];`,
   ].join("\n");
-  const config = ts.readConfigFile(join(root, "tsconfig.base.json"), ts.sys.readFile);
-  const options = ts.parseJsonConfigFileContent(config.config, ts.sys, root).options;
-  const host = ts.createCompilerHost({ ...options, types: [] });
-  const getSourceFile = host.getSourceFile;
-  host.getSourceFile = (name, language, ...rest) =>
-    name === file
-      ? ts.createSourceFile(name, text, language, true)
-      : getSourceFile.call(host, name, language, ...rest);
-  const fileExists = host.fileExists;
-  host.fileExists = (name) => name === file || fileExists.call(host, name);
-  const program = ts.createProgram([file], { ...options, types: [] }, host);
-  const checker = program.getTypeChecker();
-  const source = program.getSourceFile(file);
-  if (source === undefined) fail("the names file did not load");
+  const config = JSON.stringify({
+    extends: "../../tsconfig.base.json",
+    compilerOptions: { types: [], noEmit: true },
+    files: ["src/skill-names.ts"],
+  });
+  const api = new API({
+    cwd: root,
+    fs: {
+      readFile: (name) => (name === file ? text : name === project ? config : undefined),
+      fileExists: (name) => (name === file || name === project ? true : undefined),
+    },
+  });
+  try {
+    const snapshot = await api.updateSnapshot({ openProjects: [project] });
+    const checker = snapshot.getProject(project)?.checker;
+    const source = await snapshot.getProject(project)?.program.getSourceFile(file);
+    if (checker === undefined || source === undefined) fail("the names file did not load");
 
-  const moduleOf = (specifier: string): ts.Symbol => {
-    const statement = source.statements.find(
-      (node): node is ts.ImportDeclaration =>
-        ts.isImportDeclaration(node) &&
-        ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text === specifier
-    );
-    const symbol =
-      statement === undefined ? undefined : checker.getSymbolAtLocation(statement.moduleSpecifier);
-    if (symbol === undefined) fail(`${specifier} does not resolve from packages/react/src`);
-    return symbol;
-  };
-  const resolved = (symbol: ts.Symbol): ts.Symbol =>
-    symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const moduleOf = async (specifier: string): Promise<TypeSymbol> => {
+      const statement = source.statements.find(
+        (node) =>
+          isImportDeclaration(node) &&
+          isStringLiteral(node.moduleSpecifier) &&
+          node.moduleSpecifier.text === specifier
+      );
+      const symbol =
+        statement === undefined || !isImportDeclaration(statement)
+          ? undefined
+          : await checker.getSymbolAtLocation(statement.moduleSpecifier);
+      if (symbol === undefined) fail(`${specifier} does not resolve from packages/react/src`);
+      return symbol;
+    };
+    const resolved = (symbol: TypeSymbol): Promise<TypeSymbol> | TypeSymbol =>
+      symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 
-  const modules = new Map<string, Set<string>>();
-  const errors = new Set<string>();
-  const hooks = new Set<string>();
+    const modules = new Map<string, Set<string>>();
+    const errors = new Set<string>();
+    const hooks = new Set<string>();
 
-  /**
-   * Adds `symbol` under `path` when it has members: a namespace (`Frond`, `Protocol`) by its
-   * exports, types included, and a value (`Frond.Key`, `Testing`) by its properties. Its
-   * capitalized members are added in turn, one level down.
-   */
-  const addModule = (path: string, symbol: ts.Symbol, depth: number): void => {
-    const namespace = (symbol.flags & ts.SymbolFlags.Module) !== 0;
-    const members = namespace
-      ? checker.getExportsOfModule(symbol)
-      : symbol.flags & ts.SymbolFlags.Value
-        ? checker.getPropertiesOfType(checker.getTypeOfSymbol(symbol))
-        : [];
-    const names = members.map((member) => member.name).filter((name) => name !== "prototype");
-    if (names.length === 0) return;
-    const known = modules.get(path) ?? new Set<string>();
-    for (const name of names) known.add(name);
-    modules.set(path, known);
-    for (const member of members) {
-      if (/Error$/.test(member.name)) errors.add(member.name);
-      if (depth > 0 && /^[A-Z]/.test(member.name)) {
-        addModule(`${path}.${member.name}`, resolved(member), depth - 1);
+    /**
+     * Adds `symbol` under `path` when it has members: a namespace (`Frond`, `Protocol`) by its
+     * exports, types included, and a value (`Frond.Key`, `Testing`) by its properties. Its
+     * capitalized members are added in turn, one level down.
+     */
+    const addModule = async (path: string, symbol: TypeSymbol, depth: number): Promise<void> => {
+      const namespace = (symbol.flags & SymbolFlags.Module) !== 0;
+      const type =
+        namespace || (symbol.flags & SymbolFlags.Value) === 0
+          ? undefined
+          : await checker.getTypeOfSymbol(symbol);
+      const members = namespace
+        ? await checker.getExportsOfModule(symbol)
+        : type === undefined
+          ? []
+          : await checker.getPropertiesOfType(type);
+      const names = members.map((member) => member.name).filter((name) => name !== "prototype");
+      if (names.length === 0) return;
+      const known = modules.get(path) ?? new Set<string>();
+      for (const name of names) known.add(name);
+      modules.set(path, known);
+      for (const member of members) {
+        if (/Error$/.test(member.name)) errors.add(member.name);
+        if (depth > 0 && /^[A-Z]/.test(member.name)) {
+          await addModule(`${path}.${member.name}`, await resolved(member), depth - 1);
+        }
+      }
+    };
+
+    for (const [name, specifier] of entries) {
+      for (const exported of await checker.getExportsOfModule(await moduleOf(specifier))) {
+        if (/Error$/.test(exported.name)) errors.add(exported.name);
+        if (hookEntries.includes(name) && /^use[A-Z]/.test(exported.name)) {
+          hooks.add(exported.name);
+        }
+        // React's own namespace and Effect's modules are not Frond's to check.
+        if (name === "react" || name === "sorusReact") continue;
+        if (/^[A-Z]/.test(exported.name)) {
+          await addModule(exported.name, await resolved(exported), 1);
+        }
       }
     }
-  };
 
-  for (const [name, specifier] of entries) {
-    for (const exported of checker.getExportsOfModule(moduleOf(specifier))) {
-      if (/Error$/.test(exported.name)) errors.add(exported.name);
-      if (hookEntries.includes(name) && /^use[A-Z]/.test(exported.name)) hooks.add(exported.name);
-      // React's own namespace and Effect's modules are not Frond's to check.
-      if (name === "react" || name === "sorusReact") continue;
-      if (/^[A-Z]/.test(exported.name)) addModule(exported.name, resolved(exported), 1);
+    const literals = async (alias: string): Promise<ReadonlySet<string>> => {
+      const declaration = source.statements.find(
+        (node) => isTypeAliasDeclaration(node) && node.name.text === alias
+      );
+      if (declaration === undefined || !isTypeAliasDeclaration(declaration)) {
+        fail(`the names file declares no ${alias}`);
+      }
+      const type = await checker.getTypeAtLocation(declaration.name);
+      const members = type === undefined ? [] : type.isUnionType() ? await type.getTypes() : [type];
+      const values = members.flatMap((member) =>
+        member.isStringLiteralType() && typeof member.value === "string" ? [member.value] : []
+      );
+      if (values.length === 0) fail(`${alias} resolved to no string literal`);
+      return new Set(values);
+    };
+    for (const global of await literals("Global")) {
+      if (/^[A-Z]\w*Error$/.test(global)) errors.add(global);
     }
+    const handedOut = new Map<string, ReadonlySet<string>>([
+      ["handle", await literals("HandleMember")],
+      ["runtime", await literals("RuntimeMember")],
+      ["context", await literals("ContextMember")],
+    ]);
+    return { modules, handedOut, hooks, errors };
+  } finally {
+    await api.close();
   }
-  for (const symbol of checker.getSymbolsInScope(source, ts.SymbolFlags.Value)) {
-    if (/^[A-Z]\w*Error$/.test(symbol.name)) errors.add(symbol.name);
-  }
-
-  const literals = (alias: string): ReadonlySet<string> => {
-    const declaration = source.statements.find(
-      (node): node is ts.TypeAliasDeclaration =>
-        ts.isTypeAliasDeclaration(node) && node.name.text === alias
-    );
-    if (declaration === undefined) fail(`the names file declares no ${alias}`);
-    const type = checker.getTypeAtLocation(declaration.name);
-    const values = (type.isUnion() ? type.types : [type]).flatMap((member) =>
-      member.isStringLiteral() ? [member.value] : []
-    );
-    if (values.length === 0) fail(`${alias} resolved to no string literal`);
-    return new Set(values);
-  };
-  const handedOut = new Map<string, ReadonlySet<string>>([
-    ["handle", literals("HandleMember")],
-    ["runtime", literals("RuntimeMember")],
-    ["context", literals("ContextMember")],
-  ]);
-  return { modules, handedOut, hooks, errors };
 }
 
 /**
@@ -162,6 +191,9 @@ const foreign: ReadonlySet<string> = new Set([
   "FrondError",
   // Effect's HTTP server error, which the hub's `start` fails with when it cannot serve.
   "ServeError",
+  // Sorus Form React's hooks, which the Forms page names; React's package does not install them.
+  "useForm",
+  "useSubmit",
 ]);
 
 /**

@@ -1,9 +1,8 @@
 // The cause chain of a report, read from the value a failure or a defect carried: each entry holds
-// only its name, the fields its `failures` entry lists that hold plain values, its message, and its
+// only its name, the fields its classification lists that hold plain values, its message, and its
 // stack's own frame lines, never the value itself. The walk follows `.cause`, stops at a cycle, at
 // its cap, or at a value that throws when read, and never throws itself: every value is the
 // author's, and reading one can run a getter.
-import type { FailureMap } from "./operation";
 import type { CauseEntry } from "./report";
 
 type FieldValue = string | number | boolean | null;
@@ -122,15 +121,6 @@ export const framesOf = (value: unknown): ReadonlyArray<string> => {
   return lines.slice(start).map((line) => line.slice(0, lineCap));
 };
 
-const listedFor = (
-  tag: string | undefined,
-  failures: FailureMap | undefined
-): ReadonlyArray<string> | undefined => {
-  const entry = tag === undefined ? undefined : failures?.[tag];
-  const fields: unknown = entry !== undefined && "fields" in entry ? entry.fields : undefined;
-  return Array.isArray(fields) ? fields.filter((field) => typeof field === "string") : undefined;
-};
-
 const entryOf = (value: unknown, listed: ReadonlyArray<string> | undefined): CauseEntry => {
   const named: CauseEntry = { name: nameOf(value), frames: framesOf(value) };
   const fields = fieldsOf(value, listed);
@@ -143,23 +133,27 @@ const nextOf = (value: unknown): unknown =>
   typeof value === "object" && value !== null && "cause" in value ? value.cause : undefined;
 
 /**
- * The chain `head` carries through `.cause`, head first, each value's listed fields read from the
- * `failures` entry of its tag. A failure's head may list fields; a defect's never does.
+ * The chain `head` carries through `.cause`, head first, each value's listed fields read by
+ * `listedOf`, which reads the value's classification. A failure's head may list fields; a defect's
+ * never does.
  */
-export const causeChainOf = (head: unknown, failures: FailureMap | undefined): CauseChain => {
+export const causeChainOf = (
+  head: unknown,
+  listedOf: (value: unknown, isHead: boolean) => ReadonlyArray<string> | undefined
+): CauseChain => {
   const entries: Array<CauseEntry> = [];
   const visited = new Set<unknown>();
   let value = head;
   // A thrown `undefined` is one entry, as any other value is.
   let isHead = true;
   while (isHead || value !== undefined) {
-    isHead = false;
     if (visited.has(value) || entries.length === depthCap) {
       return { entries, truncated: true };
     }
     visited.add(value);
     try {
-      entries.push(entryOf(value, listedFor(tagOf(value), failures)));
+      entries.push(entryOf(value, listedOf(value, isHead)));
+      isHead = false;
       value = nextOf(value);
     } catch {
       return { entries: [...entries, { name: "NonError", frames: [] }], truncated: true };

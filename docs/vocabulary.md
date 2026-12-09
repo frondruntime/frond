@@ -76,7 +76,7 @@ Base path: `packages/core/src/runtime/`.
 | span, `Spans`, `spansOf`, `noSpans` | `spans.ts` | One piece of an instance's work as a tracer sees it: `Frond.acquire`, `Frond.call`, `Frond.live` or `Frond.close`, opened in the work's fiber and ended with its exit, carrying the runtime's id and its events' ids; what wraps an instance's work in them, made per instance, and the spans of an instance no runtime made, which opens none. | |
 | workflow span, `WorkflowSpans`, `workflowSpansOf`, `noWorkflowSpans` | `spans.ts` | A workflow run as a tracer sees it: `Frond.workflow` around its program and `Frond.recover` around its recover, each a root carrying the runtime's id, the workflow's name and the run's ordinal; a call whose body the program starts hangs off the program's span. | |
 | where, `Where`, `whereOf` | `spans.ts` | The ids that place one incarnation of an instance, `frond.runtime.id`, `frond.node`, `frond.instance` and `frond.incarnation`, which its spans and the log line of a defect it reports both carry. | |
-| `makeReports`, `InstanceReports`, `WorkflowReports`, `Occurrence` | `reports.ts` | Builds and files one report per failed acquire, call, refresh, live run, close, workflow program or recover where its work ends, classified by its body's `failures`, and hands each `report`-class one to the reporters once; a dependent's `DependencyFailed` is filed under its dependency's report. | |
+| `makeReports`, `InstanceReports`, `WorkflowReports`, `Occurrence` | `reports.ts` | Builds and files one report per failed acquire, call, refresh, live run, close, workflow program or recover where its work ends, classified by its failure's class or a wrap in its body, and hands each `report`-class one to the reporters once; a dependent's `DependencyFailed` is filed under its dependency's report. | |
 | `occurrenceOf` | `answer.ts` | A failed exit made anew for one occurrence, so a body that ends with an exit shared across runs still files a report of its own. | |
 | `withCallerSpan` | `spans.ts` | Reads the span current on the calling fiber where a call or a refresh is made, so its body's span hangs off it. | |
 | `Caller` | `instanceState.ts` | A caller still waiting: its resume, and the span current where it made its call. | |
@@ -112,13 +112,16 @@ Base path: `packages/core/src/`.
 | `NodeContext` | `node.ts` | What an acquire body is handed: its instance's `key` and `params`, the runtime's `realm`, the views of its dependencies, `publish`, and `subscribe`. | |
 | `Definition`, `definitionKey` | `node.ts` | What the runtime reads from a node class, its name, whether it has a key, its dependencies, acquire, operations, refresh, and live body, and the key the class keeps it under. | |
 | `LiveDefinition` | `node.ts` | A live body as the runtime runs it, whatever params and dependencies it was declared with. | |
-| `Operation` | `operation.ts` | A node's one change concept: an Effect body run in the node's lane under the admission it names, with its `failures` map. | action, mutation, command |
+| `Operation` | `operation.ts` | A node's one change concept: an Effect body run in the node's lane under the admission it names. | action, mutation, command |
 | `Operation` | `operation.ts` | Declares one operation from its body and options, placed in a node's `operations` record. | `OperationFactory` |
-| `OperationContext` | `operation.ts` | What an operation body is handed: the incarnation's `result`, its instance's `key` and `params`, the runtime's `realm`, the views of its dependencies as its acquire read them, `publish`, `update`, which stages its writes until the call lands, and `validity`. | |
-| `Failures`, `FailureEntry`, `DefaultEntry` | `operation.ts` | An operation's `failures` map, typed against the body's tags: each tag's recovery, reporting, safe fields, and group, and the entry for a failure no tag names. | |
-| `acquireFailures` | `node.ts` | A node's `failures` map for its acquire, declared beside `acquire`. | acquire failures option, node failures |
+| `OperationContext` | `operation.ts` | What an operation body is handed: the incarnation's `result`, its instance's `key` and `params`, the runtime's `realm`, the views of its dependencies as its acquire read them, `publish`, `update`, which stages its writes until the call lands, `validity`, and `self<Room>()`, its node's instance typed as the class named. | `ctx.node` |
+| classification, `Frond.Failure.Classification` | `failure.ts` | How a failure is reported: its recovery, its reporting, the fields of its own safe to send, and its fingerprint group. | failure entry, failures map |
+| `Frond.Failure.Tagged`, `Frond.Failure.SchemaTagged` | `failure.ts` | The bases of an app's error whose classification is a required argument of its class. | |
+| `Frond.Failure.classification` | `failure.ts` | The method an error class answers its classification by, which the bases install. | |
+| wrap, `Frond.Failure.classify` | `failure.ts` | Classifies the failures of the Effect it wraps in a body, by tag and with a `default`, through a label on the cause. | failure annotation |
 | `Recovery`, `Reporting` | `operation.ts` | Whether a new attempt can succeed, and where a failure goes. | |
 | `Dependencies`, `NoDependencies` | `dependency.ts` | The dependencies a node declares, by the name its acquire reads each under, each a node class or a node at a key, and those of a node that declares none. | |
+| `Frond.Dependencies`, `DeclaredDependencies` | `dependency.ts` | The required call around a node's `dependencies` function, `Frond.Dependencies((key) => ...)`, which types `key` from the node, and what it answers. | |
 | `Dependency`, `KeyedDependency` | `dependency.ts` | `Dependency.on(node, key?)`, which names every dependency, at its key for a keyed node, and what it answers, typed by the class alone. | |
 | `ViewOf` | `dependency.ts` | One node as a dependent sees it: `ViewOf<typeof Session>`. | |
 | `DependencyView`, `DependencyViews` | `dependency.ts` | One dependency as its dependent sees it, its incarnation's `result`, its `operations`, its `params`, and its `refresh` when it declares one, and the views of all of a node's dependencies. | `NodeReference` |
@@ -145,6 +148,7 @@ Base path: `packages/core/src/`.
 | `noValue` | `key.ts` | The canonical form of no value, the empty text: the params of a node that declares none, or the input of a call made without one. | `noParams` |
 | params | `params.ts` | What a node fetches with and can change, beside its key: plain data, passed whole, first given by its `params` function and changed only by a landing refresh. | args |
 | params text | `params.ts` | The text two params that hold the same data share, made as key text is; `paramsText` makes it or throws a `TypeError`, and adapters import it from `@frondruntime/core/adapter`. | params string, serialized params |
+| `Frond.Params`, `DeclaredParams` | `params.ts` | The required call around a node's `params` function, `Frond.Params((key) => ...)`, which types `key` from the node, and what it answers. | |
 | `Params.keep` | `params.ts` | What a hook takes in the params' place to read the params the node holds and refresh nothing. | `Params.none` |
 | refresh | `refresh.ts` | A node's one way to fetch its value again into the result its acquire made, with no new incarnation, and to change its params. | setParams, updateParams |
 | `Refresh`, `RefreshOptions` | `refresh.ts` | Declares a node's refresh from its body and options, and the options it takes beside its body. | `RefreshFactory` |
@@ -184,7 +188,7 @@ Base path: `packages/core/src/`.
 | `Frond.Report.toError`, `Frond.Report.tags`, `Scrub` | `report.ts` | A report exported as a standard `Error` and as flat `frond.*` string tags, each string passed last through the host's `scrub`. | |
 | code | `report.ts` | A report's failure tag, `frond/failure` for a failure with none, or `frond/defect`. | |
 | cause chain, `CauseEntry`, `causeChainOf` | `report.ts`, `reportCause.ts` | What each value down a failure's `.cause` was: its name, listed plain fields, message and own frame lines, never the value. | |
-| fingerprint | `report.ts` | The code, the `failures` entry's group or else the node's name, and the work's kind, joined by `|`: what groups one problem across runs. | |
+| fingerprint | `report.ts` | The code, the classification's group or else the node's name, and the work's kind, joined by `|`: what groups one problem across runs. | |
 | `WorkKind` | `report.ts` | The kind of work a report names, the kinds the spans name: `acquire`, `call`, `live`, `close`, `workflow` or `recover`. A refresh is a call whose `call` is `refresh`, and a live body's report carries its `run`. | |
 | filing, `fileFor`, `filedFor`, `fileAlso` | `report.ts` | Where a report is found: weakly, under the objects the runtime made for its occurrence, never an author's error. | |
 | `Sensitive` | `sensitive.ts` | A value sealed so it prints `<redacted>`, an Effect `Redacted`: `seal` makes one, `unseal` reads it where it is used and throws once it was wiped, `wipe` clears it in place, and `isSealed` tells one from a plain value; the public `Frond.Sensitive`. | |

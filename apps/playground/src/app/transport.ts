@@ -31,7 +31,7 @@ export class Transport extends Frond.Node(
     name: "Transport",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<ChatClient>(),
-    dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+    dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
   },
   {
     acquire: Frond.Acquire(

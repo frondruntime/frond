@@ -24,7 +24,7 @@ const feedOf = (log: Array<string>, gate: Deferred.Deferred<void> = open()) =>
       name: "Feed",
       key: Frond.Key.structure<{ readonly market: string }>(),
       result: Frond.Result.type<{ price: Box<number> }>(),
-      params: (): Page => ({ page: 1, filter: "all" }),
+      params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
     },
     {
       acquire: Frond.Acquire(
@@ -277,7 +277,7 @@ describe("a node's live body", () => {
           name: "Ticker",
           key: Frond.Key.singleton(),
           result: Frond.Result.type<{ price: Box<number> }>(),
-          params: (): Page => ({ page: 1, filter: "all" }),
+          params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
         },
         {
           acquire: Frond.Acquire(

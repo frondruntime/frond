@@ -1,9 +1,11 @@
 name: CI
 
+# Both branches run it: the code is written on main and published on master.
 on:
   pull_request:
   push:
     branches:
+      - main
       - master
 
 permissions:

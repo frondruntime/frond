@@ -121,11 +121,20 @@ const isProbeDefect = (value: unknown): boolean =>
   value === "body defect" ||
   (typeof value === "string" && value.startsWith("call cleanup defect "));
 
-/** The failure some failed acquires fail with, which every class's acquire `failures` silences. */
+/** The failure some failed acquires fail with, which its class silences by its own method. */
 class Hushed {
   readonly _tag = "Hushed";
+  [Frond.Failure.classification](): Frond.Failure.Classification<Hushed> {
+    return { recovery: "unknown", report: "silent" };
+  }
 }
 const hushed = new Hushed();
+
+/** The failure some failed calls fail with, which a wrap in the body silences. */
+class Muted {
+  readonly _tag = "Muted";
+}
+const muted = new Muted();
 
 /** The failure a chain of `DependencyFailed` was made for, at its root. */
 const rootOf = (failure: unknown): unknown =>
@@ -634,7 +643,7 @@ const runModel = async (seed: number): Promise<void> => {
           open[instance] = (open[instance] ?? 1) - 1;
           if (finalizerDies) {
             finalizerDefects.push(`acquire finalizer defect ${id}`);
-            yield* Effect.die(`acquire finalizer defect ${id}`);
+            return yield* Effect.die(`acquire finalizer defect ${id}`);
           }
         })
       );
@@ -675,11 +684,17 @@ const runModel = async (seed: number): Promise<void> => {
   const liveDrained: Array<Deferred.Deferred<void>> = [];
   // The body every operation runs: it may end in each way a body can, and its interruption cleanup
   // may take turns, so an interrupt spans the jobs other intents run in.
+  // A body's own instance is the one whose incarnation it runs on, so it holds the body's result.
+  const selfHolds = (self: Frond.NodeBase<A>, result: A, body: string): void => {
+    if (self.result !== result) {
+      failures.push(new Error(`${body}'s ctx.self() is not its incarnation's instance`));
+    }
+  };
   const bodyOf = (
     instance: number,
     result: A,
     publish: Frond.Publish
-  ): Effect.Effect<A, string, Scope.Scope> =>
+  ): Effect.Effect<A, string | Muted, Scope.Scope> =>
     Effect.gen(function* () {
       const running = scheduler.running();
       if (running !== undefined) {
@@ -723,6 +738,11 @@ const runModel = async (seed: number): Promise<void> => {
         if (outcome < 0.3) {
           return result;
         }
+        if (outcome < 0.33) {
+          return yield* Frond.Failure.classify(Effect.fail(muted), {
+            Muted: { recovery: "none", report: "silent" },
+          });
+        }
         if (outcome < 0.37) {
           return yield* Effect.fail("body failed");
         }
@@ -761,7 +781,7 @@ const runModel = async (seed: number): Promise<void> => {
               if (!selfInterrupted) {
                 callDefects.push(`call cleanup defect ${cleanups}`);
               }
-              yield* Effect.die(`call cleanup defect ${cleanups}`);
+              return yield* Effect.die(`call cleanup defect ${cleanups}`);
             }
           })
         ),
@@ -780,7 +800,7 @@ const runModel = async (seed: number): Promise<void> => {
     input: Page,
     publish: Frond.Publish,
     update: Frond.RefreshContext<A>["update"]
-  ): Effect.Effect<number, string, Scope.Scope> =>
+  ): Effect.Effect<number, string | Muted, Scope.Scope> =>
     Effect.gen(function* () {
       if (input.page === writtenLater || !Object.isFrozen(input)) {
         failures.push(new Error(`instance ${instance} ran a body on input its caller still owns`));
@@ -855,19 +875,19 @@ const runModel = async (seed: number): Promise<void> => {
           }
           if (finalizerDies) {
             liveDefects.push(`live finalizer defect ${run}`);
-            yield* Effect.die(`live finalizer defect ${run}`);
+            return yield* Effect.die(`live finalizer defect ${run}`);
           }
         })
       );
       const outcome = next();
       if (outcome < 0.4) {
         liveDefects.push(`live defect ${run}`);
-        yield* Effect.die(`live defect ${run}`);
+        return yield* Effect.die(`live defect ${run}`);
       } else if (outcome < 0.7) {
         // Some runs that wait clean up with a defect once a refresh, an evict or the stop
         // interrupts them; the defect is noted when the cleanup runs, so it counts only then.
         const cleanupDies = nextLiveCleanup() < 0.5;
-        yield* cleanupDies
+        return yield* cleanupDies
           ? Effect.ensuring(
               Effect.never,
               Effect.suspend(() => {
@@ -908,8 +928,8 @@ const runModel = async (seed: number): Promise<void> => {
         // Projected to its shard, so a note names no instance of its own.
         key: Frond.Key.structure<Shard>((key) => ({ shard: key.shard })),
         result: Frond.Result.type<number>(),
-        params: (): Page => ({ page: 0 }),
-        dependencies: (key: Shard): Readonly<Record<string, AnyKeyed>> => {
+        params: Frond.Params((): Page => ({ page: 0 })),
+        dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
           const entries: Array<[string, AnyKeyed]> = [];
           for (const [earlier, offset] of dependsOn[index] ?? []) {
             const node = declared[earlier];
@@ -919,7 +939,7 @@ const runModel = async (seed: number): Promise<void> => {
             }
           }
           return Object.fromEntries(entries);
-        },
+        }),
       },
       {
         acquire: Frond.Acquire(
@@ -933,11 +953,12 @@ const runModel = async (seed: number): Promise<void> => {
               ctx.subscribe(counts)
             );
           },
-          { timeout: "unbounded", failures: { Hushed: { recovery: "unknown", report: "silent" } } }
+          { timeout: "unbounded" }
         ),
         operations: {
           queue: Frond.Operation(
             function* (ctx) {
+              selfHolds(ctx.self(), ctx.result, "an operation");
               if (nextCurrent() < 0.3) {
                 yield* ctx.validity.confirm;
               }
@@ -1012,6 +1033,7 @@ const runModel = async (seed: number): Promise<void> => {
         refresh: Frond.Refresh(
           function* (ctx) {
             const instance = instanceOf(index, ctx.key);
+            selfHolds(ctx.self(), ctx.result, "a refresh");
             if (ctx.params.page === writtenLater) {
               failures.push(
                 new Error(`instance ${instance} refreshed with params written after its call`)
@@ -1033,6 +1055,7 @@ const runModel = async (seed: number): Promise<void> => {
           { timeout: "unbounded" }
         ),
         live: Frond.Live(function* (ctx) {
+          selfHolds(ctx.self(), ctx.result, "a live body");
           yield* liveOf(ctx.result, ctx.subscribe(counts));
         }),
       }
@@ -1659,7 +1682,14 @@ const runModel = async (seed: number): Promise<void> => {
   }
 
   stopBegun = true;
-  await Effect.runPromise(runtime.stop);
+  // The app disposes the realm the moment `stop` answers, as one that owns it in a scope does, so
+  // a job that ran after `stop` answered would be reported writing a disposed realm.
+  await Effect.runPromise(
+    Effect.andThen(
+      runtime.stop,
+      Effect.sync(() => Realm.dispose(realm))
+    )
+  );
   expect({ seed, inspected: runtime.inspect() }).toEqual({ seed, inspected: [] });
   // The runtime's stop waits for every close its instances ordered, and for every workflow run.
   expect({ seed, closedCounts }).toEqual({ seed, closedCounts: closedCounts.map(() => 1) });
@@ -1770,13 +1800,16 @@ const runModel = async (seed: number): Promise<void> => {
     }
     // Every failure and defect a body met is answered with its occurrence's report: a
     // dependent's `DependencyFailed` with its dependency's, and a body that interrupted itself,
-    // answered as a defect holding the cause, with a defect's. An acquire's `Hushed` is silenced,
-    // so it has none, and no dependent that met it has one either.
+    // answered as a defect holding the cause, with a defect's. An acquire's `Hushed` is silenced
+    // by its class and a call's `Muted` by a wrap, so neither has one, nor a dependent that met
+    // it.
     if (error._tag === "Some" && error.value._tag !== "Interrupted") {
       const report = Frond.Report.from(error.value);
       const met =
         error.value._tag === "Failed" && error.value.failure instanceof Frond.DependencyFailed;
-      const silenced = error.value._tag === "Failed" && rootOf(error.value.failure) === hushed;
+      const silenced =
+        error.value._tag === "Failed" &&
+        (rootOf(error.value.failure) === hushed || rootOf(error.value.failure) === muted);
       expect({
         seed,
         reported: report !== undefined,

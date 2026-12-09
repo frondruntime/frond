@@ -24,11 +24,11 @@ The test reads one handle through `Idle`, `Ready`, an evict, and a second read.
 - An evict that no read waits through destroys the instance, so the key's next read makes a new
   one, at a new `instance` ordinal, with the key's first params ([Params and refresh](refresh.md)).
 - A node's bodies may require only `Scope` or a `Context.Reference`, so another service fails to
-  compile. Default a reference to a production value or to a throw that names it, as `Names` does
-  ([Dependencies](dependencies.md)), and provide it around `Frond.Runtime.start`.
-- A reference's default is built once and shared by every runtime in the process, so it holds no
-  state of its own, or throws. State that belongs to one runtime goes in a node, or is provided
-  around `Frond.Runtime.start`.
+  compile. Default a reference to a production value or a named throw, as `Names` does, and
+  provide it around `Frond.Runtime.start` ([Lifetime and cleanup](../failures/lifetime.md)).
+- Effects belong to the bodies in `Frond.Node`'s second argument, and the class body holds
+  synchronous Sorus wiring: a consumer that runs a member runs it outside the lane, with no
+  timeout, scope, or report.
 
 ## Answers
 
@@ -41,7 +41,7 @@ The test reads one handle through `Idle`, `Ready`, an evict, and a second read.
 | `Frond.Key.structure<K>(project?)` | The key of a node with one instance per `K`. With `project`, keys whose projections hold equal data share an instance, and its first key is `context.key`. |
 | `Frond.Key.none` | Fills the key's place in a hook's arguments for a singleton that takes params after it. |
 | `Frond.NodeContext` | What an acquire body receives: `key`, `params`, `dependencies`, `realm`, `publish`, `subscribe`. |
-| `Frond.AcquireOptions` | The options after an acquire body: `timeout` is required, a duration or `"unbounded"`; `failures` is optional, and so is `closeTimeout`, which bounds this node's close in place of the runtime's ([Lifetime and cleanup](../failures/lifetime.md)). |
+| `Frond.AcquireOptions` | The options after an acquire body: `timeout` is required, a duration or `"unbounded"`; `closeTimeout` is optional, which bounds this node's close in place of the runtime's ([Lifetime and cleanup](../failures/lifetime.md)). |
 | `runtime.handle(Node, key?)` | The handle of the instance at that key. Equal keys answer the same handle while one is held. |
 | `handle.state` | A Sorus computed of a `Frond.State`: `Idle`, `Pending`, `Ready` with `value`, `Failed` with `failure`, or `Defect` with `defect`. Read it in a place of the runtime's realm, such as `Realm.untracked`. |
 | `handle.read` | An Effect answering the node's instance, whose `result` is the acquire's value, or failing with a `ReadError`. It starts an acquire from `Idle`, and reads while it runs share it. Once every waiting read is interrupted, the acquire is too and the node returns to `Idle`. |

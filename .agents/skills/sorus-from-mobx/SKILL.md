@@ -84,4 +84,4 @@ Open a file under `references/` when its condition holds.
 - `sorus-state`: new code with no MobX in it, and `Realm.watch` and `Realm.autorun` in detail.
 - `sorus-react-components`: the hooks that replace `observer`.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

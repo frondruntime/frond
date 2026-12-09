@@ -146,4 +146,4 @@ Open a file under `references/` when its condition holds.
 - `sorus-stages-and-live-data`: writes that wait for asynchronous work, show optimistically, or come from a request or a socket.
 - `sorus-saving-and-history`: saving and restoring state, undo, redo, or a log of every write.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

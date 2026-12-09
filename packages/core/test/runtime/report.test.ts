@@ -1,6 +1,7 @@
 // Failure reports: one plain object per failure or defect of an acquire, a call or a refresh,
-// built where the work ended, classified by its body's `failures` entry, and found from every
-// answer that carries that occurrence. `toError` and `tags` export one with no vendor in sight.
+// built where the work ended, classified by its failure's class or a wrap in its body, and found
+// from every answer that carries that occurrence. `toError` and `tags` export one with no vendor
+// in sight.
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
 import { Data, Effect, Exit, Fiber, Option, Tracer } from "effect";
@@ -33,44 +34,39 @@ class Orders extends Frond.Node(
     operations: {
       load: Frond.Operation(
         function* (_ctx, id: string) {
-          return yield* new NotFound({
-            resource: `order ${id}`,
-            token: "secret-token",
-            account: { id: "secret-account" },
-          });
+          return yield* Frond.Failure.classify(
+            new NotFound({
+              resource: `order ${id}`,
+              token: "secret-token",
+              account: { id: "secret-account" },
+            }),
+            {
+              NotFound: {
+                recovery: "terminal",
+                report: "report",
+                fields: ["resource", "token", "account"],
+                group: "orders-missing",
+              },
+            }
+          );
         },
-        {
-          timeout: "unbounded",
-          admission: "join",
-          failures: {
-            NotFound: {
-              recovery: "terminal",
-              report: "report",
-              fields: ["resource", "token", "account"],
-              group: "orders-missing",
-            },
-          },
-        }
+        { timeout: "unbounded", admission: "join" }
       ),
       poll: Frond.Operation(
         function* () {
-          return yield* new Busy({ retryIn: 5 });
+          return yield* Frond.Failure.classify(new Busy({ retryIn: 5 }), {
+            Busy: { recovery: "retry", report: "expected" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { Busy: { recovery: "retry", report: "expected" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
       ping: Frond.Operation(
         function* () {
-          return yield* new Busy({ retryIn: 1 });
+          return yield* Frond.Failure.classify(new Busy({ retryIn: 1 }), {
+            Busy: { recovery: "retry", report: "silent" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { Busy: { recovery: "retry", report: "silent" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
       crash: Frond.Operation(
         function* () {
@@ -80,13 +76,11 @@ class Orders extends Frond.Node(
       ),
       refuse: Frond.Operation(
         function* () {
-          return yield* Effect.fail("refused");
+          return yield* Frond.Failure.classify(Effect.fail("refused"), {
+            default: { recovery: "none", report: "report" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { default: { recovery: "none", report: "report" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
     },
   }
@@ -237,7 +231,7 @@ describe("a failure report", () => {
         name: "Profile",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
       },
       {
         acquire: Frond.Acquire(
@@ -272,14 +266,14 @@ describe("a failure report", () => {
     await run(runtime.stop);
   });
 
-  test("is filed for a failed refresh, classified by the refresh's failures", async () => {
+  test("is filed for a failed refresh, classified by a wrap in the refresh's body", async () => {
     const { runtime } = host();
     class Feed extends Frond.Node(
       {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -290,12 +284,11 @@ describe("a failure report", () => {
         ),
         refresh: Frond.Refresh(
           function* () {
-            return yield* new Busy({ retryIn: 2 });
+            return yield* Frond.Failure.classify(new Busy({ retryIn: 2 }), {
+              Busy: { recovery: "retry", report: "report", fields: ["retryIn"] },
+            });
           },
-          {
-            timeout: "unbounded",
-            failures: { Busy: { recovery: "retry", report: "report", fields: ["retryIn"] } },
-          }
+          { timeout: "unbounded" }
         ),
       }
     ) {}
@@ -314,7 +307,7 @@ describe("a failure report", () => {
     await run(runtime.stop);
   });
 
-  test("is filed for a timed-out acquire as a declared failure, classified by its acquire's failures", async () => {
+  test("is filed for a timed-out acquire as a declared failure, retry and reported", async () => {
     const { runtime } = host();
     class Quote extends Frond.Node(
       {
@@ -328,7 +321,7 @@ describe("a failure report", () => {
             yield* Effect.never;
             return 0;
           },
-          { timeout: "5 millis", failures: { TimedOut: { recovery: "retry", report: "report" } } }
+          { timeout: "5 millis" }
         ),
       }
     ) {}
@@ -377,9 +370,11 @@ describe("a failure report", () => {
       {
         acquire: Frond.Acquire(
           function* () {
-            return yield* new Busy({ retryIn: 1 });
+            return yield* Frond.Failure.classify(new Busy({ retryIn: 1 }), {
+              Busy: { recovery: "retry", report: "silent" },
+            });
           },
-          { timeout: "unbounded", failures: { Busy: { recovery: "retry", report: "silent" } } }
+          { timeout: "unbounded" }
         ),
       }
     ) {}
@@ -388,7 +383,7 @@ describe("a failure report", () => {
         name: "Board",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<never>(),
-        dependencies: () => ({ quote: Frond.Dependency.on(Quote) }),
+        dependencies: Frond.Dependencies(() => ({ quote: Frond.Dependency.on(Quote) })),
       },
       {
         acquire: Frond.Acquire(
@@ -665,7 +660,7 @@ describe("a defect an operation body forwards", () => {
         name: "Outbox",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(

@@ -255,7 +255,7 @@ const attachedWith = (
           })
         );
         // The read fails once the socket closes, which ends the forward too.
-        yield* Effect.raceFirst(forward, answer);
+        return yield* Effect.raceFirst(forward, answer);
       })
     );
     // Every way a connection ends, a defect included, leads to the next dial. A dial that never

@@ -164,7 +164,7 @@ describe("the runtime's events", () => {
         name: "Vault",
         key: Frond.Key.structure<{ readonly token: string }>(),
         result: Frond.Result.type<string>(),
-        params: () => ({ filter: "secret-params" }),
+        params: Frond.Params(() => ({ filter: "secret-params" })),
       },
       {
         acquire: Frond.Acquire(
@@ -318,7 +318,7 @@ describe("the runtime's events", () => {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(

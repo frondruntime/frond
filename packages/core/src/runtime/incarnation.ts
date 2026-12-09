@@ -147,7 +147,6 @@ const liveAt = (
   call: null,
   run,
   incarnation,
-  failures: undefined,
   span,
 });
 
@@ -590,7 +589,6 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
       call: null,
       run: null,
       incarnation: lifetime.number,
-      failures: options.acquireFailures,
       span,
     });
     trace.acquireEnded(lifetime.number, job, workEndOf(settled));
@@ -618,7 +616,8 @@ export const interruptUnstarted = <A>(shared: InstanceState<A>): void => {
 // code. A close waits for nothing runtime-wide. Its fiber interrupts a started acquire, then
 // closes its scope and reports Closed; a started body is interrupted and awaited first, so no
 // body outlives the scope it runs in. The incarnation is cleared when the close ends, just before
-// Closed is posted; the kernel starts the next incarnation only after Closed.
+// Closed is posted, and the close fiber ends once Closed has been stepped; the kernel starts the
+// next incarnation only after Closed.
 /** Ends the current incarnation as `job`, in a close fiber of its own; see the comment above. */
 export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number): void => {
   const { channels, trace, spans } = shared;
@@ -646,7 +645,6 @@ export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number)
     call: null,
     run: null,
     incarnation: number,
-    failures: undefined,
     span,
   });
   // A close with no incarnation to end runs no finalizer, so it ends as `Success`.
@@ -694,7 +692,9 @@ export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number)
       }
       shared.current = undefined;
       trace.closeEnded(number, job, end);
-      jobs.post({ _tag: "Closed", job });
+      // The close ends once its Closed has been stepped, so whatever waits for the close fiber,
+      // the instance's scope and through it `stop`, answers only after that job's state write.
+      yield* jobs.stepped({ _tag: "Closed", job });
     }),
     closeAt(undefined)
   );

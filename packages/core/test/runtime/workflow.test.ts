@@ -44,7 +44,7 @@ const signedIn = (realm: Realm) => {
       name: "Profile",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<{ name: Box<string> }>(),
-      dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+      dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
     },
     {
       acquire: Frond.Acquire(
@@ -593,6 +593,7 @@ describe("a workflow", () => {
     Frond.Workflow.define({
       name: "Bad",
       // @ts-expect-error a program fails only with a `ReadError`, as every call does
+      // @effect-diagnostics-next-line missingEffectError:off
       program: () => Effect.fail("bad"),
       recover: () => Effect.void,
     });

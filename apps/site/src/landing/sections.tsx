@@ -49,7 +49,7 @@ class Transport extends Frond.Node(
     name: "Transport",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<Socket>(),
-    dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+    dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
   },
   {
     acquire: Frond.Acquire(
@@ -71,7 +71,7 @@ class Directory extends Frond.Node(
     name: "Directory",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -106,7 +106,7 @@ class Room extends Frond.Node(
     name: "Room",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ title: string; $joined: Box<boolean>; $viewers: Box<number> }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -179,7 +179,7 @@ class Presence extends Frond.Node(
     name: "Presence",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ self: string; viewers: readonly string[] }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -203,10 +203,10 @@ class Chat extends Frond.Node(
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $sent: Box<readonly string[]> }>(),
     // Posts over the transport, and ends with the room it posts in.
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       room: Frond.Dependency.on(Room),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -218,19 +218,15 @@ class Chat extends Frond.Node(
     operations: {
       send: Frond.Operation(
         function* (context, text: string) {
-          yield* context.dependencies.transport.result.post(text);
+          // An error Chat does not own, classified where it is met.
+          yield* Frond.Failure.classify(context.dependencies.transport.result.post(text), {
+            Undelivered: { recovery: "retry", report: "report", fields: ["status"] },
+          });
           context.update((read, write) => {
             write(context.result.$sent, [...read(context.result.$sent), text]);
           });
         },
-        {
-          timeout: "10 seconds",
-          admission: "queue",
-          failures: {
-            Undelivered: { recovery: "retry", report: "report", fields: ["status"] },
-            default: { recovery: "none", report: "report" },
-          },
-        }
+        { timeout: "10 seconds", admission: "queue" }
       ),
     },
   }
@@ -284,7 +280,7 @@ class Profile extends Frond.Node(
     key: Frond.Key.structure<{ readonly userId: string }>(),
     result: Frond.Result.type<{ $name: Box<string> }>(),
     // `Transport`, the socket node: the profile loads over it, and ends when a sign-out closes it.
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(

@@ -47,33 +47,27 @@ class Ledger extends Frond.Node(
     operations: {
       poll: Frond.Operation(
         function* () {
-          return yield* new Busy({ retryIn: 1 });
+          return yield* Frond.Failure.classify(new Busy({ retryIn: 1 }), {
+            Busy: { recovery: "retry", report: "report" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "join",
-          failures: { Busy: { recovery: "retry", report: "report" } },
-        }
+        { timeout: "unbounded", admission: "join" }
       ),
       wait: Frond.Operation(
         function* () {
-          return yield* new Busy({ retryIn: 1 });
+          return yield* Frond.Failure.classify(new Busy({ retryIn: 1 }), {
+            Busy: { recovery: "retry", report: "expected" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { Busy: { recovery: "retry", report: "expected" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
       hush: Frond.Operation(
         function* () {
-          return yield* new Busy({ retryIn: 1 });
+          return yield* Frond.Failure.classify(new Busy({ retryIn: 1 }), {
+            Busy: { recovery: "retry", report: "silent" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { Busy: { recovery: "retry", report: "silent" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
     },
   }
@@ -146,7 +140,7 @@ describe("a reporter", () => {
         name: "Profile",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
       },
       {
         acquire: Frond.Acquire(
@@ -299,7 +293,7 @@ describe("a reporter", () => {
         name: "Books",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ ledger: Frond.Dependency.on(Ledger) }),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
       },
       {
         acquire: Frond.Acquire(
@@ -338,7 +332,7 @@ describe("a reporter", () => {
     expect(Frond.Report.from(outcome)).toBe(received[0]);
     await run(runtime.stop);
   });
-  test("files an acquire's failure as its acquire's `failures` entry classifies it", async () => {
+  test("files an acquire's failure as a wrap in its acquire classifies it", async () => {
     const { runtime, received } = await reported();
     class Account extends Frond.Node(
       {
@@ -349,12 +343,11 @@ describe("a reporter", () => {
       {
         acquire: Frond.Acquire(
           function* () {
-            return yield* new Busy({ retryIn: 4 });
+            return yield* Frond.Failure.classify(new Busy({ retryIn: 4 }), {
+              Busy: { recovery: "retry", report: "expected", fields: ["retryIn"] },
+            });
           },
-          {
-            timeout: "unbounded",
-            failures: { Busy: { recovery: "retry", report: "expected", fields: ["retryIn"] } },
-          }
+          { timeout: "unbounded" }
         ),
       }
     ) {}

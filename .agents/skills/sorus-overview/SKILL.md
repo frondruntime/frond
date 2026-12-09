@@ -74,12 +74,14 @@ no other entry. `@frondruntime/sorus-effect` holds every member of
 | `Model` | `Model.Class` | `Model.Schema`, `Model.boxField`, `Model.collectionField`, `Model.context`, `Model.decode`, `Model.restore` | `start`, `effect/classes` |
 | `Source` | `Source.peek`, `Source.observe`, `Source.onObserved`, `Source.inspect` | `Source.observeScoped` | `state/boxes`, `state/lifecycles` |
 | `Program` | | `Program.watchScoped`, `Program.changes`, `Program.updates`, `Program.fromStream`, `Program.fromEffect`, `Program.whileObserved` | `effect/programs` |
+| `Form`, from `@frondruntime/sorus-form` (alpha, rule 13; needs Effect) | `Form.Class`, `Form.state`, `Form.field`, `Form.group`, `Form.list`, `Form.dependencies`, `Form.checkEffect`, `Form.bind`, `Form.NumberInput`, `Form.DateInput`, `Form.dispose`, `Form.status` | | `forms/forms` |
 
 | Handed out | Calls | Page |
 | --- | --- | --- |
 | `read`, by every place (rule 2) | `read($x)`, `read.row`, `read.snapshot` | `state/boxes`, `state/collections`, `state/snapshots` |
 | `write`, by `Realm.update` and `Stage.update` (rule 3) | `write($box, value)`, `write.modify`, `write.upsert`, `write.remove`, `write.replaceAll`, `write.changed`, `write.restore`, `write.revert`, `write.replay` | `state/updates`, `state/snapshots`, `state/changes` |
 | `@frondruntime/sorus-react` | `useValue`, `useValues`, `useSelect`, `useRealm`, `RealmProvider` | `react/hooks` |
+| `@frondruntime/sorus-form-react` (alpha) | `useForm`, `useField`, `usePartState`, `useSubmit`, `useFormContext`, `FormProvider` | `forms/forms` |
 | `@frondruntime/sorus/testing` | `testRealm`, `record`, `held`, `retainedKeys` | `guides/testing` |
 | Errors | `isSorusError`, `SorusError`, `SorusUsageError`, `StageConflictError` | `reference/errors`, `guides/errors` |
 
@@ -99,6 +101,7 @@ no other entry. `@frondruntime/sorus-effect` holds every member of
 | Hold writes until asynchronous work ends, or show them early | `Stage.make`, `Stage.apply`, `{ visible: true }` | `sorus-stages-and-live-data` |
 | Load a request's answer, or a feed while it is observed | `Computed.fromPromise`, `Source.onObserved`, `Program.fromStream` | `sorus-stages-and-live-data` |
 | Save, restore, undo, or log every write | `read.snapshot`, `write.restore`, `Realm.onUpdate`, `write.revert` | `sorus-saving-and-history` |
+| Build a form: fields, validation, errors, submit | `Form.Class`, `Form.state`, `useField`, `useSubmit` | `sorus-forms` |
 | Test code on Sorus, or trace an error | `testRealm`, `record`, `isSorusError` | `sorus-testing-and-errors` |
 | Move code from MobX | the table under "MobX habits that do not carry over" | `sorus-from-mobx` |
 
@@ -118,7 +121,8 @@ Open a file under `references/` when its condition holds.
 - `sorus-with-effect`: a value checked by Effect Schema, decoded from the wire, or run by an Effect program.
 - `sorus-stages-and-live-data`: writes that wait for asynchronous work or show optimistically, and state from a request or a socket.
 - `sorus-saving-and-history`: saving and restoring state, undo, redo, or a log of every write.
+- `sorus-forms`: a form: fields, validation, issue codes, and submit, with `@frondruntime/sorus-form`.
 - `sorus-testing-and-errors`: a test of code on Sorus, or an error to trace.
 - `sorus-from-mobx`: code moving from MobX.
 
-`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/sorus/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every published Sorus package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

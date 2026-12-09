@@ -1,6 +1,6 @@
 ---
 name: frond-react
-description: "Use when a React component works with Frond (@frondruntime/react): FrondProvider, useNode, useNodes, useNodeRead, useHandle, Preload, Suspense, and an error boundary that retries through handleOf. For declaring the nodes a component reads use frond-nodes."
+description: "Use when a React component works with Frond (@frondruntime/react): FrondProvider, useNode, useNodes, useNodeRead, useHandle, Preload, Suspense, an error boundary that retries through handleOf, and a Sorus Form submitting via an operation. For declaring the nodes a component reads use frond-nodes."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -85,6 +85,7 @@ Open a file under `references/` when its condition holds.
 | File | Read when |
 | --- | --- |
 | [react.md](references/react.md) | Read when a component reads nodes, acts on a handle, preloads layers, or retries a failed node from an error boundary. |
+| [forms.md](references/forms.md) | Read when a Sorus Form submits through a Frond operation, to show the operation's failure on a field and keep defects and interruptions apart. |
 
 ## Another skill applies
 
@@ -94,4 +95,4 @@ Open a file under `references/` when its condition holds.
 - `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
 - `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
 
-`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

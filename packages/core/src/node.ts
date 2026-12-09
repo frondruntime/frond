@@ -22,6 +22,7 @@ import type { Realm, RealmService } from "@frondruntime/sorus-effect";
 import type { Effect, Scope } from "effect";
 import type { Publish, Subscribe } from "./channel";
 import type {
+  DeclaredDependencies,
   Dependencies,
   DependencyFailureOf,
   DependencyViews,
@@ -35,18 +36,20 @@ import {
   type PlainData,
   type PlainObject,
 } from "./key";
-import type { Live } from "./live";
+import type { LiveChecked, LiveFor } from "./live";
 import { NodeBase, type NodeConstructionFailed } from "./nodeBase";
 import { keepMeta, type MetaField, type NodeMeta } from "./nodeMeta";
 import {
   type Admission,
-  type FailureMap,
-  type Failures,
   type FailureYielded,
   generated,
   type Operation,
+  type OperationChecked,
+  type OperationFor,
+  type Shaped,
 } from "./operation";
-import type { Refresh, RefreshContext } from "./refresh";
+import type { DeclaredParams } from "./params";
+import type { RefreshChecked, RefreshContext, RefreshFor } from "./refresh";
 import type { ResultType } from "./result";
 import type { Calls } from "./runtime/runtime";
 import {
@@ -98,19 +101,13 @@ export interface ErasedSubscribingContext extends ErasedContext {
 }
 
 /** What an acquire takes beside its body. */
-export interface AcquireOptions<Failure, T = Timeout> {
+export interface AcquireOptions<T = Timeout> {
   /**
    * How long the body may run once its dependencies are read: past it, the body is interrupted
    * and the acquire fails with `TimedOut`, which stands until a retry. Every acquire declares one;
    * `"unbounded"` declares none.
    */
   readonly timeout: T;
-  /**
-   * How each failure of the body is classified, as an operation's `failures` classifies its
-   * body's; read by the reports. A dependency's failure is answered with its own report, so it is
-   * not classified here. `TimedOut` is among them unless `timeout` is `"unbounded"`.
-   */
-  readonly failures?: Failures<Failure | TimedOutOf<T>>;
   /**
    * How long this node's close may run, in place of the runtime's `closeTimeout`: a duration, or
    * `"unbounded"` for no limit. The runtime's applies when absent.
@@ -126,13 +123,12 @@ export interface Acquire<A, Failure, Deps = NoDependencies, K = undefined, P = u
   // A call signature, so the node hands the body its context: TypeScript reads the dependencies,
   // key and params from the type the node's `acquire` field expects of what `Acquire` answers.
   (ctx: NodeContext<Deps, K, P>): Effect.Effect<A, Failure, Scope.Scope>;
-  readonly failures: FailureMap;
   /** The node's own close limit; the runtime's applies when absent. */
   readonly closeTimeout: CloseLimit | undefined;
 }
 
 /**
- * Declares a node's acquire: `Frond.Acquire(body, { timeout, failures })`, placed in a node's
+ * Declares a node's acquire: `Frond.Acquire(body, { timeout })`, placed in a node's
  * `acquire` field, which types the body by the node's key, dependencies and params. Every Effect
  * the body yields requires nothing but `Scope.Scope` or a `Context.Reference`, which adds no
  * requirement.
@@ -147,7 +143,7 @@ export const Acquire = <
   P = undefined,
 >(
   body: (ctx: NodeContext<Deps, K, P>) => Generator<Yielded, A, never>,
-  options: AcquireOptions<FailureYielded<Yielded>, T>
+  options: AcquireOptions<T>
 ): Acquire<A, FailureYielded<Yielded> | TimedOutOf<T>, Deps, K, P> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an acquire");
@@ -161,7 +157,7 @@ export const Acquire = <
       generated(() => body(ctx)),
       timeout
     ) as Effect.Effect<A, FailureYielded<Yielded> | TimedOutOf<T>, Scope.Scope>;
-  return Object.assign(run, { failures: options?.failures ?? {}, closeTimeout });
+  return Object.assign(run, { closeTimeout });
 };
 
 /** The key a node class keeps its definition under. */
@@ -184,7 +180,7 @@ export type Operations<
   K = undefined,
   P = undefined,
   V extends ValidityPolicy = never,
-> = Readonly<Record<string, Operation<A, never, unknown, unknown, Views, K, P, V>>>;
+> = Readonly<Record<string, OperationFor<A, Views, K, P, V>>>;
 
 /** An operation as the runtime runs it, whatever input and output it was declared with. */
 export interface OperationDefinition<A> {
@@ -198,7 +194,6 @@ export interface OperationDefinition<A> {
     input: unknown
   ): Effect.Effect<unknown, unknown, Scope.Scope>;
   readonly admission: Admission;
-  readonly failures: FailureMap;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -207,7 +202,6 @@ export interface RefreshDefinition<A> {
   body(
     ctx: ErasedContext & { readonly result: A; readonly update: RefreshContext<A>["update"] }
   ): Effect.Effect<void, unknown, Scope.Scope>;
-  readonly failures: FailureMap;
 }
 
 /**
@@ -236,8 +230,6 @@ export interface Definition<A, E> {
   /** The node's declared dependencies, read from an instance's key; none when absent. */
   readonly dependencies?: (key: unknown) => Dependencies;
   readonly acquire: (ctx: ErasedSubscribingContext) => Effect.Effect<A, E, Scope.Scope>;
-  /** How each failure of the acquire is classified; empty when the node declares none. */
-  readonly acquireFailures: FailureMap;
   /** How long the node's close may run; the runtime's close limit applies when absent. */
   readonly closeTimeout?: CloseLimit;
   readonly operations: ReadonlyMap<string, OperationDefinition<A>>;
@@ -270,7 +262,10 @@ export interface NodeClass<
   R = undefined,
   V extends ValidityPolicy = ValidityPolicy,
   Views = unknown,
+  Checked = BodiesAllowed,
 > {
+  /** Whether each body has the shape its kind needs: read where the class is first used. */
+  readonly [checkedKey]?: Checked;
   /**
    * Constructed by the runtime once per incarnation, after its acquire answers; a `new` anywhere
    * else throws.
@@ -287,6 +282,23 @@ export interface NodeClass<
   readonly [refreshKey]?: R;
   /** The declared validity policy; it holds no value at runtime. */
   readonly [validityKey]?: V;
+}
+
+/** The key a node class's body checks sit under. */
+export declare const checkedKey: unique symbol;
+
+/** What a node class whose bodies all have their shape reads as. */
+export interface BodiesAllowed {
+  readonly operations: Readonly<Record<string, true>>;
+  readonly refresh: true;
+  readonly live: true;
+}
+
+/** The checks of a node's bodies, each resolved only when the class is used. */
+export interface BodiesChecked<Ops, R, L> {
+  readonly operations: { readonly [Name in keyof Ops]: OperationChecked<Ops[Name]> };
+  readonly refresh: RefreshChecked<R>;
+  readonly live: LiveChecked<L>;
 }
 
 /** The key a node class's operation types sit under. */
@@ -332,13 +344,13 @@ export interface NodeDeclaration<
    * a function of the instance's key, so a class may name one declared below it, and a keyed
    * node may name the key of each dependency from its own. Only `key` declares the key's type.
    */
-  readonly dependencies?: (key: NoInfer<K>) => Deps;
+  readonly dependencies?: DeclaredDependencies<NoInfer<K>, Deps>;
   /**
    * The node's first params, read once per instance from its key: plain data, as a key is. Its
    * acquire takes them until a refresh hands it others. A node that declares params declares a
    * refresh, the one way to change them.
    */
-  readonly params?: (key: NoInfer<K>) => P;
+  readonly params?: DeclaredParams<NoInfer<K>, P>;
   /**
    * How the node's value goes stale: `{ policy: "static" }`, the default, never; `{ policy:
    * "manual" }` once the app marks it stale; `{ policy: "timeBound", staleAfter }` once
@@ -360,10 +372,11 @@ export interface NodeBehavior<
   Deps,
   K,
   P = undefined,
-  RefreshFailure = unknown,
+  Rf = undefined,
+  Lv = never,
 > {
   /**
-   * Opens an incarnation: `Frond.Acquire(body, { timeout, failures })`. What the body adds to its
+   * Opens an incarnation: `Frond.Acquire(body, { timeout })`. What the body adds to its
    * scope is released when the incarnation ends, by an evict or by the runtime's stop.
    */
   readonly acquire: Acquire<NoInfer<A>, AcquireFailure, Uninferred<Deps>, NoInfer<K>, NoInfer<P>>;
@@ -376,13 +389,10 @@ export interface NodeBehavior<
    * The node's refresh, `Frond.Refresh(body, { timeout })`. It fetches again into the result the
    * acquire made, under the params it aims at.
    */
-  readonly refresh?: Refresh<
-    NoInfer<A>,
-    RefreshFailure,
-    DependencyViews<Uninferred<Deps>>,
-    NoInfer<K>,
-    NoInfer<P>
-  >;
+  // The union's second half hands `Frond.Refresh` its context: a bare type parameter hands none.
+  readonly refresh?:
+    | Rf
+    | RefreshFor<NoInfer<A>, DependencyViews<Uninferred<Deps>>, NoInfer<K>, NoInfer<P>>;
   /**
    * The node's live work, `Frond.Live(body)`, started once per incarnation when its acquire lands
    * `Ready` and ended with the incarnation. Every Effect it yields fails with `never`: the body
@@ -390,7 +400,9 @@ export interface NodeBehavior<
    * node's lifecycle. The runtime provides the realm as sorus-effect's `RealmService`, so programs
    * such as `watchScoped` and `fromStream` run in it.
    */
-  readonly live?: Live<NoInfer<A>, DependencyViews<Uninferred<Deps>>, NoInfer<K>, NoInfer<P>>;
+  readonly live?:
+    | Lv
+    | LiveFor<NoInfer<A>, DependencyViews<Uninferred<Deps>>, NoInfer<K>, NoInfer<P>>;
 }
 
 /**
@@ -436,17 +448,6 @@ const nameChecked = (name: unknown): string => {
   return name;
 };
 
-/** The failure of a node's refresh while it declares none, which no body can fail with. */
-declare const noRefresh: unique symbol;
-type NoRefresh = typeof noRefresh;
-
-/** A node's refresh as its class types it: `undefined` when the node declares none. */
-type DeclaredRefresh<A, RefreshFailure, Views, K, P> = [RefreshFailure] extends [NoRefresh]
-  ? [NoRefresh] extends [RefreshFailure]
-    ? undefined
-    : Refresh<A, RefreshFailure, Views, K, P>
-  : Refresh<A, RefreshFailure, Views, K, P>;
-
 /**
  * Makes the base class of a node from what it is and what it does:
  * `Frond.Node({ name, key, result, ... }, { acquire, operations, ... })`. The two stay apart so
@@ -465,13 +466,21 @@ export const Node = <
   Deps extends Dependencies = NoDependencies,
   K = undefined,
   P = undefined,
-  RefreshFailure = NoRefresh,
   V extends ResultValidity = StaticValidity,
+  // `never` while the node declares no refresh.
+  Rf extends RefreshFor<
+    NoInfer<A>,
+    DependencyViews<Uninferred<Deps>>,
+    NoInfer<K>,
+    NoInfer<P>
+  > = never,
+  // `never` while the node declares no live body.
+  Lv extends LiveFor<NoInfer<A>, DependencyViews<Uninferred<Deps>>, NoInfer<K>, NoInfer<P>> = never,
 >(
   // A host's bag, typed by its declaration of `NodeMeta`, rides beside the declaration.
   declaration: NodeDeclaration<A, Deps, K, P, V> & MetaField<NodeMeta>,
   // A node whose value may go stale declares a refresh, which a stale read starts.
-  behavior: NodeBehavior<A, AcquireFailure, Ops, Deps, K, P, RefreshFailure> &
+  behavior: NodeBehavior<A, AcquireFailure, Ops, Deps, K, P, Rf, Lv> &
     ([V["policy"]] extends ["static"] ? unknown : { readonly refresh: unknown }),
   ..._refused: ParamsRefused<P>
 ): NodeClass<
@@ -481,15 +490,20 @@ export const Node = <
   Ops,
   K,
   P,
-  DeclaredRefresh<A, RefreshFailure, DependencyViews<Deps>, K, P>,
+  [Rf] extends [never] ? undefined : Rf,
   V["policy"],
-  DependencyViews<Deps>
+  DependencyViews<Deps>,
+  BodiesChecked<Ops, Rf, Lv>
 > => {
   const spec = { ...declaration, ...behavior };
   const name = nameChecked(spec.name);
-  const operations = Object.entries<
-    Operation<A, never, unknown, unknown, DependencyViews<Uninferred<Deps>>, K, P, V["policy"]>
-  >(spec.operations ?? {});
+  // Each declared operation is the function `Frond.Operation` made, typed whole for its consumers.
+  const operations = Object.entries(spec.operations ?? {}) as unknown as Array<
+    [
+      string,
+      Operation<A, never, unknown, unknown, DependencyViews<Uninferred<Deps>>, K, P, V["policy"]>,
+    ]
+  >;
   if (operations.some(([operationName]) => operationName === refreshName)) {
     throw new TypeError(
       `frond: node ${name} declares an operation named ${refreshName}, a name its refresh takes`
@@ -515,7 +529,6 @@ export const Node = <
     // The runtime builds one view per name `dependencies` declares, from the class it names, and
     // hands the key typed as `K` above and the params' canonical copy, which `params` typed as `P`.
     acquire: acquire as unknown as Definition<A, AcquireFailure>["acquire"],
-    acquireFailures: acquire.failures,
     ...(acquire.closeTimeout === undefined ? {} : { closeTimeout: acquire.closeTimeout }),
     // Each body is kept with its input erased: the handle's call types the input, and the runtime
     // hands each body the input its own call was made with.
@@ -525,7 +538,6 @@ export const Node = <
         {
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
-          failures: declared.failures,
         },
       ])
     ),
@@ -535,10 +547,7 @@ export const Node = <
     ...(refresh === undefined
       ? {}
       : {
-          refresh: {
-            body: refresh as RefreshDefinition<A>["body"],
-            failures: refresh.failures,
-          },
+          refresh: { body: refresh as RefreshDefinition<A>["body"] },
         }),
     resultValidity,
     // The live body's failure is `never` by `Live`'s bound. The runtime hands it the views,
@@ -562,9 +571,10 @@ export const Node = <
     Ops,
     K,
     P,
-    DeclaredRefresh<A, RefreshFailure, DependencyViews<Deps>, K, P>,
+    [Rf] extends [never] ? undefined : Rf,
     V["policy"],
-    DependencyViews<Deps>
+    DependencyViews<Deps>,
+    BodiesChecked<Ops, Rf, Lv>
   >;
 };
 
@@ -588,7 +598,7 @@ type DeclaredOf<N> = N extends { readonly [operationsKey]?: infer Ops } ? Ops : 
 
 /** The input of a node class's operation `Name`. */
 export type OperationInput<N, Name extends keyof DeclaredOf<N>> =
-  DeclaredOf<N>[Name] extends Operation<
+  Shaped<DeclaredOf<N>[Name]> extends Operation<
     infer _A,
     infer Input,
     infer _Output,
@@ -603,7 +613,7 @@ export type OperationInput<N, Name extends keyof DeclaredOf<N>> =
 
 /** The output of a node class's operation `Name`. */
 export type OperationOutput<N, Name extends keyof DeclaredOf<N>> =
-  DeclaredOf<N>[Name] extends Operation<
+  Shaped<DeclaredOf<N>[Name]> extends Operation<
     infer _A,
     infer _Input,
     infer Output,

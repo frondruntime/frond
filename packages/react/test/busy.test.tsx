@@ -16,7 +16,7 @@ describe("busy and landedAt", () => {
         name: "Ledger",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(

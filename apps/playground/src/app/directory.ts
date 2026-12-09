@@ -17,11 +17,11 @@ export class Directory extends Frond.Node(
     name: "Directory",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<RoomSummary>> }>(),
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       session: Frond.Dependency.on(Session),
-    }),
-    params: () => ({ filter: "all" }),
+    })),
+    params: Frond.Params(() => ({ filter: "all" })),
     resultValidity: { policy: "manual" },
   },
   {

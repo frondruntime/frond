@@ -166,11 +166,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `live`. TypeScript fixes every type the declaration names before it types the behavior, so each
   body's `ctx` is typed with no generic or annotation; the two in one object leave the bodies
   untyped, and a result inferred from the acquire cannot reach the operations beside it.
-- A node declares `operations: { name: Frond.Operation(body, { admission, timeout, failures }) }`.
+- A node declares `operations: { name: Frond.Operation(body, { admission, timeout }) }`.
   The body comes first and the options second, and `admission` and `timeout` are required.
 - An acquire and a refresh are declared as an operation is, the body first and its options after:
-  `acquire: Frond.Acquire(body, { timeout, failures })` and
-  `refresh: Frond.Refresh(body, { timeout, failures })`, so one shape serves every body. A live
+  `acquire: Frond.Acquire(body, { timeout })` and
+  `refresh: Frond.Refresh(body, { timeout })`, so one shape serves every body. A live
   body takes no options: `live: Frond.Live(body)`.
 - A body declared outside its node's behavior has no node to type its `ctx`: its result reads as
   `DeclaredOutsideItsNode`, so reading it, or attaching the body without typing its `ctx`, is
@@ -235,9 +235,30 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   the operation's failure and the node's. A call on an `Idle` node acquires first, a call on a
   failed node answers the failure without running a body, and a call after `stop` began answers
   `Stopped`.
-- A `failures` map is typed against the tags the body can fail with and is stored as declared; the
-  reports read it. An acquire classifies its failures the same way, with `failures` in its options,
-  so an expected acquire failure, such as a logged-out user's, reaches no tracker.
+- A failure is classified by its error class, never by a body's options: an app's error extends
+  `Frond.Failure.Tagged(tag)<Fields>(entry)`, or `Frond.Failure.SchemaTagged<Self>()(tag, fields,
+  entry)` for one decoded by Effect Schema, whose entry, a constant or a function of the failure,
+  is required, so an expected failure, such as a logged-out user's, reaches no tracker. Why: the
+  class knows what a failure means, and a map typed from the body made the node class depend on
+  itself once a body read the class. A class that cannot use the bases writes the
+  `Frond.Failure.classification` method, which is the protocol the reports read.
+- `Frond.Failure.classify(effect, entries)` around a call in a body is the local exception, for an
+  error the app does not own or for one use. Its entry for a tag wins over the class's, and its
+  `default` applies only below the class's: the wrap overrides, its default does not. Nested wraps
+  merge per tag and the outer one wins; a failure re-tagged after a wrap loses the wrap's entry for
+  its old tag and keeps its default. The label rides on the Effect cause, on failure reasons
+  alone, so a defect or an interrupt inside a wrap is never classified by it. It is also kept by
+  the failure object, since `Effect.retry` fails again with a fresh cause; an error object reused
+  across occurrences can carry its last wrap's label. A failure with neither reads as
+  `{ recovery: "unknown", report: "report" }`.
+- A classification does not cross nodes: the report is built where the body that met the failure
+  ends, and a caller that forwards the answer finds that report, so a wrap around a call into
+  another node would change nothing and does not compile. A body that takes the failure out and
+  fails with it again met a new occurrence, classified where it ends.
+- `TimedOut` of a body's own timeout is classified by Frond, `retry` and `report`, with no
+  override per operation: a body cannot wrap its own timeout, and a hang is worth hearing of.
+- A classification that throws reads as none and is logged once, since a report must never fail
+  the work it reports.
 - A body that interrupts itself is answered to its callers as a defect, and has a `frond/defect`
   report like any defect a caller sees, so a crash a user sees is never missing from the tracker.
 - One occurrence has one report: a dependent that failed with `DependencyFailed` answers the
@@ -300,10 +321,27 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `realm`, and a protected, synchronous `addFinalizer` run as the incarnation's scope closes. A
   constructor that throws fails the acquire with `NodeConstructionFailed`, which every node class's
   failures include, an empty class's too, since no type sees a constructor's body. `read`, `state.value`,
-  `useNode`, a dependency view's `node`, and `ctx.node` answer the instance; the acquire's value is
-  `instance.result`. The constructor is synchronous and runs outside Effect, the one exception to
-  "authoring is Effect-only": state lives in the class, resources in the acquire, and reactions in
-  live, by convention only.
+  `useNode`, a dependency view's `node`, and `ctx.self<Room>()` answer the instance; the acquire's
+  value is `instance.result`. The constructor is synchronous and runs outside Effect, the one
+  exception to "authoring is Effect-only": state lives in the class, resources in the acquire, and
+  reactions in live, by convention only.
+- Effects belong to the node's second argument. The class body is synchronous wiring for
+  consumers: boxes, computed values, plain fields and methods. A member that answers an Effect or
+  a promise type checks, but no example, doc page or skill shows one, and nothing refuses it. Why:
+  a consumer that holds the instance runs such a member outside the runtime, with no lane,
+  timeout, scope or report, and an agent repeats what the docs show.
+- An operation, refresh or live body reaches its own instance with `ctx.self<Room>()`, a type
+  argument only: the call answers the instance the context holds, and the bodies' contexts have no
+  `node`. The type argument is constrained by the base `Frond.Node` made, so a class of the same
+  shape is accepted and is the author's to get right. Why: a call names the class where the
+  compiler finishes the class before a body reads a member, so a body may answer a field of its own
+  class; a property typed from the class does not, in a body that is not the first to touch it.
+- `Frond.Operation`, `Frond.Refresh` and `Frond.Live` keep each body whole and read its input,
+  output and failure only where a consumer uses them, and a body of the wrong shape (not a
+  generator, a requirement beyond `Scope`, a live body that can fail) is refused by name where the
+  class is first used, such as `runtime.handle` or `Dependency.on`. Why: anything typed from a
+  body while the class is typed makes the class depend on itself once a body reads it. The
+  helpers' bounds are `any`, under a Biome suppression the owner approved, for the same reason.
 - A node's `name` is non-empty text with no whitespace, checked when the class is defined, and
   names one class per runtime: a second class under a claimed name throws a `TypeError` where it
   is named, while a fake runs under its original and claims nothing. Why: Tools and events tell
@@ -319,10 +357,12 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 
 - A node declares its dependencies as a function of its key that answers a record, each entry
   named through `Dependency.on`, with the key for a keyed node and none for one without:
-  `dependencies: (key) => ({ transport: Dependency.on(Transport), shop: Dependency.on(Shop, { id:
-  key.shopId }) })`. A bare class is refused by the types, as are a key left out and a key handed
-  to a node without one. Being a function lets a class name one declared below it, and the key is
-  all it reads. The acquire and the operation bodies read each one as `ctx.dependencies.shop`.
+  `dependencies: Frond.Dependencies((key) => ({ transport: Dependency.on(Transport), shop:
+  Dependency.on(Shop, { id: key.shopId }) }))`. A bare class is refused by the types, as are a key
+  left out and a key handed to a node without one. Being a function lets a class name one declared
+  below it, and the key is all it reads. The helper is required, and a bare function is refused at
+  its line by a message naming it. Why: the call types `key` before any body is read; a bare
+  function is typed later and, once a body reads its class, fails with an error about the acquire. The acquire and the operation bodies read each one as `ctx.dependencies.shop`.
   Why: One form for every dependency reads the same whatever the node's key.
 - `Dependency.on` answers `KeyedDependency<C>`, typed by the class alone, and `ViewOf<N>` names
   one node as a dependent sees it, so a helper an acquire and a refresh share takes
@@ -347,11 +387,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 ## Params and refresh
 
 - A node's params are what it fetches with and can change, beside its key: a page, a filter, a
-  sort. A node declares its first params as `params: (key) => ({ page: 1 })`, which also declares
-  their type, and reads them as `ctx.params` in its acquire, its operations, and its refresh. The
+  sort. A node declares its first params as `params: Frond.Params((key) => ({ page: 1 }))`, which
+  also declares their type, the helper required as `Frond.Dependencies` is, and reads them as `ctx.params` in its acquire, its operations, and its refresh. The
   acquire, the operations, and the refresh are also handed the runtime's realm as `ctx.realm`.
 - A node changes its params only through its refresh: `refresh: Frond.Refresh(function* (ctx)
-  { ... }, { timeout, failures })`, declared with the options an operation takes except `admission`. A
+  { ... }, { timeout })`, declared with the options an operation takes except `admission`. A
   node that declares params without a refresh, or an operation named `refresh`, is refused with a
   `TypeError` when it is defined.
 - Every call site passes whole params, as 0.x passed args: there is no patch, no merge onto the
@@ -533,8 +573,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   already. An aborted signal answers `Interrupted` with `Aborted`.
 - A promise call enters a body through `Effect.tryPromise` or `Frond.fromPromise(tag, run)`, whose
   rejection or synchronous throw fails with `Frond.PromiseError<Tag>`: its `_tag` is the caller's
-  literal tag, so `failures` and `Effect.catchTag` read it, its message is the tag alone, and its
-  `cause` is the rejection. Interruption aborts `run`'s signal. Why: 0.x code migrates with a tag
+  literal tag, so `Frond.Failure.classify` and `Effect.catchTag` read it, its message is the tag
+  alone, and its `cause` is the rejection. Interruption aborts `run`'s signal. Why: 0.x code migrates with a tag
   per call and no error class of its own.
 - A defect is its own case on every outward face, never a failure: `ReadError`, `State`, and
   `RefreshState` hold `Defect` with what the work died of, and `Outcome` answers `Defect`. A
@@ -589,6 +629,10 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   nothing and need no memo, and a component hidden by `Activity` asks again when shown. On an `Idle` node the kept read is the refresh with those
   params, so the first fetch uses them. On a node with a value the component keeps rendering the
   value it has instead of suspending.
+- Every published package that takes Effect as a peer takes `effect >=4.1.0 <5.0.0`, with no cap
+  on a minor, even where it imports a module Effect marks unstable such as `effect/socket`: a
+  minor that breaks one is fixed in the next release. The floor is Sorus's, whose `sorus-effect`
+  takes `^4.1.0`.
 - `Runtime.start` and `makeRuntime` are Effects that capture the caller's context as they are made,
   so every acquire, close and finalizer runs in the app's services.
 - `Frond.Sensitive` is the 0.5 helper over Effect `Redacted`: `seal`, `unseal`, which throws once
