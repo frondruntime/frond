@@ -25,7 +25,7 @@ Source: `packages/core/src/outcome.ts`, `promise.ts`, `runtime/answer.ts`, `refr
 
 ## Failure tags
 
-Failures Frond raises itself, which a `failures` map can classify by tag. A failure a body declares has the tag its author gave it.
+Failures Frond raises itself, which `Frond.Failure.classify` can classify by tag. A failure a body declares has the tag its author gave it.
 
 | `_tag` | Fields | When | Owner |
 | --- | --- | --- | --- |

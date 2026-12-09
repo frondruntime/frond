@@ -42,8 +42,10 @@ class Basket extends Frond.Node(
     name: "Basket",
     key: Frond.Key.structure<BasketKey>(),
     result: Frond.Result.type<BasketResult>(),
-    dependencies: (key) => ({ shop: Frond.Dependency.on(Shop, { id: key.shop }) }),
-    params: (key) => ({ page: key.shop.length }),
+    dependencies: Frond.Dependencies((key) => ({
+      shop: Frond.Dependency.on(Shop, { id: key.shop }),
+    })),
+    params: Frond.Params((key) => ({ page: key.shop.length })),
   },
   {
     acquire: Frond.Acquire(

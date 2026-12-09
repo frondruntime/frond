@@ -217,7 +217,7 @@ describe("timeout", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ page: number }>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -259,7 +259,7 @@ describe("timeout", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ page: number }>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -298,7 +298,7 @@ describe("timeout", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ page: number }>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -608,7 +608,7 @@ describe("close time limit", () => {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
       },
       {
         acquire: Frond.Acquire(
@@ -627,7 +627,7 @@ describe("close time limit", () => {
         name: "Inbox",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
       },
       {
         acquire: Frond.Acquire(
@@ -703,7 +703,7 @@ export const contracts = (runtime: Frond.Runtime) => {
       name: "UndeclaredRefresh",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -757,7 +757,7 @@ export const contracts = (runtime: Frond.Runtime) => {
       name: "BoundedRefresh",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -766,10 +766,7 @@ export const contracts = (runtime: Frond.Runtime) => {
         },
         { timeout: "unbounded" }
       ),
-      refresh: Frond.Refresh(function* () {}, {
-        timeout: "5 seconds",
-        failures: { TimedOut: { recovery: "retry", report: "expected" } },
-      }),
+      refresh: Frond.Refresh(function* () {}, { timeout: "5 seconds" }),
     }
   );
   Frond.Node(
@@ -777,7 +774,7 @@ export const contracts = (runtime: Frond.Runtime) => {
       name: "UnboundedRefresh",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -786,46 +783,7 @@ export const contracts = (runtime: Frond.Runtime) => {
         },
         { timeout: "5 seconds" }
       ),
-      refresh: Frond.Refresh(function* () {}, {
-        timeout: "unbounded",
-        // @ts-expect-error an unbounded refresh cannot fail with TimedOut, whatever its acquire
-        failures: { TimedOut: { recovery: "retry", report: "expected" } },
-      }),
-    }
-  );
-  // An acquire's failures sit in its options, typed against its body and its timeout.
-  Frond.Node(
-    {
-      name: "AcquireFailures",
-      key: Frond.Key.singleton(),
-      result: Frond.Result.type<never>(),
-    },
-    {
-      acquire: Frond.Acquire(
-        function* () {
-          return yield* Effect.fail(new Frond.TimedOut({ timeout: Duration.seconds(1) }));
-        },
-        { timeout: "unbounded", failures: { TimedOut: { recovery: "retry", report: "expected" } } }
-      ),
-    }
-  );
-  Frond.Node(
-    {
-      name: "UnboundedAcquireFailures",
-      key: Frond.Key.singleton(),
-      result: Frond.Result.type<number>(),
-    },
-    {
-      acquire: Frond.Acquire(
-        function* () {
-          return yield* Effect.succeed(1);
-        },
-        {
-          timeout: "unbounded",
-          // @ts-expect-error an unbounded acquire cannot fail with TimedOut, so the map cannot name it
-          failures: { TimedOut: { recovery: "retry", report: "expected" } },
-        }
-      ),
+      refresh: Frond.Refresh(function* () {}, { timeout: "unbounded" }),
     }
   );
   // Frond.timeout adds TimedOut to the step it bounds.
@@ -849,23 +807,13 @@ export const contracts = (runtime: Frond.Runtime) => {
           function* (ctx, input: number) {
             return yield* Effect.succeed(ctx.result + input);
           },
-          {
-            admission: "queue",
-            timeout: "1 second",
-            failures: { TimedOut: { recovery: "retry", report: "expected" } },
-          }
+          { admission: "queue", timeout: "1 second" }
         ),
         open: Frond.Operation(
           function* (ctx) {
             return yield* Effect.succeed(ctx.result);
           },
-          {
-            timeout: "unbounded",
-            admission: "queue",
-            // @ts-expect-error a body declared unbounded cannot fail with TimedOut, so the map cannot
-            // name it
-            failures: { TimedOut: { recovery: "retry", report: "expected" } },
-          }
+          { timeout: "unbounded", admission: "queue" }
         ),
       },
     }
@@ -895,6 +843,7 @@ export const contracts = (runtime: Frond.Runtime) => {
     Frond.ReadError<Frond.TimedOut | Frond.NodeConstructionFailed>
   > = bounded.operations.bounded(1);
   // @ts-expect-error an acquire with a timeout can fail with TimedOut
+  // @effect-diagnostics-next-line missingEffectError:off
   const unbounded: Effect.Effect<
     { readonly result: number },
     Frond.ReadError<Frond.NodeConstructionFailed>

@@ -1,6 +1,6 @@
 // Printed by docs/public/nodes/dependencies.md.
 import { Frond } from "@frondruntime/core";
-import { Context, Data, Effect } from "effect";
+import { Context, Effect } from "effect";
 
 // #region session
 // Where the host keeps the name the person signed in with. It has no default a body could use, so
@@ -18,7 +18,10 @@ const Names = Context.Reference<NameStore>("app/Names", {
 });
 
 /** No name is kept, so nobody is signed in: the screen shows the sign-in form. */
-class SignedOut extends Data.TaggedError("SignedOut") {}
+class SignedOut extends Frond.Failure.Tagged("SignedOut")({
+  recovery: "retry",
+  report: "expected",
+}) {}
 
 class Session extends Frond.Node(
   {
@@ -35,7 +38,7 @@ class Session extends Frond.Node(
         }
         return yield* Effect.succeed({ token: Frond.Sensitive.seal(`token-${name}`) });
       },
-      { timeout: "10 seconds", failures: { SignedOut: { recovery: "retry", report: "expected" } } }
+      { timeout: "10 seconds" }
     ),
   }
 ) {}

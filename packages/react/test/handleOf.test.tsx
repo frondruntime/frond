@@ -201,7 +201,7 @@ describe("handleOf", () => {
         name: "Desk",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(

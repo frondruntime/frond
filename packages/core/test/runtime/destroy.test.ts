@@ -15,7 +15,7 @@ class Shop extends Frond.Node(
     name: "Shop",
     key: Frond.Key.structure<{ readonly id: string }>(),
     result: Frond.Result.type<{ id: string; page: Box<number> }>(),
-    params: (key) => ({ page: 1, id: key.id }),
+    params: Frond.Params((key) => ({ page: 1, id: key.id })),
   },
   {
     acquire: Frond.Acquire(
@@ -52,9 +52,9 @@ class Basket extends Frond.Node(
     name: "Basket",
     key: Frond.Key.structure<{ readonly id: string }>(),
     result: Frond.Result.type<{ shop: string }>(),
-    dependencies: (key) => ({
+    dependencies: Frond.Dependencies((key) => ({
       shop: Frond.Dependency.on(Shop, { id: key.id }),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -371,7 +371,7 @@ describe("an evicted dependent under a dependency that stays", () => {
         name: "Item",
         key: Frond.Key.structure<{ readonly id: number }>(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ account: Frond.Dependency.on(Account) }),
+        dependencies: Frond.Dependencies(() => ({ account: Frond.Dependency.on(Account) })),
       },
       {
         acquire: Frond.Acquire(

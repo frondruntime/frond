@@ -59,8 +59,8 @@ devtools or the hub; there is no other entry. Pages are under
 | `Frond.Node` | the base of a node class, `Frond.Node(declaration, behavior)`: `name`, `key`, `result`, `dependencies`, `params`, `resultValidity`, then `acquire`, `operations`, `refresh`, `live` | `nodes/nodes` |
 | `Frond.Result`, `Frond.Acquire`, `Frond.Operation`, `Frond.Refresh`, `Frond.Live` | `Frond.Result.type`, and each body's declaration, its body first and its options after | `nodes/nodes` |
 | `Frond.Key` | `Frond.Key.singleton`, `Frond.Key.structure`, `Frond.Key.none` | `nodes/nodes` |
-| `Frond.Dependency` | `Frond.Dependency.on` | `nodes/dependencies` |
-| `Frond.Params` | `Frond.Params.keep` | `nodes/refresh` |
+| `Frond.Dependency`, `Frond.Dependencies` | `Frond.Dependency.on`, `Frond.Dependencies` | `nodes/dependencies` |
+| `Frond.Params` | `Frond.Params`, `Frond.Params.keep` | `nodes/refresh` |
 | `Frond.Runtime` | `Frond.Runtime.start` | `failures/lifetime` |
 | `Frond.Channel` | `Frond.Channel.define` | `work/live` |
 | `Frond.Workflow` | `Frond.Workflow.define` | `work/workflows` |
@@ -69,12 +69,13 @@ devtools or the hub; there is no other entry. Pages are under
 | `Frond.Sensitive` | `Frond.Sensitive.seal`, `Frond.Sensitive.unseal`, `Frond.Sensitive.wipe`, `Frond.Sensitive.isSealed` | `tools/observability` |
 | Functions | `Frond.runEffect`, `Frond.fromPromise`, `Frond.timeout`, `Frond.metaOf` | `work/operations`, `nodes/nodes`, `failures/failures` |
 | Failures | `Frond.TimedOut`, `Frond.PromiseError`, `Frond.DependencyFailed`, `Frond.DependencyCycle` | `reference/errors` |
+| `Frond.Failure` | `Frond.Failure.Tagged`, `Frond.Failure.SchemaTagged`, `Frond.Failure.classify`, `Frond.Failure.classification` | `failures/failures` |
 
 | Handed out | Calls | Page |
 | --- | --- | --- |
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
 | `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
-| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.node` | `work/operations`, `work/live` |
+| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
 | `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `usePublish` | `react/react` |
 | `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
 | `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
@@ -89,7 +90,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
 | Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
 | Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
-| Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `failures`, `Frond.timeout` | `frond-failures-and-cleanup` |
+| Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
@@ -105,6 +106,7 @@ Open a file under `references/` when its condition holds.
 | [why.md](references/why.md) | Read when deciding whether to use Frond, to see what each design choice buys and what it costs. |
 | [skills.md](references/skills.md) | Read when an agent writes code on Frond. Install the agent skills, see which skill covers each task, and point an agent without skills at llms.txt. |
 | [vocabulary.md](references/vocabulary.md) | Look up a public Frond term, what it means, and the page that owns it. |
+| [changelog.md](references/changelog.md) | Read when moving to a newer 1.0 alpha, to see what changed since the version installed and which changes break code. |
 
 ## Another skill applies
 
@@ -114,4 +116,4 @@ Open a file under `references/` when its condition holds.
 - `frond-react`: a React component that reads nodes or calls their operations.
 - `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
 
-`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

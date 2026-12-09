@@ -5,11 +5,12 @@
 // declare none: a live body runs for its incarnation, and a workflow's steps are bounded where
 // they call. Past the timeout the body is interrupted, its own cleanup runs, and the work fails
 // with `TimedOut`, a typed failure like any other the body declares: a read, a call or a refresh
-// answers it as `Failed`, a `failures` map may classify it, and a failed acquire stands until a
+// answers it as `Failed`, reported as one a retry may cure, and a failed acquire stands until a
 // retry. Work declared `"unbounded"` cannot fail with `TimedOut` but by a step it bounds itself
 // with `timeout`. The timeout counts the body's own run: an acquire's starts once its dependencies
 // are read, and a call's once the lane runs it, not while it waits in the queue.
 import { Data, Duration, Effect } from "effect";
+import { type Classification, classification } from "./failure";
 
 /** The work ran past the timeout its body declared, and was interrupted. */
 export class TimedOut extends Data.TaggedError("TimedOut")<{
@@ -18,6 +19,12 @@ export class TimedOut extends Data.TaggedError("TimedOut")<{
 }> {
   override get message(): string {
     return `frond: the work ran past its timeout of ${Duration.format(this.timeout)}`;
+  }
+
+  // A later attempt may finish in time, and a hang is worth hearing of. A body cannot wrap its
+  // own timeout, so this entry is fixed; a wrap around a step bounded by `timeout` names its own.
+  [classification](): Classification<TimedOut> {
+    return { recovery: "retry", report: "report" };
   }
 }
 

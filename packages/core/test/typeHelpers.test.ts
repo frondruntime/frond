@@ -106,7 +106,7 @@ describe("the type helpers", () => {
         name: "Shelf",
         key: Frond.Key.structure<{ readonly aisle: number }>(),
         result: Frond.Result.type<{ count: Box<number> }>(),
-        params: () => ({ sort: "name" }),
+        params: Frond.Params(() => ({ sort: "name" })),
       },
       {
         acquire: Frond.Acquire(

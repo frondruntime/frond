@@ -11,10 +11,10 @@ export class People extends Frond.Node(
     name: "People",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ userIds: ReadonlyArray<string> }>(),
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       session: Frond.Dependency.on(Session),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -33,10 +33,10 @@ export class Profile extends Frond.Node(
     name: "Profile",
     key: Frond.Key.structure<{ readonly userId: string }>(),
     result: Frond.Result.type<{ $person: Box<Person> }>(),
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       session: Frond.Dependency.on(Session),
-    }),
+    })),
     resultValidity: { policy: "timeBound", staleAfter: "30 seconds" },
   },
   {

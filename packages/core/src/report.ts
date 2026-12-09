@@ -4,7 +4,7 @@
 // analytics tool both take, and the report itself is plain data a host can send as an event.
 //
 // A report carries ids, declared names, its classification, and its cause chain: each entry's
-// name, the fields its `failures` entry lists that hold plain values, its message, and its stack's
+// name, the fields its classification lists that hold plain values, its message, and its stack's
 // own frame lines. The runtime puts no key, params, input, channel value or result in it, but a
 // listed field or a message may hold what the author built from one, so keeping a secret out of
 // those is the author's, as it is for any logged error; a
@@ -16,14 +16,14 @@
 // them), never under an author's error, which one body may fail with twice. The keys are weak, so a
 // report lives as long as something that names it, and `from` needs no runtime.
 import type { Effect } from "effect";
-import type { Recovery, Reporting } from "./operation";
+import type { Recovery, Reporting } from "./failure";
 import type { Outcome } from "./outcome";
 
 /** One entry of a report's cause chain: what a value was, never the value itself. */
 export interface CauseEntry {
   /** The value's `_tag`, else its `Error` name, else `NonError`. */
   readonly name: string;
-  /** The fields its `failures` entry lists that hold a string, number, boolean or `null`. */
+  /** The fields its classification lists that hold a string, number, boolean or `null`. */
   readonly fields?: Readonly<Record<string, string | number | boolean | null>>;
   /** Its message, or the string itself for a string; none when empty. */
   readonly message?: string;
@@ -44,7 +44,7 @@ export interface Report {
   /** The failure's tag, `frond/failure` for one with none, or `frond/defect`. */
   readonly code: string;
   readonly outcome: "Failure" | "Defect";
-  /** Whether a new attempt the host starts can succeed, from the `failures` entry. */
+  /** Whether a new attempt the host starts can succeed, from its classification. */
   readonly recovery: Recovery;
   /**
    * `report` is delivered to every reporter; `expected` is filed, and delivered only to a reporter
@@ -76,7 +76,7 @@ export interface Report {
   /** Whether the chain was cut at a cycle, at its cap, or at a value that threw when read. */
   readonly truncated: boolean;
   /**
-   * The code, then the `failures` entry's group, else the node's name, else the workflow's, then
+   * The code, then the classification's group, else the node's name, else the workflow's, then
    * the work's kind, joined by `|`: no id, so one problem groups across runs and releases.
    */
   readonly fingerprint: string;

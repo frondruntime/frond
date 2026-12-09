@@ -1,8 +1,10 @@
 # AGENTS
 
 This repository is Frond 1.0: the Frond node graph runtime rebuilt on Sorus. Frond 0.x stays on
-MobX on branch `0.x`. Stack: Bun, TypeScript 6, Effect 4 (exact pin in
-`package.json`), Biome 2, Sorus (exact pin), and React 19 for the adapter.
+MobX on branch `0.x`. Stack: Bun, TypeScript 7, Effect 4 (exact pin in
+`package.json`), Biome 2, Sorus (exact pin), and React 19 for the adapter. The type check runs
+TypeScript 7 through `@effect/tsgo`, which adds Effect's diagnostics as errors. TypeScript 6 stays
+only in `apps/site`, whose `astro check` refuses 7.
 
 This file is the only unconditional read. It holds the hard rules and the starting points the owner
 settled.
@@ -56,7 +58,7 @@ settled.
   `skills-lock.json`. Load `sorus-overview` first for any code that uses Sorus, then the task's
   skill (`sorus-state`, `sorus-with-effect`, `sorus-react-components`,
   `sorus-stages-and-live-data`, `sorus-saving-and-history`, `sorus-testing-and-errors`,
-  `sorus-from-mobx`). They are generated output: never hand-edit them. When Sorus's pin moves, run
+  `sorus-from-mobx`, `sorus-forms`). They are generated output: never hand-edit them. When Sorus's pin moves, run
   `npx skills add frondruntime/sorus -s '*' -a claude-code -y` from the root and commit the result
   with the bump, so the skills match the pinned version.
 

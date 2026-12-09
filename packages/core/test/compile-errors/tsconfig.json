@@ -3,6 +3,6 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["*.fixture.ts"],
+  "include": ["dependencies.fixture.ts"],
   "exclude": []
 }

@@ -73,7 +73,7 @@ import {
   noValue,
 } from "../key";
 import { type Definition, definitionKey, type NodeClass, type NoOperations } from "../node";
-import type { Operation } from "../operation";
+import type { Operation, Shaped } from "../operation";
 import type { RefreshCall, RefreshFailureOf, RefreshState } from "../refresh";
 import type { Reporter } from "../report";
 import { type CloseLimit, closeLimitOf, type Timeout, unbounded } from "../timeout";
@@ -113,7 +113,7 @@ import { makeWorkflows } from "./workflows";
  * failure, which a call on a failed node answers.
  */
 export type Calls<Ops, E = unknown> = {
-  readonly [Name in keyof Ops]: Ops[Name] extends Operation<
+  readonly [Name in keyof Ops]: Shaped<Ops[Name]> extends Operation<
     infer _A,
     infer Input,
     infer Output,
@@ -456,7 +456,17 @@ export const makeRuntime = ({
     for (const reporter of reporters) {
       events.attachReporter(reporter);
     }
-    const reports = makeReports(id, clock, events.deliver);
+    const reports = makeReports(id, clock, events.deliver, (thrown) => {
+      Effect.runForkWith(context)(
+        Effect.annotateLogs(
+          Effect.logError(
+            "frond: a failure's classification threw; it is reported as unclassified",
+            Cause.die(thrown)
+          ),
+          { "frond.runtime.id": id }
+        )
+      );
+    });
     // Each class's handles and instances by the canonical text of their key, `""` for a node
     // without one. An instance is made on its key's first read, call or refresh,
     // through a handle or a dependent's acquire, and again on the first use after it was destroyed.
@@ -471,6 +481,8 @@ export const makeRuntime = ({
     >();
     let ordinals = 0;
     let closing: Fiber.Fiber<void> | undefined;
+    // Set as the shutdown's last act, before any caller of `stop` resumes.
+    let stopped = false;
     const workflows = makeWorkflows({
       context,
       stopping: () => closing !== undefined,
@@ -536,12 +548,14 @@ export const makeRuntime = ({
       }
 
       // A read, call or refresh reaches the key's instance, made if there is none; the key keeps
-      // this handle while it is held, so making the instance binds it.
+      // this handle while it is held, so making the instance binds it. Once `stop` began it posts
+      // nothing: a job posted after its instance's dispose and closes have run is one `stop` would
+      // not wait for, and it would write the realm after `stop` answered.
       protected using<X>(
         then: (each: Instance<unknown>) => Effect.Effect<X, ReadError>
       ): Effect.Effect<X, ReadError> {
         return Effect.suspend(() => {
-          const each = instanceOf(this.#kept.instance);
+          const each = closing === undefined ? instanceOf(this.#kept.instance) : undefined;
           if (each === undefined) {
             return stoppedRead;
           }
@@ -850,7 +864,6 @@ export const makeRuntime = ({
       const params = first ?? kept?.first ?? firstParamsOf(instance);
       const {
         acquire,
-        acquireFailures,
         closeTimeout: ownCloseLimit,
         operations,
         dependencies,
@@ -874,7 +887,6 @@ export const makeRuntime = ({
             key: instance.key,
             params,
             acquire,
-            acquireFailures,
             ...closeTimeoutOf(ownCloseLimit ?? closeLimit),
             node: constructs ?? instance.node,
             name,
@@ -890,6 +902,7 @@ export const makeRuntime = ({
             destroyed: (commits) => {
               forget(instance, made, own, commits);
             },
+            stopped: () => stopped,
             ...(refresh === undefined ? {} : { refresh }),
             ...(live === undefined ? {} : { live }),
             ...(dependencies === undefined
@@ -1049,7 +1062,10 @@ export const makeRuntime = ({
       return Effect.runForkWith(context)(
         Effect.ensuring(
           Effect.andThen(workflows.stop, Scope.close(scope, Exit.void)),
-          Effect.sync(() => events.stop())
+          Effect.sync(() => {
+            events.stop();
+            stopped = true;
+          })
         )
       );
     };

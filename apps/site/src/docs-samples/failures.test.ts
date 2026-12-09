@@ -43,7 +43,7 @@ test("a failed Profile answers its failure until a retry starts a new attempt", 
   }
 });
 
-test("a call answers the failure its failures map classifies", async () => {
+test("a call answers the failure its class classifies", async () => {
   await using runtime = await Effect.runPromise(Testing.start());
   const outcome = await Frond.runEffect(
     runtime.handle(Outbox, { roomId: "general" }).operations.send()

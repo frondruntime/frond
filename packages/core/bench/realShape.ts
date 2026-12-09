@@ -115,7 +115,7 @@ class Panel extends Frond.Node(
     name: "Panel",
     key: Frond.Key.structure<{ readonly id: number }>(),
     result: Frond.Result.type<{ readonly selected: Box<boolean> }>(),
-    dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+    dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
   },
   {
     acquire: Frond.Acquire(
@@ -146,16 +146,18 @@ const levelOf = (level: number, below: LevelClass | undefined): LevelClass =>
       name: `Level${level}`,
       key: Frond.Key.structure<Item>(),
       result: Frond.Result.type<number>(),
-      dependencies: (
-        key: Item
-      ): Readonly<
-        Record<
-          string,
-          Frond.KeyedDependency<
-            Frond.NodeClass<unknown, unknown, unknown, Item, undefined, unknown>
+      dependencies: Frond.Dependencies(
+        (
+          key: Item
+        ): Readonly<
+          Record<
+            string,
+            Frond.KeyedDependency<
+              Frond.NodeClass<unknown, unknown, unknown, Item, undefined, unknown>
+            >
           >
-        >
-      > => (below === undefined ? {} : { below: Frond.Dependency.on(below, key) }),
+        > => (below === undefined ? {} : { below: Frond.Dependency.on(below, key) })
+      ),
     },
     {
       acquire: Frond.Acquire(

@@ -13,7 +13,7 @@ class Directory extends Frond.Node(
     name: "Directory",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -72,9 +72,9 @@ class Thread extends Frond.Node(
     key: Frond.Key.structure<{ readonly channelId: string; readonly postId: number }>(),
     result: Frond.Result.type<{ $replies: Computed<ReadonlyArray<Post>> }>(),
     // The channel's key is read from the thread's own key.
-    dependencies: (key) => ({
+    dependencies: Frond.Dependencies((key) => ({
       channel: Frond.Dependency.on(Channel, { channelId: key.channelId }),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(

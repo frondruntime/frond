@@ -17,7 +17,7 @@ const deskOf = (log: Array<string>) =>
       name: "Desk",
       key: Frond.Key.structure<{ readonly room: string }>(),
       result: Frond.Result.type<{ seats: Box<number> }>(),
-      params: (): { readonly floor: number } => ({ floor: 1 }),
+      params: Frond.Params((): { readonly floor: number } => ({ floor: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -38,7 +38,7 @@ const deskOf = (log: Array<string>) =>
         book: Frond.Operation(
           function* (ctx, guests: number) {
             ctx.update((read, write) => write(ctx.result.seats, read(ctx.result.seats) - guests));
-            return yield* Effect.succeed(ctx.node);
+            return yield* Effect.succeed(ctx.self());
           },
           { timeout: "unbounded", admission: "queue" }
         ),
@@ -80,7 +80,7 @@ describe("a node class", () => {
     expect(failures).toEqual([]);
   });
 
-  test("its operations are the node's, answering Effects, and ctx.node is the instance", async () => {
+  test("its operations are the node's, answering Effects, and ctx.self() is the instance", async () => {
     const { realm, runtime, failures } = host();
     const Desk = deskOf([]);
     const desk = await run(runtime.handle(Desk, { room: "a" }).read);
@@ -182,7 +182,7 @@ describe("a node class", () => {
     );
   });
 
-  test("a dependency view carries the dependency's instance, and ctx.node in live is the instance", async () => {
+  test("a dependency view carries the dependency's instance, and ctx.self() in live is the instance", async () => {
     const { runtime, failures } = host();
     const seen: Array<unknown> = [];
     class Clock extends Frond.Node(
@@ -207,7 +207,7 @@ describe("a node class", () => {
         name: "Wall",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ clock: Frond.Dependency.on(Clock) }),
+        dependencies: Frond.Dependencies(() => ({ clock: Frond.Dependency.on(Clock) })),
       },
       {
         acquire: Frond.Acquire(
@@ -217,7 +217,7 @@ describe("a node class", () => {
           { timeout: "unbounded" }
         ),
         live: Frond.Live(function* (ctx) {
-          seen.push(ctx.node);
+          seen.push(ctx.self());
           yield* Effect.void;
         }),
       }
@@ -310,7 +310,7 @@ export const contracts = (): unknown => {
       operations: {
         node: Frond.Operation(
           function* (ctx) {
-            const base: Frond.NodeBase<number> = ctx.node;
+            const base: Frond.NodeBase<number> = ctx.self();
             return yield* Effect.succeed(base.result);
           },
           { timeout: "unbounded", admission: "queue" }
@@ -327,6 +327,7 @@ export const contracts = (): unknown => {
     Plain
   ).read;
   // @ts-expect-error an empty class keeps its construction failure
+  // @effect-diagnostics-next-line missingEffectError:off
   const plainNever: Effect.Effect<Plain, Frond.ReadError<never>> = runtime.handle(Plain).read;
   const rich: Effect.Effect<Rich, Frond.ReadError<Frond.NodeConstructionFailed>> = runtime.handle(
     Rich

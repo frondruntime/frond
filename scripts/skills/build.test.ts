@@ -9,10 +9,10 @@ const slow = 60_000;
 describe("skills/frond-*", () => {
   test(
     "is what scripts/skills/build.ts writes",
-    () => {
+    async () => {
       // `buildSkills` throws on an unresolved name, a hub block or a docs section in no
       // skill, a broken link, and a size over budget; the message names each.
-      const files = buildSkills();
+      const files = buildSkills(await loadNames());
       expect(differences(files)).toEqual([]);
     },
     slow
@@ -20,8 +20,8 @@ describe("skills/frond-*", () => {
 
   test(
     "the name check fails on a name no package exports",
-    () => {
-      const names = loadNames();
+    async () => {
+      const names = await loadNames();
       expect(
         unresolved(
           names,

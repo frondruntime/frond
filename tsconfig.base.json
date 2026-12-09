@@ -28,7 +28,15 @@
     "sourceMap": true,
     "plugins": [
       {
-        "name": "@effect/language-service"
+        "name": "@effect/language-service",
+        "includeSuggestionsInTsc": false,
+        "allowedUnstableApis": [
+          "effect/ai",
+          "effect/http",
+          "effect/rpc",
+          "effect/socket",
+          "@effect/platform-bun"
+        ]
       }
     ]
   }

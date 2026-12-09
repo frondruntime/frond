@@ -42,13 +42,11 @@ class Door extends Frond.Node(
     operations: {
       open: Frond.Operation(
         function* () {
-          return yield* new Locked();
+          return yield* Frond.Failure.classify(new Locked(), {
+            Locked: { recovery: "none", report: "expected" },
+          });
         },
-        {
-          timeout: "unbounded",
-          admission: "queue",
-          failures: { Locked: { recovery: "none", report: "expected" } },
-        }
+        { timeout: "unbounded", admission: "queue" }
       ),
     },
   }

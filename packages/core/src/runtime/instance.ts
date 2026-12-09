@@ -21,7 +21,6 @@ import type {
   RefreshDefinition,
 } from "../node";
 import type { NodeBase } from "../nodeBase";
-import type { FailureMap } from "../operation";
 import type { RefreshState } from "../refresh";
 import type { ErasedValidity, ValidityRule } from "../validity";
 import { asFault, type Fault, type Linked, type ReadError } from "./answer";
@@ -77,8 +76,6 @@ export interface InstanceOptions<A, E> {
    * released when the incarnation closes.
    */
   readonly acquire: (ctx: ErasedSubscribingContext) => Effect.Effect<A, E, Scope.Scope>;
-  /** How each failure of the acquire is classified; none when absent. */
-  readonly acquireFailures?: FailureMap;
   /** How long a close may run before it is given up on; no limit when absent. */
   readonly closeTimeout?: Duration.Duration;
   /**
@@ -131,6 +128,11 @@ export interface InstanceOptions<A, E> {
    * forgets it in the same job and commits with it.
    */
   readonly destroyed?: (commits: Commits) => void;
+  /**
+   * Whether the runtime's `stop` has answered. A job that runs after that still steps and answers
+   * its callers, but writes nothing to the realm, which the host may have disposed by then.
+   */
+  readonly stopped?: () => boolean;
 }
 
 export interface Instance<A> {

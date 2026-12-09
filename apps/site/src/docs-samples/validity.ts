@@ -11,7 +11,7 @@ class Directory extends Frond.Node(
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<readonly string[]> }>(),
     resultValidity: { policy: "manual" },
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(

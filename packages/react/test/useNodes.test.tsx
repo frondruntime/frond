@@ -26,7 +26,7 @@ const ordersOf = (
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<{ page: Box<string> }>(),
-      params: (): Page => ({ page: 1 }),
+      params: Frond.Params((): Page => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -516,7 +516,7 @@ export const contracts = () => {
       name: "Keyless",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<string>(),
-      params: (): Page => ({ page: 1 }),
+      params: Frond.Params((): Page => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(

@@ -57,7 +57,7 @@ const frond: File = {
   marks: [
     ["key: Frond.Key.structure", 2],
     ['{ timeout: "10 seconds" }', 4],
-    ["dependencies: () => ({ transport: Frond.Dependency.on(Transport) })", 1],
+    ["dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) }))", 1],
     ["Effect.retry(", 3],
   ],
 };

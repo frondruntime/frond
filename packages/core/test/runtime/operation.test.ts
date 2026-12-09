@@ -893,7 +893,7 @@ describe("a call's lifetime", () => {
         name: "Uploader",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ storage: Frond.Dependency.on(Storage) }),
+        dependencies: Frond.Dependencies(() => ({ storage: Frond.Dependency.on(Storage) })),
       },
       {
         acquire: Frond.Acquire(
@@ -1215,25 +1215,19 @@ export const typeContract = () => {
           function* (ctx, guests: number) {
             const seats: number = ctx.result.seats;
             if (guests > seats) {
-              return yield* Effect.fail(new Full(seats));
+              return yield* Frond.Failure.classify(Effect.fail(new Full(seats)), {
+                Full: { recovery: "retry", report: "expected", fields: ["seats"] },
+              });
             }
             return guests;
           },
-          {
-            timeout: "unbounded",
-            admission: "queue",
-            failures: { Full: { recovery: "retry", report: "expected", fields: ["seats"] } },
-          }
+          { timeout: "unbounded", admission: "queue" }
         ),
         reset: Frond.Operation(
           function* () {
             yield* Effect.void;
           },
-          {
-            timeout: "unbounded",
-            admission: "latest",
-            failures: { default: { recovery: "none", report: "silent" } },
-          }
+          { timeout: "unbounded", admission: "latest" }
         ),
         scoped: Frond.Operation(
           function* () {
@@ -1259,6 +1253,7 @@ export const typeContract = () => {
       const reset: Effect.Effect<void, Frond.ReadError> = desk.operations.reset();
       const scoped: Effect.Effect<number, Frond.ReadError> = desk.operations.scoped();
       // @ts-expect-error the input is the body's second parameter
+      // @effect-diagnostics-next-line floatingEffect:off
       desk.operations.book("two");
       // @ts-expect-error an operation the node does not declare
       desk.operations.cancel();
@@ -1266,6 +1261,7 @@ export const typeContract = () => {
       const unnoted: Effect.Effect<void, Frond.ReadError> = desk.operations.note();
       const noted: Effect.Effect<void, Frond.ReadError> = desk.operations.note({ text: "late" });
       // @ts-expect-error a required input is never left out
+      // @effect-diagnostics-next-line floatingEffect:off
       desk.operations.book();
       return Effect.all([booked, reset, scoped, unnoted, noted]);
     }
@@ -1287,14 +1283,12 @@ export const typeContract = () => {
       operations: {
         book: Frond.Operation(
           function* () {
-            return yield* Effect.fail(new Full(1));
+            return yield* Frond.Failure.classify(Effect.fail(new Full(1)), {
+              // @ts-expect-error a tag the wrapped Effect cannot fail with
+              Empty: { recovery: "retry", report: "expected" },
+            });
           },
-          {
-            timeout: "unbounded",
-            admission: "queue",
-            // @ts-expect-error a failures key the body cannot fail with
-            failures: { Empty: { recovery: "retry", report: "expected" } },
-          }
+          { timeout: "unbounded", admission: "queue" }
         ),
       },
     }
@@ -1316,20 +1310,16 @@ export const typeContract = () => {
       operations: {
         book: Frond.Operation(
           function* () {
-            return yield* Effect.fail(new Full(1));
-          },
-          {
-            timeout: "unbounded",
-            admission: "queue",
-            failures: {
+            return yield* Frond.Failure.classify(Effect.fail(new Full(1)), {
               Full: {
                 recovery: "retry",
                 report: "expected",
                 // @ts-expect-error a field the failure does not have
                 fields: ["rows"],
               },
-            },
-          }
+            });
+          },
+          { timeout: "unbounded", admission: "queue" }
         ),
       },
     }
@@ -1493,7 +1483,7 @@ describe("a dependency's call an operation body forwards", () => {
         name: "Outbox",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -1537,6 +1527,36 @@ describe("a dependency's call an operation body forwards", () => {
       _tag: "Failed",
       failure: { _tag: "Failed", failure: "offline" },
     });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+});
+
+describe("an operation whose input parameter is not annotated", () => {
+  test("takes no input, as one without the parameter does", async () => {
+    class Counter extends Frond.Node(
+      { name: "Counter", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          reset: Frond.Operation(
+            function* (context, _input) {
+              yield* Effect.void;
+              return context.result;
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    const { runtime, failures } = host();
+    const answer: number = await run(runtime.handle(Counter).operations.reset());
+    expect(answer).toBe(1);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });

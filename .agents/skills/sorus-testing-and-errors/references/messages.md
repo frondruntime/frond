@@ -237,6 +237,32 @@ The hooks are on [Hooks](https://sorus.frondruntime.dev/docs/react/hooks.md).
 | `sorus: expected a realm made by Realm.make()` | `sorus-react/not-a-realm` | `useSelect` under a `RealmProvider` given something other than a realm. |
 | `sorus: useValues takes observables of one realm` | `sorus-react/mixed-realms` | `useValues` given observables of two realms; named realms are named in the message. |
 
+### Forms
+
+The errors of `@frondruntime/sorus-form` and `@frondruntime/sorus-form-react`,
+an alpha line, listed with their reasons on
+[Forms](https://sorus.frondruntime.dev/docs/forms/forms#errors).
+
+| Error | Code | Answers |
+| --- | --- | --- |
+| `sorus-form: a schema failed at <path> with no issue code (...)` | `sorus-form/issue-without-code` | Sent to `onError`: a check with no `issue` annotation, no code from its filter, and no Effect id. The issue is stored as `sorus-form/unknown`. |
+| `sorus-form: the form "<name>" was made with no state; ...` | `sorus-form/state-missing` | `make` of a class whose body has no `readonly state = Form.state(this, { ... })`; also a kit member read before the state ran, `Form.state` given anything but a form, and `Form.list` given a group with no state function. |
+| `sorus-form: Form.state ran twice for one form; ...` | `sorus-form/state-twice` | A second `Form.state` for one form. |
+| `sorus-form: <entry> leaves out "<key>"; every part has an entry, ...` | `sorus-form/state-incomplete` | An entry left out; a field with neither `initial` nor `$initial`; an optional part with no `$isIncluded`; a group stated by its holder with no `fields`; a list with no `initial`; a list of fields given an item with no input. |
+| `sorus-form: <entry> states "<key>", which the group does not declare` | `sorus-form/unknown-part` | An entry, a self-stating group's `initial`, a group's `change`, or `reject`'s `reset` naming a part the group does not declare. |
+| `sorus-form: <entry> holds "<key>"; a <kind>'s entry takes ...` | `sorus-form/unknown-key` | A key an entry does not take (`$initial` on a group or a list, `fields` on a self-stating group), an option a declaration call does not take (`initial` among them), or a second argument to `Form.Class`. |
+| `sorus-form: <entry> holds both initial and $initial; a field starts from one` | `sorus-form/initial-derived` | Both start keys; also a value given to a field whose entry holds `$initial` by `reset`, a group's or list's record, or a self-stating group's `initial`. |
+| `sorus-form: <entry> gives <key> <value>; a $ key takes a computed value, ...` | `sorus-form/not-observable` | A `$` key given a function or a plain value. |
+| `sorus-form: <entry> holds $isIncluded, and the part is not declared optional; ...` | `sorus-form/is-included-not-optional` | `$isIncluded` on a part declared without `optional: true`. |
+| `sorus-form: an entry's $issues answered <value>; ...` | `sorus-form/issues-not-array` | An entry's `$issues`, or a `Form.checkEffect` run, answering anything but an array, thrown when the part's issues are read. |
+| `sorus-form: a Form.checkEffect was not placed as the $issues of its own field's entry; ...` | `sorus-form/check-effect-unplaced` | `Form.checkEffect` made after the field's state, placed under another field, or never placed. |
+| `sorus-form: <entry> holds normalize, and the part is a <kind>; only a field normalizes its input` | `sorus-form/normalize-not-field` | `normalize` in a group's or a list's entry. |
+| `sorus-form: insert got index <n>, outside a list of <length> items` | `sorus-form/index-out-of-range` | `insert`, `move`, or `swap` with an index outside the list. |
+| `sorus-form: remove got key <key>, which names no item of the list` | `sorus-form/unknown-item` | `remove` with a key no item holds. |
+| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues; `issues` holds each, with its path. |
+| `sorus-form: a submit is already running; $isSubmitting reads true until it ends` | `_tag` `FormSubmittingError` | A submit while `submit(run)` holds the form. It counts nothing. |
+| `sorus-form-react: useFormContext(<Class>) found no FormProvider above with a form of that class` | `sorus-form-react/no-form` | `useFormContext` with no provider of that class above it. |
+
 ## With Effect
 
 The calls are on [Schema-checked boxes](https://sorus.frondruntime.dev/docs/effect/boxes.md), [Classes](https://sorus.frondruntime.dev/docs/effect/classes.md), and [Programs](https://sorus.frondruntime.dev/docs/effect/programs.md).

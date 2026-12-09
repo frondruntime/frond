@@ -101,7 +101,7 @@ export const ledgerOf = (gates: Array<Gate> = []): Ledger =>
       name: "Ledger",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<{ page: Box<number> }>(),
-      params: (): Page => ({ page: 1 }),
+      params: Frond.Params((): Page => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(
@@ -360,7 +360,7 @@ export const readScenarios: ReadonlyArray<Scenario> = [
           name: "Profile",
           key: Frond.Key.singleton(),
           result: Frond.Result.type<string>(),
-          dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+          dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
         },
         {
           acquire: Frond.Acquire(

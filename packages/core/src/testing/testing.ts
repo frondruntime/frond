@@ -29,7 +29,7 @@ import type { RuntimeEvent } from "../event";
 import { makeScheduler, type Scheduler } from "../kernel/scheduler";
 import { type Definition, definitionKey, type NodeClass } from "../node";
 import type { NodeBase } from "../nodeBase";
-import type { Operation } from "../operation";
+import type { Operation, Shaped } from "../operation";
 import type { Report, Reporter } from "../report";
 import { type Handle, makeRuntime, nodeAtKey, type Runtime } from "../runtime/runtime";
 import type { Timeout } from "../timeout";
@@ -130,7 +130,7 @@ type Same<X, Y> =
 
 /** Each operation's input and output, without the views its body reads. */
 type OperationShapes<Ops> = {
-  readonly [Name in keyof Ops]: Ops[Name] extends Operation<
+  readonly [Name in keyof Ops]: Shaped<Ops[Name]> extends Operation<
     infer _A,
     infer Input,
     infer Output,
@@ -245,14 +245,10 @@ export const ready = <A, E, Ops, K, P, R>(
     key: original.key,
     // The runtime hands the acquire the key and params the original declared, typed as `K` and `P`.
     acquire: (ctx) => Effect.sync(() => make(ctx as unknown as ReadyContext<K, P>)),
-    // The fake's acquire fails with nothing, so nothing is left to classify.
-    acquireFailures: {},
     operations: original.operations,
     resultValidity: original.resultValidity,
     ...(original.params === undefined ? {} : { params: original.params }),
-    ...(original.refresh === undefined
-      ? {}
-      : { refresh: { body: () => Effect.void, failures: original.refresh.failures } }),
+    ...(original.refresh === undefined ? {} : { refresh: { body: () => Effect.void } }),
   };
   return { [replacementKey]: { node, definition: definition as Definition<unknown, unknown> } };
 };

@@ -55,7 +55,7 @@ class Booking extends Frond.Node(
     name: "Booking",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ booked: number }>(),
-    dependencies: () => ({ desk: Frond.Dependency.on(Desk) }),
+    dependencies: Frond.Dependencies(() => ({ desk: Frond.Dependency.on(Desk) })),
   },
   {
     acquire: Frond.Acquire(
@@ -123,10 +123,17 @@ const untilAttached = (client: TestClient, runtime: string, attached = true) =>
 const eventsOf = (answer: Answer) =>
   successOf(answer)["events"] as ReadonlyArray<{ readonly _tag: string; readonly seq: number }>;
 
-/** Waits until the hub holds at least `count` events of `runtime`. */
+/**
+ * Waits until the hub holds at least `count` events of `runtime`. A read can land before the
+ * hub has handled the attachment's Hello, so a runtime the hub has not heard of yet counts as
+ * holding no events.
+ */
 const untilEvents = (client: TestClient, runtime: string, count: number) =>
   eventually(
-    async () => eventsOf(await client.call("read_events", { runtime })),
+    async () => {
+      const answer = await client.call("read_events", { runtime });
+      return !answer.ok && failureOf(answer) === "RuntimeNotFound" ? [] : eventsOf(answer);
+    },
     (events) => events.length >= count
   );
 
@@ -693,7 +700,14 @@ describe("search_log", () => {
     );
     const all = await eventually(
       async () => recordsOf(await client.call("search_log", { runtime: "till" })),
-      (records) => records.some((record) => record.kind === "report") && records.length >= 4
+      // The failed acquire's close ends after the read answers, so its events can reach the hub
+      // after the log line: wait for every record this test makes before taking the snapshot.
+      (records) =>
+        records.some((record) => record.kind === "report") &&
+        records.some((record) => record.kind === "log") &&
+        records.some(
+          (record) => (record["event"] as { _tag?: unknown } | undefined)?._tag === "CloseEnded"
+        )
     );
     expect(all.map((record) => record.index)).toStrictEqual(all.map((_, at) => at + 1));
     expect(new Set(all.map((record) => record.kind))).toStrictEqual(

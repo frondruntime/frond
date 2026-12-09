@@ -62,7 +62,7 @@ const principles: ReadonlyArray<{ readonly title: string; readonly body: string 
   },
   {
     title: "A failure is a value.",
-    body: "A call fails with a typed error, and through `Frond.runEffect` it never rejects: it resolves to an `Outcome`. An operation lists its failures by tag, and a `Sensitive` value prints redacted. The cost: every call site reads an `Outcome`; throwing is opt-in, through `Outcome.getOrThrow`.",
+    body: "A call fails with a typed error, and through `Frond.runEffect` it never rejects: it resolves to an `Outcome`. An error's class says how its failure is reported, and a `Sensitive` value prints redacted. The cost: every call site reads an `Outcome`; throwing is opt-in, through `Outcome.getOrThrow`.",
   },
   {
     title: "Effect inside. React outside.",
@@ -461,14 +461,14 @@ const sectionHydration = { rootMargin: "200px" };
             <div class="fused-text">
               <h3>A failure says what happens next.</h3>
               <p>
-                A call never rejects: <code>Frond.runEffect</code> resolves it to an <code>Outcome</code>. An operation lists its
-                failures by tag: whether a retry can help, whether your tracker hears of it, and
+                A call never rejects: <code>Frond.runEffect</code> resolves it to an <code>Outcome</code>. A failure is
+                classified by its tag: whether a retry can help, whether your tracker hears of it, and
                 which fields may leave the process.
               </p>
               <a href={docsPath("failures/failures")} class="point-doclink">Failures</a>
             </div>
             <div class="code-block code-block-frond">
-              <div class="code-bar"><span>an operation's failures</span></div>
+              <div class="code-bar"><span>a failure classified where it is met</span></div>
               <div set:html={failuresHtml} />
             </div>
           </li>

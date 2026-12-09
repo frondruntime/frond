@@ -98,4 +98,4 @@ Open a file under `references/` when its condition holds.
 - `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
 - `frond-react`: a React component that reads nodes or calls their operations.
 
-`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs.
+`node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

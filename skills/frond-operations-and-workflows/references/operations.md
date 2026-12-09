@@ -100,6 +100,7 @@ export function sendFromHost(runtime: Frond.Runtime, text: string, signal: Abort
 - A call that fails, times out, is interrupted or superseded, or whose incarnation ends lands none of its `context.update` writes. The boxes stay as the call found them.
 - A `context.update` recipe runs when called and again as the stage lands, over the realm's values then. Keep it a function of its `read`: a value captured outside it is stale by landing.
 - A write through `Realm.update` outside `context.update` shows at once and stays after a failed call. Use it for progress a reader should see, and for UI state such as a draft, from a method of the node class.
+- A body names its own class in `context.self<Room>()`, because the call answers the body's own instance whatever class it names, and another class of the same shape compiles.
 - A node runs one call at a time across all its operations. Admission compares only calls of one operation name, so `send` never supersedes `join`.
 - Plain-data input is taken as a frozen copy and matched by its contents. Any other input, such as a `Blob` or a function, reaches the body as given and matches only the same object.
 
@@ -108,8 +109,8 @@ export function sendFromHost(runtime: Frond.Runtime, text: string, signal: Abort
 | Call | Answers |
 | --- | --- |
 | `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
-| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none), and takes `failures` ([Failures](https://frondruntime.dev/docs/failures/failures)). |
-| `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `node`, `update`, `publish` ([Live work](live.md)), and `validity` ([Validity](validity.md)). |
+| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none). |
+| `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `update`, `publish` ([Live work](live.md)), `validity` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
 | `context.update(recipe)` | Stages the writes `recipe(read, write)` makes and returns nothing. Another call adds to the same stage. |
 | `Admission` `"queue"` | A later call waits its turn. |
 | `Admission` `"reject"` | A later call is refused while a call of its name runs or waits. It answers `Interrupted` with reason `Rejected`. |

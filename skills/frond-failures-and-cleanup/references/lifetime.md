@@ -31,7 +31,7 @@ class Transport extends Frond.Node(
     name: "Transport",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<Socket>(),
-    dependencies: () => ({ session: Frond.Dependency.on(Session) }),
+    dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
   },
   {
     acquire: Frond.Acquire(
@@ -100,6 +100,9 @@ test("stop waits for the socket the acquire opened to close", () => {
 - A close past its `closeTimeout`, the runtime's or the acquire's own, reports a defect with
   `TimedOut` and counts as closed while its cleanup runs on unawaited. Give a node with a slow
   finalizer its own `closeTimeout`.
+- Once `runtime.stop` begins, a read, call, or refresh through a handle answers `Interrupted` with
+  `Stopped`. Once `runtime.stop` answers, Frond writes nothing more to the realm, so the host may dispose the
+  realm then.
 
 ## Answers
 

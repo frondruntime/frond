@@ -55,7 +55,7 @@ export const contracts = () => {
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<number>(),
-      params: () => ({ page: 1 }),
+      params: Frond.Params(() => ({ page: 1 })),
     },
     {
       acquire: Frond.Acquire(

@@ -463,7 +463,7 @@ const ordersOf = (log: Array<string>, gates: Array<Deferred.Deferred<void>> = []
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<{ items: Box<string> }>(),
-      params: (): Page => ({ page: 1, filter: "all" }),
+      params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
     },
     {
       acquire: Frond.Acquire(
@@ -600,7 +600,7 @@ describe("useNode with params", () => {
         name: "Report",
         key: Frond.Key.structure<{ readonly shopId: string }>(),
         result: Frond.Result.type<string>(),
-        params: () => ({ range: { from: 0, to: 10 } }),
+        params: Frond.Params(() => ({ range: { from: 0, to: 10 } })),
       },
       {
         acquire: Frond.Acquire(
@@ -808,7 +808,7 @@ describe("useNode with params", () => {
         name: "Theme",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ mode: Box<string> }>(),
-        params: () => ({ mode: "light" }),
+        params: Frond.Params(() => ({ mode: "light" })),
       },
       {
         acquire: Frond.Acquire(
@@ -879,7 +879,7 @@ export const contracts = () => {
       name: "Keyless",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<number>(),
-      params: (): Page => ({ page: 1, filter: "all" }),
+      params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
     },
     {
       acquire: Frond.Acquire(

@@ -1,12 +1,13 @@
 // Printed by docs/public/failures/failures.md.
 import { Frond } from "@frondruntime/core";
-import { Data, Effect } from "effect";
+import { Effect } from "effect";
 
 // #region outbox
-class Undelivered extends Data.TaggedError("Undelivered")<{
+// The class classifies its failure: a send may succeed later, and the app expects it.
+class Undelivered extends Frond.Failure.Tagged("Undelivered")<{
   readonly roomId: string;
   readonly detail: string;
-}> {}
+}>({ recovery: "retry", report: "expected", fields: ["roomId"] }) {}
 
 class Outbox extends Frond.Node(
   {
@@ -23,14 +24,7 @@ class Outbox extends Frond.Node(
             new Undelivered({ roomId: context.key.roomId, detail: "socket closed" })
           );
         },
-        {
-          admission: "queue",
-          timeout: "5 seconds",
-          failures: {
-            Undelivered: { recovery: "retry", report: "expected", fields: ["roomId"] },
-            default: { recovery: "none", report: "report" },
-          },
-        }
+        { admission: "queue", timeout: "5 seconds" }
       ),
     },
   }

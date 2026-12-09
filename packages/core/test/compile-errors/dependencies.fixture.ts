@@ -37,7 +37,9 @@ export class Undeclared extends Frond.Node(
     name: "Undeclared",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({ room: Frond.Dependency.on(Room, { roomId: "general" }) }),
+    dependencies: Frond.Dependencies(() => ({
+      room: Frond.Dependency.on(Room, { roomId: "general" }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -55,10 +57,10 @@ export class Misspelled extends Frond.Node(
     name: "Misspelled",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       room: Frond.Dependency.on(Room, { roomId: "general" }),
-    }),
+    })),
   },
   {
     acquire: Frond.Acquire(
@@ -76,7 +78,7 @@ export class Bare extends Frond.Node(
     name: "Bare",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<string>(),
-    dependencies: () => ({ transport: Transport }),
+    dependencies: Frond.Dependencies(() => ({ transport: Transport })),
   },
   {
     acquire: Frond.Acquire(

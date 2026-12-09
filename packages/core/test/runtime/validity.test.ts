@@ -457,7 +457,7 @@ describe("a manual node", () => {
             name: "Basket",
             key: Frond.Key.singleton(),
             result: Frond.Result.type<string>(),
-            dependencies: () => ({ counter: Frond.Dependency.on(Counter) }),
+            dependencies: Frond.Dependencies(() => ({ counter: Frond.Dependency.on(Counter) })),
           },
           {
             acquire: Frond.Acquire(

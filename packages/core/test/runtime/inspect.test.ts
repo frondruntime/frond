@@ -38,7 +38,7 @@ class Session extends Frond.Node(
     name: "Session",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ url: string }>(),
-    dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
   },
   {
     acquire: Frond.Acquire(
@@ -232,7 +232,7 @@ describe("runtime.inspect", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ page: number }>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -317,7 +317,7 @@ describe("runtime.inspect", () => {
         name: "Ledger",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -440,10 +440,10 @@ describe("runtime.inspect", () => {
         name: "Counted",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => {
+        dependencies: Frond.Dependencies(() => {
           declared += 1;
           return { transport: Frond.Dependency.on(Transport) };
-        },
+        }),
       },
       {
         acquire: Frond.Acquire(

@@ -13,6 +13,11 @@ while writing code.
 The same rules, split by task, install as agent skills with
 `npx skills add frondruntime/frond`.
 
+Every `@frondruntime` package, Sorus's too, ships its TypeScript source.
+Where these rules and the docs leave a question open, read it at
+`node_modules/@frondruntime/<package>/src`, whose comments give the reason
+for each choice.
+
 ## Where each call lives
 
 Every call is a member of `Frond`, a field of a handle, a runtime, or the
@@ -25,8 +30,8 @@ devtools or the hub; there is no other entry. Pages are under
 | `Frond.Node` | the base of a node class, `Frond.Node(declaration, behavior)`: `name`, `key`, `result`, `dependencies`, `params`, `resultValidity`, then `acquire`, `operations`, `refresh`, `live` | `nodes/nodes` |
 | `Frond.Result`, `Frond.Acquire`, `Frond.Operation`, `Frond.Refresh`, `Frond.Live` | `Frond.Result.type`, and each body's declaration, its body first and its options after | `nodes/nodes` |
 | `Frond.Key` | `Frond.Key.singleton`, `Frond.Key.structure`, `Frond.Key.none` | `nodes/nodes` |
-| `Frond.Dependency` | `Frond.Dependency.on` | `nodes/dependencies` |
-| `Frond.Params` | `Frond.Params.keep` | `nodes/refresh` |
+| `Frond.Dependency`, `Frond.Dependencies` | `Frond.Dependency.on`, `Frond.Dependencies` | `nodes/dependencies` |
+| `Frond.Params` | `Frond.Params`, `Frond.Params.keep` | `nodes/refresh` |
 | `Frond.Runtime` | `Frond.Runtime.start` | `failures/lifetime` |
 | `Frond.Channel` | `Frond.Channel.define` | `work/live` |
 | `Frond.Workflow` | `Frond.Workflow.define` | `work/workflows` |
@@ -35,12 +40,13 @@ devtools or the hub; there is no other entry. Pages are under
 | `Frond.Sensitive` | `Frond.Sensitive.seal`, `Frond.Sensitive.unseal`, `Frond.Sensitive.wipe`, `Frond.Sensitive.isSealed` | `tools/observability` |
 | Functions | `Frond.runEffect`, `Frond.fromPromise`, `Frond.timeout`, `Frond.metaOf` | `work/operations`, `nodes/nodes`, `failures/failures` |
 | Failures | `Frond.TimedOut`, `Frond.PromiseError`, `Frond.DependencyFailed`, `Frond.DependencyCycle` | `reference/errors` |
+| `Frond.Failure` | `Frond.Failure.Tagged`, `Frond.Failure.SchemaTagged`, `Frond.Failure.classify`, `Frond.Failure.classification` | `failures/failures` |
 
 | Handed out | Calls | Page |
 | --- | --- | --- |
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
 | `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
-| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.node` | `work/operations`, `work/live` |
+| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
 | `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `usePublish` | `react/react` |
 | `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
 | `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
@@ -55,7 +61,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
 | Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
 | Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
-| Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `failures`, `Frond.timeout` | `frond-failures-and-cleanup` |
+| Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
@@ -130,7 +136,9 @@ devtools or the hub; there is no other entry. Pages are under
    - A write through `Realm.update` outside `context.update` shows at once
      and stays after a failed call. Use it for progress a reader should
      see, and for UI state such as a draft, from a method of the node
-     class.
+     class. A body reaches the instance as `context.self<Room>()`.
+   - Never give a node class a member that answers an Effect or a promise:
+     a consumer would run it outside the lane, with no timeout or scope.
    - Plain-data input is taken as a frozen copy and matched by its
      contents. Any other input, such as a `Blob` or a function, matches
      only the same object.
@@ -172,8 +180,8 @@ devtools or the hub; there is no other entry. Pages are under
     - Retry transient failures inside the acquire with `Effect.retry`, so
       the node fails only when the retries do. The acquire's timeout bounds
       all attempts together.
-    - `failures` maps a failure tag to `recovery` and `report`; a tag with
-      no entry takes `default`. A defect always reports.
+    - An app's error extends `Frond.Failure.Tagged`, whose class names
+      its `recovery` and `report`. A defect always reports.
 12. **What an acquire opens closes with its incarnation.**
     - A resource added to the acquire's scope closes on an evict or
       `runtime.stop`. Release one opened outside that scope by hand.

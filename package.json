@@ -13,7 +13,7 @@
     "format": "bunx biome format . --write",
     "lint": "bunx biome check .",
     "test": "bun --conditions=source test ./packages/core/test ./packages/devtools/test ./packages/hub/test ./scripts/skills && cd packages/react && bun --conditions=source test ./test && cd ../../apps/playground && bun --conditions=source test ./test",
-    "typecheck": "bunx tsc -p packages/core/tsconfig.json --noEmit && bunx tsc -p packages/core/tsconfig.tests.json --noEmit && bunx tsc -p packages/core/tsconfig.host-meta.json --noEmit && bunx tsc -p packages/react/tsconfig.json --noEmit && bunx tsc -p packages/react/tsconfig.tests.json --noEmit && bunx tsc -p packages/devtools/tsconfig.json --noEmit && bunx tsc -p packages/devtools/tsconfig.tests.json --noEmit && bunx tsc -p packages/hub/tsconfig.json --noEmit && bunx tsc -p packages/hub/tsconfig.tests.json --noEmit && bunx tsc -p scripts/tsconfig.json && bunx tsc -p apps/playground/tsconfig.json",
+    "typecheck": "bunx effect-tsgo tsc -p packages/core/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/core/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/core/tsconfig.host-meta.json --noEmit && bunx effect-tsgo tsc -p packages/react/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/react/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/devtools/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/devtools/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/hub/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/hub/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p scripts/tsconfig.json && bunx effect-tsgo tsc -p apps/playground/tsconfig.json",
     "verify:pack": "bun scripts/pack.ts",
     "skills": "bun scripts/skills/build.ts",
     "site": "bun run --cwd apps/site dev",
@@ -21,9 +21,9 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.8",
-    "@effect/language-service": "0.80.0",
+    "@effect/tsgo": "0.76.0",
     "@types/bun": "1.3.14",
     "effect": "4.1.2",
-    "typescript": "6.0.3"
+    "typescript": "7.0.2"
   }
 }

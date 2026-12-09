@@ -30,7 +30,7 @@ const ordersOf = (log: Array<string>, gates: Array<Deferred.Deferred<void>> = []
       name: "Orders",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<{ items: Box<string> }>(),
-      params: (): Page => ({ page: 1, filter: "all" }),
+      params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
     },
     {
       acquire: Frond.Acquire(
@@ -67,7 +67,7 @@ describe("what a refresh body adds to its scope", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        params: (): Page => ({ page: 1, filter: "all" }),
+        params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
       },
       {
         acquire: Frond.Acquire(
@@ -162,7 +162,7 @@ describe("a refresh on a node with no incarnation", () => {
         name: "Slow",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: (): Page => ({ page: 1, filter: "all" }),
+        params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
       },
       {
         acquire: Frond.Acquire(
@@ -205,7 +205,7 @@ describe("a refresh on a node with no incarnation", () => {
         name: "Fragile",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: (): Page => ({ page: 1, filter: "all" }),
+        params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
       },
       {
         acquire: Frond.Acquire(
@@ -351,7 +351,7 @@ describe("a refresh on a Ready node", () => {
         name: "Stock",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ items: Box<number> }>(),
-        params: (): { readonly page: number } => ({ page: 1 }),
+        params: Frond.Params((): { readonly page: number } => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -433,7 +433,7 @@ const stockOf = (gates: Array<Deferred.Deferred<void>> = []) =>
       name: "Stock",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<{ items: Box<string> }>(),
-      params: (): Page => ({ page: 1, filter: "all" }),
+      params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
     },
     {
       acquire: Frond.Acquire(
@@ -538,7 +538,7 @@ describe("a refresh body's writes", () => {
         name: "Cart",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<{ count: Box<number>; locked: Box<boolean> }>(),
-        params: (): { readonly page: number } => ({ page: 1 }),
+        params: Frond.Params((): { readonly page: number } => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -629,7 +629,7 @@ describe("a refresh on a Failed node", () => {
         name: "Broken",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -690,8 +690,8 @@ describe("a refresh on a Failed node", () => {
         name: "Orders",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        params: () => ({ page: 1 }),
-        dependencies: () => ({ transport: Frond.Dependency.on(Transport) }),
+        params: Frond.Params(() => ({ page: 1 })),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
       },
       {
         acquire: Frond.Acquire(
@@ -729,7 +729,7 @@ describe("a refresh that does not reach a body", () => {
         name: "Broken",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<never>(),
-        params: () => ({ page: 1 }),
+        params: Frond.Params(() => ({ page: 1 })),
       },
       {
         acquire: Frond.Acquire(
@@ -855,7 +855,7 @@ describe("a node's params", () => {
         name: "Desk",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        params: () => ({ seats: 2 }),
+        params: Frond.Params(() => ({ seats: 2 })),
       },
       {
         acquire: Frond.Acquire(
@@ -901,7 +901,7 @@ describe("a node's params", () => {
         name: "Dated",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<unknown>(),
-        params: () => ({ day: new Date(0) }),
+        params: Frond.Params(() => ({ day: new Date(0) })),
       },
       {
         acquire: Frond.Acquire(
@@ -1033,7 +1033,7 @@ describe("the node factory", () => {
           name: "Stuck",
           key: Frond.Key.singleton(),
           result: Frond.Result.type<number>(),
-          params: () => ({ page: 1 }),
+          params: Frond.Params(() => ({ page: 1 })),
         },
         {
           acquire: Frond.Acquire(
@@ -1093,7 +1093,9 @@ describe("a dependency's refresh", () => {
         name: "Board",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<string>(),
-        dependencies: () => ({ orders: Frond.Dependency.on(Orders, { shopId: "a" }) }),
+        dependencies: Frond.Dependencies(() => ({
+          orders: Frond.Dependency.on(Orders, { shopId: "a" }),
+        })),
       },
       {
         acquire: Frond.Acquire(
@@ -1168,7 +1170,7 @@ describe("a dependency's refresh", () => {
         name: "Dial",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        dependencies: () => ({ clock: Frond.Dependency.on(Clock) }),
+        dependencies: Frond.Dependencies(() => ({ clock: Frond.Dependency.on(Clock) })),
       },
       {
         acquire: Frond.Acquire(
@@ -1212,7 +1214,9 @@ export const contracts = () => {
       name: "Listing",
       key: Frond.Key.structure<{ readonly shopId: string }>(),
       result: Frond.Result.type<{ items: Box<string> }>(),
-      params: (key: { readonly shopId: string }): Page => ({ page: 1, filter: key.shopId }),
+      params: Frond.Params(
+        (key: { readonly shopId: string }): Page => ({ page: 1, filter: key.shopId })
+      ),
     },
     {
       acquire: Frond.Acquire(
@@ -1290,7 +1294,7 @@ export const contracts = () => {
       name: "DatedParams",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: () => ({ since: new Date(0) }),
+      params: Frond.Params(() => ({ since: new Date(0) })),
     },
     {
       acquire: Frond.Acquire(
@@ -1314,7 +1318,7 @@ export const contracts = () => {
       name: "NumberParams",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: (): number => 1,
+      params: Frond.Params((): number => 1),
     },
     {
       acquire: Frond.Acquire(
@@ -1337,7 +1341,7 @@ export const contracts = () => {
       name: "ListParams",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: (): ReadonlyArray<string> => [],
+      params: Frond.Params((): ReadonlyArray<string> => []),
     },
     {
       acquire: Frond.Acquire(
@@ -1360,7 +1364,7 @@ export const contracts = () => {
       name: "MaybeParams",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: (): { readonly page: number } | null => null,
+      params: Frond.Params((): { readonly page: number } | null => null),
     },
     {
       acquire: Frond.Acquire(
@@ -1385,7 +1389,7 @@ export const contracts = () => {
       name: "ParsedParams",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: () => JSON.parse(stored),
+      params: Frond.Params(() => JSON.parse(stored)),
     },
     {
       acquire: Frond.Acquire(
@@ -1408,7 +1412,7 @@ export const contracts = () => {
       name: "ParsedFilter",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      params: () => ({ filter: JSON.parse(stored) }),
+      params: Frond.Params(() => ({ filter: JSON.parse(stored) })),
     },
     {
       acquire: Frond.Acquire(
@@ -1464,10 +1468,10 @@ export const contracts = () => {
       name: "Board",
       key: Frond.Key.singleton(),
       result: Frond.Result.type<unknown>(),
-      dependencies: () => ({
+      dependencies: Frond.Dependencies(() => ({
         listing: Frond.Dependency.on(Listing, { shopId: "a" }),
         fixed: Frond.Dependency.on(Fixed),
-      }),
+      })),
     },
     {
       acquire: Frond.Acquire(

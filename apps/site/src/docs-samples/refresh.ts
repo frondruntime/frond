@@ -18,7 +18,7 @@ class Directory extends Frond.Node(
     name: "Directory",
     key: Frond.Key.singleton(),
     result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
-    params: () => ({ filter: "all" }),
+    params: Frond.Params(() => ({ filter: "all" })),
   },
   {
     acquire: Frond.Acquire(

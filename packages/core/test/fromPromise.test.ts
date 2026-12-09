@@ -66,7 +66,7 @@ describe("Frond.fromPromise", () => {
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
   });
 
-  test("an operation's failures entry is keyed by the tag, and the report walks the rejection as a cause", async () => {
+  test("a wrap's entry is keyed by the tag, and the report walks the rejection as a cause", async () => {
     class Profile extends Frond.Node(
       {
         name: "Profile",
@@ -83,15 +83,12 @@ describe("Frond.fromPromise", () => {
         operations: {
           save: Frond.Operation(
             function* () {
-              return yield* Frond.fromPromise("SaveProfile", () =>
-                Promise.reject(new Error("offline"))
+              return yield* Frond.Failure.classify(
+                Frond.fromPromise("SaveProfile", () => Promise.reject(new Error("offline"))),
+                { SaveProfile: { recovery: "retry", report: "report" } }
               );
             },
-            {
-              timeout: "unbounded",
-              admission: "queue",
-              failures: { SaveProfile: { recovery: "retry", report: "report" } },
-            }
+            { timeout: "unbounded", admission: "queue" }
           ),
         },
       }

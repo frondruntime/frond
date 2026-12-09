@@ -29,10 +29,10 @@ export class Room extends Frond.Node(
       $joined: Box<boolean>;
       $draft: Box<string>;
     }>(),
-    dependencies: () => ({
+    dependencies: Frond.Dependencies(() => ({
       transport: Frond.Dependency.on(Transport),
       session: Frond.Dependency.on(Session),
-    }),
+    })),
     // The app marks a room stale when it comes back to it, and a refresh loads its history again.
     resultValidity: { policy: "manual" },
   },

@@ -1,9 +1,12 @@
 // How a runtime builds its reports: once per occurrence, where the work that met the failure or
-// defect ended, classified by the body's `failures` entry for the failure's tag, else its
-// `default`, else `{ recovery: "unknown", report: "report" }`. A defect is always `report`, with
-// an unknown recovery. A `silent` failure builds nothing, and is marked so work that meets it again
-// builds nothing either. Each report is handed to the runtime's reporters once, when it is built:
-// a `report`-class one to every reporter, an `expected` one only to those that ask for it.
+// defect ended. A failure is classified by the entry for its tag of the `Frond.Failure.classify`
+// wraps it passed, the outer one winning, else its class's own classification, else the wraps'
+// `default`, else `{ recovery: "unknown", report: "report" }`. A classification that throws reads
+// as none and is logged, since a report must never fail the work it reports. A defect is always
+// `report`, with an unknown recovery. A `silent` failure builds nothing, and is marked so work
+// that meets it again builds nothing either. Each report is handed to the runtime's reporters
+// once, when it is built: a `report`-class one to every reporter, an `expected` one only to those
+// that ask for it.
 //
 // The sources are an acquire, a call and a refresh, answered to their readers and callers; a live
 // body's defect and a finalizer's, which no call answers; and a workflow program and its recover.
@@ -13,8 +16,9 @@
 // under the `DependencyFailed` it makes), work that ends with a call's answer, and a recover that
 // ends with what its program ended with.
 import { Cause, type Clock, Exit, type Tracer } from "effect";
+import { type ClassificationOf, classification } from "../failure";
+import { type LabelShape, labelOf } from "../failureLabel";
 import type { Exit as JobExit } from "../kernel/cell";
-import type { DefaultEntry, FailureEntry, FailureMap } from "../operation";
 import { fileAlso, fileFor, isFiled, type Report, type WorkKind } from "../report";
 import { causeChainOf, tagOf } from "../reportCause";
 import { asFault, type Fault, type ReadError } from "./answer";
@@ -28,8 +32,6 @@ export interface Occurrence {
   /** A live body's run. */
   readonly run: number | null;
   readonly incarnation: number;
-  /** The body's `failures` map; none for work that declares none, such as an acquire. */
-  readonly failures: FailureMap | undefined;
   /** The span the work ran in, if the runtime opened one. */
   readonly span: Tracer.AnySpan | undefined;
 }
@@ -75,13 +77,59 @@ export interface WorkflowReports {
 /** The workflow reports of a runtime that files none. */
 export const noWorkflowReports: WorkflowReports = { ended: () => undefined };
 
-const unclassified: DefaultEntry = { recovery: "unknown", report: "report" };
+type Entry = ClassificationOf<string>;
 
+const unclassified: Entry = { recovery: "unknown", report: "report" };
+
+// Whether `value` reads as a classification; an author's method may answer anything.
+const isEntry = (value: unknown): value is Entry =>
+  typeof value === "object" &&
+  value !== null &&
+  "recovery" in value &&
+  typeof value.recovery === "string" &&
+  "report" in value &&
+  typeof value.report === "string";
+
+/**
+ * The classification `failure`'s class gives it, if it has one. A method that throws is handed to
+ * `threw`, and reads as none.
+ */
+const ownEntryOf = (failure: unknown, threw: (error: unknown) => void): Entry | undefined => {
+  try {
+    if (typeof failure !== "object" || failure === null || !(classification in failure)) {
+      return undefined;
+    }
+    const method: unknown = (failure as { readonly [classification]: unknown })[classification];
+    if (typeof method !== "function") {
+      return undefined;
+    }
+    const entry: unknown = method.call(failure);
+    return isEntry(entry) ? entry : undefined;
+  } catch (error) {
+    threw(error);
+    return undefined;
+  }
+};
+
+/** A failure's classification: the label's entry for its tag, its class's, the label's default. */
 const entryFor = (
-  failures: FailureMap | undefined,
-  tag: string | undefined
-): FailureEntry<string> | DefaultEntry =>
-  (tag === undefined ? undefined : failures?.[tag]) ?? failures?.["default"] ?? unclassified;
+  failure: unknown,
+  tag: string | undefined,
+  label: LabelShape | undefined,
+  threw: (error: unknown) => void
+): Entry =>
+  (tag === undefined ? undefined : label?.[tag]) ??
+  ownEntryOf(failure, threw) ??
+  label?.["default"] ??
+  unclassified;
+
+// The fields `entry` lists, kept only if they are strings.
+const listedIn = (entry: Entry | undefined): ReadonlyArray<string> | undefined => {
+  const fields: unknown = entry?.fields;
+  return Array.isArray(fields) ? fields.filter((field) => typeof field === "string") : undefined;
+};
+
+const ignore = (): void => undefined;
 
 /** Where a report places its occurrence, beside its fault. */
 interface Place {
@@ -91,7 +139,6 @@ interface Place {
   readonly job: number | null;
   readonly call: string | null;
   readonly run: number | null;
-  readonly failures: FailureMap | undefined;
   readonly span: Tracer.AnySpan | undefined;
 }
 
@@ -114,24 +161,40 @@ const readTag = (failure: unknown): string | undefined => {
 export const makeReports = (
   runtime: string,
   clock: Clock.Clock,
-  deliver: (report: Report) => void
+  deliver: (report: Report) => void,
+  /** Hears a failure's classification that threw, which the report reads as none. */
+  threw: (error: unknown) => void
 ) => {
   let made = 0;
 
-  // The report of `fault`, or `"silent"` for a failure its entry silences.
-  const build = (fault: Fault, place: Place): Report | "silent" => {
+  // The report of `fault`, or `"silent"` for a failure its entry silences. `cause` is the one the
+  // work ended with, which holds the label of any wrap the failure passed.
+  const build = (
+    fault: Fault,
+    place: Place,
+    cause: Cause.Cause<unknown> | undefined
+  ): Report | "silent" => {
     const failed = fault._tag === "Failed";
     const tag = failed ? readTag(fault.failure) : undefined;
-    const entry: FailureEntry<string> | DefaultEntry = failed
-      ? entryFor(place.failures, tag)
-      : unclassified;
+    const label = failed && cause !== undefined ? labelOf(cause, fault.failure) : undefined;
+    const entry = failed ? entryFor(fault.failure, tag, label, threw) : unclassified;
     if (entry.report === "silent") {
       return "silent";
     }
     const code = failed ? (tag ?? "frond/failure") : "frond/defect";
+    // The head lists what its entry lists; a value it carries lists what the label or its own
+    // class gives its tag, and none when its classification throws, which only the head logs.
     const chain = failed
-      ? causeChainOf(fault.failure, place.failures)
-      : causeChainOf(fault.defect, undefined);
+      ? causeChainOf(fault.failure, (value, isHead) => {
+          if (isHead) {
+            return listedIn(entry);
+          }
+          const valueTag = readTag(value);
+          return listedIn(
+            (valueTag === undefined ? undefined : label?.[valueTag]) ?? ownEntryOf(value, ignore)
+          );
+        })
+      : causeChainOf(fault.defect, () => undefined);
     made += 1;
     const { span } = place;
     const report: Report = {
@@ -182,7 +245,6 @@ export const makeReports = (
         job: occurrence.job,
         call: occurrence.call,
         run: occurrence.run,
-        failures: occurrence.failures,
         span: occurrence.span,
       };
     }
@@ -204,14 +266,18 @@ export const makeReports = (
         fileAlso(exit, met);
         return;
       }
-      const report = build(fault, this.#placed(occurrence));
+      const report = build(
+        fault,
+        this.#placed(occurrence),
+        Exit.isFailure(exit) ? exit.cause : undefined
+      );
       fileFor(fault, report);
       // The exit was made for this occurrence, and every caller's fault is made from it.
       fileFor(exit, report);
     }
 
     died(defect: unknown, occurrence: Occurrence): void {
-      build({ _tag: "Defect", defect }, this.#placed(occurrence));
+      build({ _tag: "Defect", defect }, this.#placed(occurrence), undefined);
     }
 
     interrupted(exit: Exit.Exit<unknown, unknown>): void {
@@ -222,7 +288,8 @@ export const makeReports = (
       interruptedAt.delete(exit);
       const report = build(
         { _tag: "Defect", defect: Cause.squash(exit.cause) },
-        this.#placed(occurrence)
+        this.#placed(occurrence),
+        undefined
       );
       fileFor(exit, report);
     }
@@ -256,16 +323,19 @@ export const makeReports = (
       if (fault === undefined) {
         return;
       }
-      const report = build(fault, {
-        node: null,
-        workflow: { name: workflow, run },
-        kind,
-        job: null,
-        call: null,
-        run: null,
-        failures: undefined,
-        span,
-      });
+      const report = build(
+        fault,
+        {
+          node: null,
+          workflow: { name: workflow, run },
+          kind,
+          job: null,
+          call: null,
+          run: null,
+          span,
+        },
+        exit.cause
+      );
       fileFor(exit, report);
     },
   };
