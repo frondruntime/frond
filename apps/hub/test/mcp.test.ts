@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Args, createRuntime } from "@frondruntime/core";
-import type { AttachmentInfo, EncodedEventRecord, HubCommand } from "@frondruntime/devtools";
-import { HUB_PROTOCOL_VERSION } from "@frondruntime/devtools";
-import { Effect, Queue } from "effect";
+import type { AttachmentInfo, HubCommand } from "@frondruntime/devtools";
+import { EncodedEventRecord, HUB_PROTOCOL_VERSION } from "@frondruntime/devtools";
+import { Effect, Queue, Schema } from "effect";
+import { McpSchema } from "effect/ai";
 import {
   clampLimit,
   coverageOf,
+  EventPage,
   eventReadOptions,
   page,
   type Row,
@@ -486,6 +488,26 @@ describe("page", () => {
     expect(read({ channel: "app.analytics", name: "checkout_started" }).length).toBe(1);
     // And the limit still goes through the clamp on the way.
     expect(read({ limit: 10_000 }).length).toBe(3);
+  });
+
+  /**
+   * A work with no parent crosses the attach socket as `parentWorkId: null` and
+   * decodes back as a key holding `undefined`, which a JSON tool result cannot carry.
+   */
+  test("a record from a root work encodes as an MCP tool result", async () => {
+    const hub = await harness();
+    const app = await hub.attach("app");
+    const fromWire = Schema.decodeUnknownSync(Schema.toCodecJson(EncodedEventRecord))({
+      ...record(),
+      parentWorkId: null,
+    });
+
+    await hub.ingest(app, [fromWire]);
+
+    const [view, ring] = only(hub);
+    const structuredContent = Schema.encodeSync(EventPage)(page(view, ring, { limit: 50 }));
+
+    expect(() => new McpSchema.CallToolResult({ content: [], structuredContent })).not.toThrow();
   });
 
   /**
