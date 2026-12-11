@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/frondruntime/frond/compare/core-v0.7.0...core-v0.7.1) (2026-12-11)
+
+
+### Miscellaneous Chores
+
+* **core:** Synchronize frondruntime versions
+
 ## [0.7.0](https://github.com/frondruntime/frond/compare/core-v0.6.1...core-v0.7.0) (2026-11-25)
 
 

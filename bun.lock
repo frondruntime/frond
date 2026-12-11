@@ -1,5 +1,6 @@
 {
   "lockfileVersion": 1,
+  "configVersion": 0,
   "workspaces": {
     "": {
       "name": "@frondruntime/monorepo",
@@ -22,16 +23,16 @@
     },
     "apps/hub": {
       "name": "@frondruntime/hub",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "bin": {
         "frond-hub": "./src/cli.tsx",
       },
       "dependencies": {
         "@effect/platform-bun": "4.0.5",
         "@effect/platform-node-shared": "4.0.5",
-        "@frondruntime/core": "0.5.0",
-        "@frondruntime/devtools": "0.5.0",
-        "@frondruntime/react": "0.5.0",
+        "@frondruntime/core": "0.7.1",
+        "@frondruntime/devtools": "0.7.1",
+        "@frondruntime/react": "0.7.1",
         "@pppp606/ink-chart": "0.2.7",
         "effect": "4.0.5",
         "ink": "7.1.1",
@@ -47,7 +48,7 @@
     },
     "packages/core": {
       "name": "@frondruntime/core",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "devDependencies": {
         "effect": "4.0.5",
         "mobx": "6.15.3",
@@ -59,7 +60,7 @@
     },
     "packages/devtools": {
       "name": "@frondruntime/devtools",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "devDependencies": {
         "@frondruntime/core": "workspace:*",
         "@types/bun": "1.3.14",
@@ -67,13 +68,13 @@
         "effect": "4.0.5",
       },
       "peerDependencies": {
-        "@frondruntime/core": "0.7.0",
+        "@frondruntime/core": "0.7.1",
         "effect": "^4.0.0",
       },
     },
     "packages/react": {
       "name": "@frondruntime/react",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "devDependencies": {
         "@frondruntime/core": "workspace:*",
         "@testing-library/react": "16.3.2",
@@ -81,7 +82,7 @@
         "global-jsdom": "29.0.0",
       },
       "peerDependencies": {
-        "@frondruntime/core": "0.7.0",
+        "@frondruntime/core": "0.7.1",
         "effect": "^4.0.0",
         "mobx": ">=6 <7",
         "mobx-react-lite": ">=4 <5",

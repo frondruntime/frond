@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.1](https://github.com/frondruntime/frond/compare/hub-v0.7.0...hub-v0.7.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **hub:** let frond_read_events answer pages that hold a root work's record ([#43](https://github.com/frondruntime/frond/issues/43)) ([267dda6](https://github.com/frondruntime/frond/commit/267dda630ce581edf2beddbe8f7528d8810ea069))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @frondruntime/core bumped from 0.7.0 to 0.7.1
+    * @frondruntime/devtools bumped from 0.7.0 to 0.7.1
+    * @frondruntime/react bumped from 0.7.0 to 0.7.1
+
 ## [0.7.0](https://github.com/frondruntime/frond/compare/hub-v0.6.1...hub-v0.7.0) (2026-11-25)
 
 
