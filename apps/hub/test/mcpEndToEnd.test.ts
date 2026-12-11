@@ -32,7 +32,11 @@ class Counter extends Frond.NodeBase<Spec> {
 
 interface ToolAnswer {
   readonly isError?: boolean;
-  readonly structuredContent?: { readonly records?: ReadonlyArray<{ readonly workId: number }> };
+  readonly structuredContent?: {
+    readonly records?: ReadonlyArray<{ readonly workId: number }>;
+    readonly nodes?: ReadonlyArray<{ readonly nodeId: string }>;
+    readonly runtimes?: ReadonlyArray<{ readonly name: string }>;
+  };
 }
 
 /**
@@ -110,9 +114,23 @@ test("every tool answers an attached app over MCP", async () => {
 
   expect(events.isError).toBe(false);
 
-  const workId = events.structuredContent?.records?.[0]?.workId ?? -1;
+  const first = events.structuredContent?.records?.[0];
 
-  expect((await tool("frond_read_work", { workId })).isError).toBe(false);
-  expect((await tool("frond_read_state", {})).isError).toBe(false);
-  expect((await tool("frond_list_runtimes", {})).isError).toBe(false);
+  expect(first).toBeDefined();
+
+  const work = await tool("frond_read_work", { workId: first?.workId });
+  const state = await tool("frond_read_state", {});
+  const runtimes = await tool("frond_list_runtimes", {});
+
+  expect(work.isError).toBe(false);
+  expect(work.structuredContent?.records?.length).toBeGreaterThan(0);
+  expect(work.structuredContent?.records?.every((record) => record.workId === first?.workId)).toBe(
+    true
+  );
+  expect(state.isError).toBe(false);
+  expect(state.structuredContent?.nodes?.some((node) => node.nodeId.startsWith("hub-test/"))).toBe(
+    true
+  );
+  expect(runtimes.isError).toBe(false);
+  expect(runtimes.structuredContent?.runtimes?.map((runtime) => runtime.name)).toEqual(["app"]);
 });
