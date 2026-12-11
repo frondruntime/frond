@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.1](https://github.com/frondruntime/frond/compare/devtools-v0.7.0...devtools-v0.7.1) (2026-12-11)
+
+
+### Miscellaneous Chores
+
+* **devtools:** Synchronize frondruntime versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @frondruntime/core bumped from 0.7.0 to 0.7.1
+
 ## [0.7.0](https://github.com/frondruntime/frond/compare/devtools-v0.6.1...devtools-v0.7.0) (2026-11-25)
 
 
