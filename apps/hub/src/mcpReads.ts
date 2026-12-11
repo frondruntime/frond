@@ -300,11 +300,25 @@ export function page(
 
   return {
     attachmentId: view.attachmentId,
-    records: window.records,
+    records: window.records.map(withoutEmptyParent),
     ...(last === undefined ? {} : { nextSince: last.sequence }),
     hasMore: window.hasMore,
     coverage: coverageOf(view, ring),
   };
+}
+
+/**
+ * A root work's record arrives with `parentWorkId` present and `undefined`, because the
+ * socket carries it as `null`. MCP's `structuredContent` is JSON and refuses `undefined`.
+ */
+function withoutEmptyParent(record: EncodedEventRecord): EncodedEventRecord {
+  if (record.parentWorkId !== undefined) {
+    return record;
+  }
+
+  const { parentWorkId: _, ...rest } = record;
+
+  return rest;
 }
 
 export function coverageOf(
