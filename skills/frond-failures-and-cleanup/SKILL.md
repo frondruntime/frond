@@ -52,9 +52,9 @@ while writing code.
       start no attempt until `handle.retry` or an evict. Retry the
       dependent that failed with `DependencyFailed`: the retry goes to its
       deepest failed dependencies.
-    - Retry transient failures inside the acquire with `Effect.retry`, so
-      the node fails only when the retries do. The acquire's timeout bounds
-      all attempts together.
+    - Retry transient failures inside the acquire with `Effect.retry`; the
+      acquire's timeout bounds all attempts. Put `Frond.Failure.classify`
+      outside a retry or a catch that fails again, or it loses its label.
     - An app's error extends `Frond.Failure.Tagged`, whose class names
       its `recovery` and `report`. A defect always reports.
 

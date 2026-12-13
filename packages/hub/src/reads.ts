@@ -243,7 +243,7 @@ export interface HubReads {
 const stateFields = [
   "node",
   "instance",
-  "identity",
+  "keyText",
   "key",
   "incarnation",
   "state",

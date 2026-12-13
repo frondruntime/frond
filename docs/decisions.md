@@ -17,7 +17,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   context; (2) keeps every resource in a node's scope; (3) compiles with no cast and reaches no
   internal; (4) does not stop the runtime that runs a body from inside that body, or call the
   runtime from work the runtime is ending. Any interleaving, interruption or failure of
-  normal-shaped code is normal use. A finding is classified by its smallest repro, independently of repair cost, and the first
+  normal-shaped code is normal use. A read, call, refresh or evict issued from a Sorus watcher,
+  such as one of a handle's `state`, is normal-shaped: watching state and acting on it is what
+  an app does with it. A finding is classified by its smallest repro, independently of repair cost, and the first
   match decides:
   1. **Author's.** Frond did what it documents and the app is wrong through the author's own
      logic, such as publishing a success before the backend confirmed it. Ignored: no code, no
@@ -62,6 +64,22 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   call's settle answers its callers and keeps the value, and change lives in the result's own
   boxes. Live work runs outside the kernel, started by the runtime. Removed with them are the
   cell's `version`, which no step read, and the commit's source.
+- A call's callers are answered only from its own end. A running call whose incarnation an evict
+  or a dispose ends is releasing, whether callers remain or every one left: `Closing` or `Disposed` holds its job, its callers, and the
+  reason it was ended for, and its own `Settled`, posted once its fiber has exited and its
+  finalizers ran, answers them with that reason, whatever its exit. A call `latest` superseded
+  first answers `Superseded`. A caller that leaves meanwhile is answered at once. When the close
+  gives up at its limit before the call ends, its `Closed` answers them, since a caller must not
+  outlive `stop`. Why: the close used to answer them in its own step while their body was still
+  being interrupted, so a caller could resume before what its body held was released.
+- Releasing ends at one of those two points, and the step names it with a `Released` order: the
+  interpreter drops the call's stage and records its end there, and `busy` holds until then. A
+  `Settled` that arrives after the close gave up does nothing. Why: the drop used to wait on that
+  late `Settled`, so an optimistic call's guess was taken back after `stop` had answered, and a call
+  every caller had left released unseen by `busy`.
+- Whether a settle lands what its body did is the step's predicate `lands`, read by the
+  interpreter, and a call carries its kind, operation or refresh, from when it is made, so the
+  landing reads its kind rather than its name; admission still meets a refresh by its name.
 
 ## Sorus boxes
 
@@ -229,8 +247,17 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   with nothing landed. The stage is opened at the body's first `ctx.update`, so a body that writes
   none costs none. A method on the result stays a plain `Realm.update` and is not staged, since
   staging it would need an ambient stage in Sorus; a body that wants its progress seen uses one.
-  Visible stages, which would show a call's writes while it runs, are optimistic operations and
-  stay deferred.
+  An operation declared `optimistic: true` opens its stage visible instead, an optimistic change:
+  its writes show to every read at rest while its body runs, and still land or drop as above.
+  A recipe, the body's own `ctx.update`, a refresh's or a `Realm.update`, reads the values the
+  realm holds, under only its own stage's earlier writes, never another call's guess, as Sorus
+  runs every recipe, so nothing landed derives from another's guess. Why: bodies
+  are mostly waiting on I/O, so a guess written before the first request is the whole feature,
+  with no `guess` option beside the body. Defaults kept until a use asks otherwise: a call waiting
+  for the lane shows nothing until its body runs; a guess is dropped when every caller leaves, as
+  any stage is, and at the latest at the close limit, before `stop` answers; a computed or a
+  watcher reads a guess at rest and follows it back as it drops; no event tells a guess shown or dropped; a refresh takes no `optimistic` option. The option is named for
+  what the app means, `optimistic`, not for Sorus's `visible` stage it opens.
 - A consumer calls `handle.operations.name(input)`, an `Effect<Output, ReadError<E>>` whose `E` is
   the operation's failure and the node's. A call on an `Idle` node acquires first, a call on a
   failed node answers the failure without running a body, and a call after `stop` began answers
@@ -247,10 +274,17 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `default` applies only below the class's: the wrap overrides, its default does not. Nested wraps
   merge per tag and the outer one wins; a failure re-tagged after a wrap loses the wrap's entry for
   its old tag and keeps its default. The label rides on the Effect cause, on failure reasons
-  alone, so a defect or an interrupt inside a wrap is never classified by it. It is also kept by
-  the failure object, since `Effect.retry` fails again with a fresh cause; an error object reused
-  across occurrences can carry its last wrap's label. A failure with neither reads as
-  `{ recovery: "unknown", report: "report" }`.
+  alone, so a defect or an interrupt inside a wrap is never classified by it, and on nothing else:
+  a label belongs to one occurrence. A failure with no label and no class classification reads as
+  `{ recovery: "unknown", report: "report" }`. A wrap meant to hold across a retry or a `catch` that
+  fails again goes outside it, which the docs and skills say: `Effect.retry` gives up with a fresh
+  cause, as does a `catch` that fails with the error it caught, so a wrap inside either loses its
+  label, for an error object as for a string. Why the label is not also
+  kept by the failure object: a table keyed by it reached only objects, and carried a wrap's label
+  into a later body that failed with the same object and no wrap. Why not a wrapper carrying the label:
+  callers, retry predicates and `catch` must see the original failure, and a primitive cannot
+  carry a label without one. Why the wrap came back after its removal: removing it closed one
+  composition at the cost of a breaking change, where the rule closes it at none.
 - A classification does not cross nodes: the report is built where the body that met the failure
   ends, and a caller that forwards the answer finds that report, so a wrap around a call into
   another node would change nothing and does not compile. A body that takes the failure out and
@@ -261,6 +295,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   the work it reports.
 - A body that interrupts itself is answered to its callers as a defect, and has a `frond/defect`
   report like any defect a caller sees, so a crash a user sees is never missing from the tracker.
+  A workflow program that interrupts itself is the same. A recover that interrupts itself has a
+  `frond/defect` report too, while its callers are answered with the program's exit.
+- A body or a program that dies with a call's failure, as `Effect.orDie` makes, answers that
+  call's report when it is `report`-class. When the call's was `silent` or `expected`, the death
+  has a `frond/defect` report of its own, by the same reason.
 - One occurrence has one report: a dependent that failed with `DependencyFailed` answers the
   dependency's report, even where it reads `Defect` and the dependent's state `Failed`, so a tracker
   counts and groups one incident once, under its cause.
@@ -274,15 +313,20 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   did. A key is plain data, fixed for the instance it names. `runtime.handle(Orders, { shopId })`
   takes the key and nothing else, and the acquire, the operation bodies, and the refresh read it as
   `ctx.key`. What a node fetches with and can change is its params, not its key.
-- `Key.structure<K>(project)` may take a projection, `(key) => plainData`, which decides identity:
-  the identity text is the canonical text of what it answers, or the key text of the whole key
-  when it declares none. Keys with equal identity share one instance and one handle, and the first
-  key that names the identity, through a handle held or the read that made the instance, is the
-  `ctx.key` its bodies read and the key its first params are read from. `Dependency.on` resolves
-  through the same identity. The projection must be pure and synchronous and answer plain data;
-  it reads the instance's frozen copy of the key, and an answer that is not plain data, such as a
-  promise or an Effect, throws a `TypeError` where the key is given, as a key that is not plain
-  data does. The whole key is still plain data, even where the projection leaves a field out.
+- `Key.structure<K>()` takes no projection: every field of a key names the instance, and its key
+  text is the one text that does. Data a fetch needs that should not name an instance of its own is a param.
+  Why: under a projection, which spelling of a key reached the instance first decided `ctx.key`,
+  so the answer depended on timing, and the cycle check and the acquire could read two graphs.
+- Where a key is given, `runtime.handle`, `Dependency.on`, the hooks and `Preload` refuse a field
+  the key type does not declare, by a type alone. Why: TypeScript refuses an extra field only in
+  an object literal, and every field is identity, so a row passed from a variable named a second
+  instance silently. A union given as the key is checked member by member. A key typed by a type
+  parameter is refused, since it may be wider: a helper takes `Frond.KeyOf<typeof Node>`. Left
+  unchecked: a key typed `any`, Testing's helpers, and a conditional expression whose wider branch
+  TypeScript folds into the narrower one before the key is checked.
+- The cycle walk, the instances an acquire reads, and a retry's targets each evaluate the
+  declarations, and agree because a declaration reads only its key and one key names one instance.
+  Why: keeping the evaluated edges would hold an entry for every key a walk met but never made.
 - Two keys name the same instance when they hold the same data, so the same key text: it orders the
   fields, drops a field that is `undefined`, and reads `-0` as `0`. An array element that is
   `undefined` is kept, since dropping it would move the elements after it, and reads apart from
@@ -298,9 +342,18 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   operation's input share, also refuses `any`, `object` and `{}`, which may hold a `Date` or a
   function, and a type parameter such as `T extends { id: string }`, whose fields stay unknown
   where it is checked.
-- An instance an evict ends is destroyed once its close ends with nothing waiting, as 0.x deletes an evicted
-  node's cell: an evicted node is no longer part of the graph. The key's next instance is made on
-  its next read, call, refresh or dependent's acquire, at a new ordinal. Ordinals are never reused.
+- An instance an evict ends is destroyed once its close ends with nothing waiting and no request
+  issued to it still to run, as 0.x deletes an evicted node's cell: an evicted node is no longer
+  part of the graph. The key's next instance is made on the next read, call, refresh or
+  dependent's acquire issued after that, at a new ordinal. Ordinals are never reused. An evict
+  holds until a value lands again, so an acquire a request began on the evicted instance, then
+  withdrew, leaves it destroyed as that acquire's close ends. Why: the request that kept the
+  instance left, and nothing else would ever destroy it.
+- A request belongs to the instance it was issued to: a read, an unpinned call or an unpinned
+  refresh resolves its instance and registers on it in one step, holds it until its job runs, and
+  acquires it again if an evict emptied it meanwhile, same ordinal, next incarnation, params kept;
+  pinned work holds nothing. Why: a request re-posted on the key's next instance ran behind
+  requests issued after it, so an older refresh's params beat a newer one's.
 - A handle is an address, node and key, resolved whenever it is used: `handle` makes no instance,
   its state follows the key to whichever instance the key has, however made, and the key answers
   the same handle while someone holds it. The runtime holds handles weakly. Why: a list that takes
@@ -407,10 +460,14 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   the same params and supersedes one that aims elsewhere.
   There is no option to force a fetch.
 - On a node with a value, the params a refresh aims at land when it succeeds and was not
-  superseded; a failed or interrupted refresh leaves them as they were. A refresh on an `Idle` node
-  sets the params at once and acquires with them, one fetch, and they stay however that acquire
-  ends; on a node still acquiring with the same params it waits for that acquire; on
-  a failed node it answers the failure.
+  superseded; a failed or interrupted refresh leaves them as they were. A refresh on an `Idle` node,
+  on one whose close runs, or on one still acquiring, aimed at the params that acquire fetches
+  with, with no refresh in flight, waits for that acquire whatever waits on it; aimed at other
+  params, on an `Idle` or closing node that no earlier read, call or refresh waits on, it sets the
+  params at once and acquires with them, one fetch, and they stay however that acquire ends;
+  behind an earlier request it is a call in the lane, run once the acquire lands; on a failed node
+  it answers the failure. Why: params set at once ran a request issued before the refresh with
+  params issued after it, while a refresh aimed at the params already fetched reorders nothing.
 - One params value per instance: it ends when the instance is destroyed or at `stop`, and the key's
   next instance starts from its first params.
 - `handle.params` is a read-only Sorus computed of the landed params, and `handle.refreshState` is
@@ -433,7 +490,13 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   one refresh. `invalidate` means "refresh the next time someone looks at this node": while
   something watches the node that is the next frame, so it refreshes at once; otherwise the next
   read does, and every mount of a component that shows the node through `useNode` or `useNodes` is
-  one, a second beside a watching component included. A failed stale refresh holds
+  one, a second beside a watching component included. A watched value is decided as each job on
+  its instance ends: one left stale, not held, with no refresh in flight starts its refresh then.
+  So a mark while a refresh waits in the lane, not yet begun, starts nothing more, since that
+  refresh runs after the mark and lands it current, and one whose caller leaves before it begins
+  leaves the next to start; one already running fetched before the mark, so the next starts once
+  it lands. Why: deciding at the mark alone ran a second refresh after a queued one landed, and
+  started none once the queued one's caller left. A failed stale refresh holds
   until the next `invalidate`, or until `staleAfter` has passed since it failed, so a render loop
   cannot hammer a failing fetch. `handle.validity.state` is a Sorus computed of `Current` or
   `Stale` with `staleAt`; `invalidate` is on `handle.validity`, on a dependency view's `validity`,
@@ -449,14 +512,19 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   and a mark that moves nothing has none.
 - An operation's body decides its node's validity itself, since some operations answer the new
   shape and some do not: `ctx.validity.confirm` makes the value current as the call lands,
-  restarting `staleAfter`, and `ctx.validity.invalidate` marks it stale. Operations take no
-  validity option; the body's last call wins, and a mark from elsewhere after `confirm` keeps
-  the value stale.
+  restarting `staleAfter`, and `ctx.validity.invalidate` marks it stale as the call lands.
+  Operations take no validity option; the body's last call wins, and a mark from elsewhere after
+  `confirm` keeps the value stale.
+- An operation body's `confirm` and `invalidate` land with its call or not at all, in the settle's
+  one job and update with its staged writes, the last word winning: a body that fails, is
+  interrupted or superseded, or loses its callers marks nothing, and the caller invalidates through
+  `handle.validity.invalidate`, since everything a call changes lands at its settle or not at all.
 - Two demands on one instance with conflicting params are an authoring error: the part of the params
   they differ on belongs in the key, so they name two instances. The runtime does not detect it;
-  the later refresh wins. Two refreshes that meet a node still closing both wait for the acquire
-  after the close: the later one's params are what it fetches with, and the earlier one answers
-  with that acquire, though its own params were never fetched.
+  the later refresh wins. Of two refreshes that meet a node still closing with nothing before
+  them, the earlier one's params are what the acquire after the close fetches with; the later one
+  waits on that acquire when it aims at the same params, and otherwise runs in the lane once it
+  lands.
 
 ## Live
 
@@ -497,11 +565,13 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   job.
 - A sink's failure is dropped where it is read, and the sink reads on: it never dies of its own
   failure, never fails the runtime, and nothing new reaches the scheduler's reporter.
-- An event carries ids, declared names, and the instance's key identity: the node's and an
-  operation's names, a runtime-local instance ordinal, the instance's `identity` text, the
+- An event carries ids, declared names, and the instance's key text: the node's and an
+  operation's names, a runtime-local instance ordinal, the instance's `keyText`, the
   incarnation, the job, and a live run's ordinal. Params, inputs, channel values, failures and
   defect messages do not appear. Why: devtools are not run on production data, so what they read
-  is test data, and the identity names an instance across an evict where an ordinal does not.
+  is test data, and the key text names an instance across an evict where an ordinal does not.
+  The field is `keyText`, not `identity`: identity means object reference elsewhere, as an
+  opaque input joins by identity, and a key is exactly what is not compared that way.
 - The tags are a work trace and a value's validity, nothing else: `AcquireStarted` and `AcquireEnded`, `CallStarted`
   and `CallEnded`, `LiveStarted` and `LiveEnded`, `CloseStarted` and `CloseEnded`,
   `IncarnationEnded` with its reason, `ValidityChanged` with the state reached and its cause, and
@@ -517,7 +587,10 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   defect. A close ends as `Defect` when a finalizer it ran died or it ran past its time limit, and
   as `Success` otherwise; a live
   run's finalizer that dies when a refresh replaces the run is reported and marks no end. An end is
-  emitted for a settle the kernel refuses too.
+  emitted for a settle the kernel refuses too. A call body that succeeded holding staged writes or
+  a validity word ends at its landing, once what it held landed or dropped, so the
+  `ValidityChanged` its word makes always comes before its `CallEnded`. Why: a call with only a
+  word ended before its landing and one with a write after it, so the order told which it was.
 - Events are plain objects, with no Schema until a transport needs one.
 - With no reader, an emit site costs one lookup and builds no event.
 

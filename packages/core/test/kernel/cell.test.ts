@@ -10,6 +10,7 @@ import {
   type Intent,
   type Order,
   type Phase,
+  type Releasing,
   step,
 } from "../../src/kernel/cell";
 import { demandOf } from "../../src/kernel/demand";
@@ -23,6 +24,7 @@ const call = (id: number, name = "a"): Call => ({
   admission: "queue",
   callers: [id],
   superseded: false,
+  kind: "operation",
 });
 const at = <CellPhase extends Phase>(
   cell: Partial<Cell> & { readonly phase: CellPhase }
@@ -55,6 +57,18 @@ const closingFailed = at({
   jobs: 2,
 });
 const disposed = at({ phase: { _tag: "Disposed" } });
+const releasingAt = (
+  job: number,
+  callers: ReadonlyArray<number>,
+  reason: InterruptReason,
+  close: number
+): Releasing => ({ job, callers, reason, close });
+// The running call 7, on job 2, evicted: its close is job 2 here, so a `Closed` of 2 is its own.
+const releasingClosing = at({
+  phase: { ...closing.phase, releasing: releasingAt(2, [7], "Evicted", 2) },
+  incarnation: 1,
+  jobs: 2,
+});
 const success = (value: unknown) => ({ _tag: "Success" as const, value, exit: value });
 // R32, R4f, R11: a failure is decided by the transition that answers it, not read when the waiter
 // resumes, so a Retry that lands before the resumption does not turn it into an eviction.
@@ -206,17 +220,87 @@ const rows: ReadonlyArray<Row> = [
     [{ _tag: "Acquire", job: 1 }],
   ],
   [
-    "R13 Running + Evict → Closing, every caller answers",
+    "R13 Running + Evict → Closing, a queued caller answers, the running call releasing",
     at({ ...running, phase: { ...running.phase, inbox: [call(8)] } }),
     { _tag: "Evict", reason: "Evicted" },
-    { phase: { _tag: "Closing", job: 3, waiters: noWaiters, inbox: [] } },
-    [
-      ended(),
-      callInterrupted(7, "Evicted"),
-      callInterrupted(8, "Evicted"),
-      { _tag: "Close", job: 3 },
-      { _tag: "Cascade" },
-    ],
+    {
+      phase: { ...closing.phase, job: 3, releasing: releasingAt(2, [7], "Evicted", 3) },
+    },
+    [ended(), callInterrupted(8, "Evicted"), { _tag: "Close", job: 3 }, { _tag: "Cascade" }],
+  ],
+  [
+    "R13 Running + Evict, the call superseded → it releases answering Superseded",
+    at({ ...running, phase: { ...runningPhase, call: { ...call(7), superseded: true } } }),
+    { _tag: "Evict", reason: "Evicted" },
+    {
+      phase: { ...closing.phase, job: 3, releasing: releasingAt(2, [7], "Superseded", 3) },
+    },
+    [ended(), { _tag: "Close", job: 3 }, { _tag: "Cascade" }],
+  ],
+  [
+    "R13 Running + Evict, every caller left → the call releasing with no one to answer",
+    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: [] } } }),
+    { _tag: "Evict", reason: "Evicted" },
+    { phase: { ...closing.phase, job: 3, releasing: releasingAt(2, [], "Evicted", 3) } },
+    [ended(), { _tag: "Close", job: 3 }, { _tag: "Cascade" }],
+  ],
+  [
+    "R53 Closing + the Settled of a releasing call every caller left → it is released",
+    at({
+      ...releasingClosing,
+      phase: { ...releasingClosing.phase, releasing: releasingAt(2, [], "Evicted", 2) },
+    }),
+    { _tag: "Settled", job: 2, exit: success(4) },
+    { phase: closing.phase },
+    [{ _tag: "Released", job: 2 }],
+  ],
+  [
+    "R53 Closing + the releasing call's Settled → its callers answer, whatever its exit",
+    releasingClosing,
+    { _tag: "Settled", job: 2, exit: success(4) },
+    { phase: closing.phase },
+    [{ _tag: "Released", job: 2 }, callInterrupted(7, "Evicted")],
+  ],
+  [
+    "R53 Disposed + the releasing call's Settled → its callers answer",
+    at({ ...disposed, phase: { _tag: "Disposed", releasing: releasingAt(2, [7], "Stopped", 3) } }),
+    { _tag: "Settled", job: 2, exit: { _tag: "Interrupted", exit: "x" } },
+    { phase: { _tag: "Disposed" } },
+    [{ _tag: "Released", job: 2 }, callInterrupted(7, "Stopped")],
+  ],
+  [
+    "R54 a releasing call's caller leaves → answered at once, the rest still wait",
+    at({
+      ...releasingClosing,
+      phase: { ...releasingClosing.phase, releasing: releasingAt(2, [7, 8], "Evicted", 2) },
+    }),
+    { _tag: "Abort", caller: 7 },
+    { phase: { ...releasingClosing.phase, releasing: releasingAt(2, [8], "Evicted", 2) } },
+    [callInterrupted(7, "Aborted")],
+  ],
+  [
+    "R55 Closing + its close ended at its limit before the call → the callers answer now",
+    at({
+      ...releasingClosing,
+      phase: { ...releasingClosing.phase, waiters: waitersOf(1) },
+    }),
+    { _tag: "Closed", job: 2 },
+    { phase: { _tag: "Acquiring", job: 3, inbox: [], waiters: waitersOf(1) }, incarnation: 2 },
+    [{ _tag: "Released", job: 2 }, callInterrupted(7, "Evicted"), { _tag: "Acquire", job: 3 }],
+  ],
+  [
+    "R56 Disposed + the close a releasing call waits under ended → the callers answer now",
+    at({ ...disposed, phase: { _tag: "Disposed", releasing: releasingAt(2, [7], "Stopped", 3) } }),
+    { _tag: "Closed", job: 3 },
+    { phase: { _tag: "Disposed" } },
+    [{ _tag: "Released", job: 2 }, callInterrupted(7, "Stopped")],
+  ],
+  [
+    "R20 Closing with a call releasing + Dispose → Disposed, the call still releasing",
+    releasingClosing,
+    { _tag: "Dispose" },
+    { phase: { _tag: "Disposed", releasing: releasingAt(2, [7], "Evicted", 2) } },
+    [],
   ],
   [
     "R13 Acquiring + Evict answers the waiters at once",
@@ -278,11 +362,11 @@ const rows: ReadonlyArray<Row> = [
     [ended("Stopped")],
   ],
   [
-    "R21 Running + Dispose → Disposed, the job closed",
+    "R21 Running + Dispose → Disposed, the job closed, the call releasing",
     running,
     { _tag: "Dispose" },
-    { phase: { _tag: "Disposed" } },
-    [callInterrupted(7, "Stopped"), ended("Stopped"), { _tag: "Close", job: 3 }],
+    { phase: { _tag: "Disposed", releasing: releasingAt(2, [7], "Stopped", 3) } },
+    [ended("Stopped"), { _tag: "Close", job: 3 }],
   ],
   [
     "R21 Empty + Dispose → Disposed",
@@ -701,8 +785,14 @@ describe("the cell step", () => {
     const callers = (orders: ReadonlyArray<Order>): ReadonlyArray<Order> =>
       orders.filter((order) => order._tag === "AnswerCaller");
     expect(callers(settled)).toEqual([callExit(8, "f")]);
-    const [, evicted] = step(left, { _tag: "Evict", reason: "Evicted" });
-    expect(callers(evicted)).toEqual([callInterrupted(8, "Evicted")]);
+    const [releasing, evicted] = step(left, { _tag: "Evict", reason: "Evicted" });
+    expect(callers(evicted)).toEqual([]);
+    const [, released] = step(releasing, {
+      _tag: "Settled",
+      job: 2,
+      exit: { _tag: "Interrupted", exit: "x" },
+    });
+    expect(callers(released)).toEqual([callInterrupted(8, "Evicted")]);
   });
 
   const deserted = at({

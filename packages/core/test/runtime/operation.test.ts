@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
 import { Cause, Deferred, Effect, Fiber, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
+import { Testing } from "../../src/testing";
 import { readyResult } from "../readyResult";
 import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
 
@@ -863,6 +865,34 @@ describe("a call's lifetime", () => {
     expect(failures).toEqual([]);
   });
 
+  test("an input with a field that is not enumerable is opaque: the body runs with it as it is", async () => {
+    const { runtime, failures } = host();
+    class Notes extends Frond.Node(
+      { name: "Notes", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* (_ctx, note: { readonly text: string }) {
+              return yield* Effect.succeed(note);
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const notes = runtime.handle(Notes);
+    const note = Object.defineProperty({ text: "a" }, "draft", { value: true, enumerable: false });
+    expect(await run(notes.operations.save(note))).toBe(note);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
   test("a dependent's view calls a dependency's operation with an opaque input", async () => {
     const { runtime, failures } = host();
     class Storage extends Frond.Node(
@@ -1559,5 +1589,207 @@ describe("an operation whose input parameter is not annotated", () => {
     expect(answer).toBe(1);
     await run(runtime.stop);
     expect(failures).toEqual([]);
+  });
+});
+
+describe("a call's callers hear of its end only once its body has released", () => {
+  // A desk whose `reserve` and refresh each hold a seat: the finalizer takes a second of virtual
+  // time to give it back, and `order` records the release and each caller's answer as they happen.
+  const deskOf = (order: Array<string>, started: Deferred.Deferred<void>) =>
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.addFinalizer(() =>
+              Effect.gen(function* () {
+                yield* Effect.sleep("1 second");
+                order.push("released");
+              })
+            );
+            yield* Deferred.succeed(started, undefined);
+            yield* Effect.never;
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          reserve: Frond.Operation(
+            function* () {
+              yield* Effect.addFinalizer(() =>
+                Effect.gen(function* () {
+                  yield* Effect.sleep("1 second");
+                  order.push("released");
+                })
+              );
+              yield* Deferred.succeed(started, undefined);
+              yield* Effect.never;
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {};
+
+  const answered = (order: Array<string>) => (error: { readonly _tag: string }) =>
+    Effect.sync(() => {
+      order.push("reason" in error ? String(error.reason) : error._tag);
+    });
+
+  test("an evict answers the running call's caller after its finalizer", () =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const order: Array<string> = [];
+          const runtime = yield* Testing.start();
+          const desk = runtime.handle(deskOf(order, started));
+          const call = yield* Effect.forkChild(
+            Effect.flatMap(Effect.flip(desk.operations.reserve()), answered(order))
+          );
+          yield* Deferred.await(started);
+          yield* desk.evict;
+          yield* TestClock.adjust("2 seconds");
+          yield* Fiber.join(call);
+          yield* runtime.stop;
+          expect(order).toEqual(["released", "Evicted"]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  test("a stop answers the running call's caller after its finalizer", async () => {
+    const { runtime, failures } = host();
+    const started = open();
+    const gate = open();
+    const order: Array<string> = [];
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          reserve: Frond.Operation(
+            function* () {
+              // The finalizer holds until the test opens the gate, whatever the clock does.
+              yield* Effect.addFinalizer(() =>
+                Effect.gen(function* () {
+                  yield* Deferred.await(gate);
+                  order.push("released");
+                })
+              );
+              release(started);
+              yield* Effect.never;
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const desk = runtime.handle(Desk);
+    const call = Effect.runFork(
+      Effect.flatMap(Effect.flip(desk.operations.reserve()), answered(order))
+    );
+    await run(Deferred.await(started));
+    const stopping = Effect.runFork(runtime.stop);
+    await run(turns);
+    expect(order).toEqual([]);
+    release(gate);
+    await run(Fiber.join(call));
+    await run(Fiber.join(stopping));
+    expect(order).toEqual(["released", "Stopped"]);
+    expect(failures).toEqual([]);
+  });
+
+  test("an evict answers a running refresh's caller after its finalizer", () =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const order: Array<string> = [];
+          const runtime = yield* Testing.start();
+          const desk = runtime.handle(deskOf(order, started));
+          yield* desk.read;
+          const call = yield* Effect.forkChild(
+            Effect.flatMap(Effect.flip(desk.refresh()), answered(order))
+          );
+          yield* Deferred.await(started);
+          yield* desk.evict;
+          yield* TestClock.adjust("2 seconds");
+          yield* Fiber.join(call);
+          yield* runtime.stop;
+          expect(order).toEqual(["released", "Evicted"]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  test("a caller that leaves while the body releases is answered at once", () =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const order: Array<string> = [];
+          const runtime = yield* Testing.start();
+          const desk = runtime.handle(deskOf(order, started));
+          const call = yield* Effect.forkChild(desk.operations.reserve());
+          yield* Deferred.await(started);
+          yield* desk.evict;
+          yield* Fiber.interrupt(call);
+          expect(order).toEqual([]);
+          yield* TestClock.adjust("2 seconds");
+          yield* runtime.stop;
+          expect(order).toEqual(["released"]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  test("busy stays true while an evicted call's body releases, and turns false once it has", async () => {
+    const { realm, runtime } = host();
+    const cancelled = open();
+    class Upload extends Frond.Node(
+      { name: "Upload", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          send: Frond.Operation(
+            function* () {
+              // A request whose cancel the server acknowledges a moment later.
+              return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(cancelled));
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const upload = runtime.handle(Upload);
+    await run(upload.read);
+    const busy = () => Realm.untracked(realm, (read) => read(upload.busy));
+    const call = Effect.runFork(Effect.flip(upload.operations.send()));
+    await run(turns);
+    const running = busy();
+    await run(upload.evict);
+    await run(turns);
+    const releasing = busy();
+    release(cancelled);
+    expect(await run(Fiber.join(call))).toEqual({ _tag: "Interrupted", reason: "Evicted" });
+    await run(turns);
+    expect([running, releasing, busy()]).toEqual([true, true, false]);
+    await run(runtime.stop);
   });
 });

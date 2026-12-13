@@ -142,7 +142,7 @@ describe("frond-hub over stdio", () => {
           {
             node: "Desk",
             instance: 1,
-            identity: "",
+            keyText: "",
             incarnation: 1,
             state: "Ready",
             busy: false,

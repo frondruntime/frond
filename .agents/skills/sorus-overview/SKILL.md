@@ -93,7 +93,7 @@ no other entry. `@frondruntime/sorus-effect` holds every member of
 | Change an array or a plain object in place | `write.modify` | `sorus-state` |
 | Keep rows by key, or a sorted list over them | `Collection.make`, `View.ordered` | `sorus-state` |
 | Run code now and after each change | `Realm.autorun` | `sorus-state` |
-| Run code after a change to a selected value | `Realm.watch` | `sorus-state` |
+| Run code after a value changes | `Realm.watch` with a box, computed value, or selector | `sorus-state` |
 | Run it for the current value too, with `previous` | `Realm.watch` with `{ immediate: true }` | `sorus-state` |
 | Show state in React | `useValue`, `useValues`, `useSelect` | `sorus-react-components` |
 | Check data against a schema, or decode it | `Box.schema`, `Model.Schema`, `Model.decode` | `sorus-with-effect` |

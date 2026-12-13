@@ -6,7 +6,7 @@
 import { admit, deserted, superseded } from "./admission";
 import { aborted, answerCallers, answerWaiters, callers } from "./answer";
 import type { Call, Cell, Exit, Handler, Orders, Phase, WaiterAnswer } from "./cell";
-import { closingPhase, toEmpty } from "./close";
+import { closingPhase, leaveReleasing, settleReleasing, toEmpty } from "./close";
 import { closeWhenUndemanded } from "./demand";
 import { hasValue } from "./value";
 import { noWaiters } from "./waiters";
@@ -93,6 +93,10 @@ export const onAbort: Handler<"Abort"> = (cell, { caller: id }, orders) => {
       orders.push({ _tag: "Interrupt", job: phase.job });
     }
     return { ...cell, phase: { ...phase, call } };
+  }
+  const left = leaveReleasing(cell, id, orders);
+  if (left !== undefined) {
+    return left; // R54 a releasing call's caller leaves
   }
   if (!("inbox" in phase)) {
     return cell; // R47 a phase with no queued call
@@ -196,8 +200,21 @@ export const onSettled: Handler<"Settled"> = (cell, { job, exit }, orders) => {
       return released(cell, phase, orders);
     }
     default:
-      // R40 Closing, Failed, Empty, Ready or Disposed + Settled: no acquire or call of theirs runs,
-      // so it is a late settle of an ended incarnation's job
-      return cell;
+      // R53 a releasing call's own settle answers its callers; R40 any other settle in Closing,
+      // Failed, Empty, Ready or Disposed is a late settle of an ended incarnation's job
+      return settleReleasing(cell, job, orders) ?? cell;
   }
 };
+
+/**
+ * Whether the settle of `job` lands what its body did, its staged writes and, for a refresh, its
+ * params: the call is still the lane's running one, `latest` did not supersede it, and some caller
+ * still waits on it. A refresh lands with no caller left, since it serves the value: reads that
+ * found the value stale count on it. Any other settle drops what its body did, a releasing call's
+ * included.
+ */
+export const lands = ({ phase }: Cell, job: number): boolean =>
+  phase._tag === "Running" &&
+  phase.job === job &&
+  !phase.call.superseded &&
+  (phase.call.kind === "refresh" || !deserted(phase.call));

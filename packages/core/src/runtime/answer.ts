@@ -11,7 +11,6 @@ import type { Output } from "../kernel/scheduler";
 import { hasValue } from "../kernel/value";
 import type { NodeBase } from "../nodeBase";
 import { fileAlso } from "../report";
-import type { Instance } from "./instance";
 import type { InstanceState } from "./instanceState";
 import type { InstanceReports } from "./reports";
 
@@ -75,14 +74,10 @@ const isFault = <S extends { readonly _tag: string }>(state: S): state is Extrac
 export const sameFaultAs = <S extends { readonly _tag: string }>(left: Fault, right: S): boolean =>
   isFault(right) && sameFault(left, right);
 
-/**
- * A read's value and the incarnation that held it, and, for a read that went on from a destroyed
- * instance to its key's next one, the instance that answered it.
- */
+/** A read's value and the incarnation that held it. */
 export interface Linked<A> {
   readonly value: A;
   readonly incarnation: number;
-  readonly at?: Instance<unknown>;
 }
 
 /**

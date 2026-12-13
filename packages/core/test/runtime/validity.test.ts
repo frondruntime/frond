@@ -236,6 +236,67 @@ describe("a manual node", () => {
       })
     ));
 
+  test("marked stale while watched during a refresh already running, starts exactly one more", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const { Counter, log } = gatedOf(gate);
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        yield* Effect.forkChild(counter.refresh());
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* turns;
+        // The running refresh fetched before the mark: nothing more starts while it runs.
+        expect(log.refreshes).toBe(1);
+        yield* Deferred.succeed(gate, undefined);
+        yield* Testing.settle(runtime);
+        expect({
+          refreshes: log.refreshes,
+          state: peek(runtime.realm, counter.validity.state)._tag,
+        }).toEqual({ refreshes: 2, state: "Current" });
+        unwatch();
+      })
+    ));
+
+  test("a failed stale refresh of a watched value starts nothing more until the hold lifts", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        log.failing = true;
+        yield* counter.validity.invalidate;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(1);
+        expect(peek(runtime.realm, counter.refreshState)._tag).toBe("Failed");
+
+        // Each job that leaves the value stale and held starts nothing: reads here.
+        yield* counter.read;
+        yield* counter.read;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(1);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+
+        log.failing = false;
+        yield* counter.validity.invalidate;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        unwatch();
+      })
+    ));
+
   test("marked stale during a refresh already running, stays stale until the next read", () =>
     clocked((runtime) =>
       Effect.gen(function* () {
@@ -881,7 +942,72 @@ describe("each validity transition", () => {
           "Current by confirm",
         ]);
         const [event] = runtime.collected.filter((each) => each._tag === "ValidityChanged");
-        expect(event).toMatchObject({ node: "Counter", identity: "", incarnation: 1 });
+        expect(event).toMatchObject({ node: "Counter", keyText: "", incarnation: 1 });
+      })
+    ));
+
+  test("the change an operation's word lands comes before its call's end, whether the call staged writes or not", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        class Cart extends Frond.Node(
+          {
+            name: "Cart",
+            key: Frond.Key.singleton(),
+            result: Frond.Result.type<Box<number>>(),
+            resultValidity: { policy: "manual" },
+          },
+          {
+            acquire: Frond.Acquire(
+              function* (ctx) {
+                return yield* Effect.succeed(Box.make(ctx.realm, 0));
+              },
+              { timeout: "unbounded" }
+            ),
+            operations: {
+              // Says its word, and with `write` also stages the value the server answered.
+              save: Frond.Operation(
+                function* (ctx, input: { word: "invalidate" | "confirm"; write: boolean }) {
+                  if (input.write) {
+                    ctx.update((_read, write) => write(ctx.result, 1));
+                  }
+                  yield* ctx.validity[input.word];
+                },
+                { timeout: "unbounded", admission: "queue" }
+              ),
+            },
+            refresh: Frond.Refresh(
+              function* () {
+                yield* Effect.void;
+              },
+              { timeout: "unbounded" }
+            ),
+          }
+        ) {}
+        const cart = runtime.handle(Cart);
+        yield* cart.read;
+        yield* cart.operations.save({ word: "invalidate", write: false });
+        yield* cart.operations.save({ word: "confirm", write: false });
+        yield* cart.operations.save({ word: "invalidate", write: true });
+        yield* cart.operations.save({ word: "confirm", write: true });
+        yield* turns;
+        expect(
+          runtime.collected.flatMap((event) =>
+            event._tag === "ValidityChanged"
+              ? [`${event.validity} by ${event.by}`]
+              : event._tag === "CallEnded"
+                ? [`${event.call} ${event.end}`]
+                : []
+          )
+        ).toEqual([
+          "Stale by invalidate",
+          "save Success",
+          "Current by confirm",
+          "save Success",
+          "Stale by invalidate",
+          "save Success",
+          "Current by confirm",
+          "save Success",
+        ]);
       })
     ));
 
@@ -916,5 +1042,275 @@ describe("each validity transition", () => {
         // The call confirmed before the invalidate, so the later mark keeps the value stale.
         expect(changes(runtime)).toEqual(["Stale by invalidate"]);
       })
+    ));
+});
+
+// A cart at 0 under the manual policy, whose `save` stages a write of 1, says `words` in order
+// through its own validity, then succeeds, fails, or waits on `gate` and succeeds. Its refresh
+// counts its runs and notes whether the caller of the last `save` had been answered when it ran.
+const cartOf = () => {
+  const log = { refreshes: 0, answered: false, answeredAtRefresh: [] as Array<boolean> };
+  const gate = Deferred.makeUnsafe<void>();
+  class Cart extends Frond.Node(
+    {
+      name: "Cart",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<Box<number>>(),
+      resultValidity: { policy: "manual" },
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 0));
+        },
+        { timeout: "unbounded" }
+      ),
+      refresh: Frond.Refresh(
+        function* () {
+          log.refreshes += 1;
+          log.answeredAtRefresh.push(log.answered);
+          yield* Effect.void;
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        save: Frond.Operation(
+          function* (
+            ctx,
+            input: {
+              readonly words: ReadonlyArray<"invalidate" | "confirm">;
+              readonly ending: "succeed" | "fail" | "wait";
+            }
+          ) {
+            ctx.update((_read, write) => write(ctx.result, 1));
+            for (const word of input.words) {
+              yield* ctx.validity[word];
+            }
+            if (input.ending === "fail") {
+              return yield* Effect.fail("offline" as const);
+            }
+            if (input.ending === "wait") {
+              yield* Deferred.await(gate);
+            }
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+    }
+  ) {}
+  return { Cart, log, gate };
+};
+
+describe("an operation body's validity word", () => {
+  test("a failed save drops its staged write and validity mark", async () => {
+    const { Cart, log } = cartOf();
+    await using runtime = await Effect.runPromise(Testing.start());
+    const cart = runtime.handle(Cart);
+    const node = await Effect.runPromise(cart.read);
+    expect(
+      await Frond.runEffect(cart.operations.save({ words: ["invalidate"], ending: "fail" }))
+    ).toMatchObject({ _tag: "Failure", error: "offline" });
+    const state = peek(runtime.realm, cart.validity.state)._tag;
+    await Effect.runPromise(cart.read);
+    await Effect.runPromise(Testing.settle(runtime));
+    expect({ count: peek(runtime.realm, node.result), state, refreshes: log.refreshes }).toEqual({
+      count: 0,
+      state: "Current",
+      refreshes: 0,
+    });
+  });
+
+  test("an invalidate on a watched node lands with the call, then starts one refresh", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Cart, log, gate } = cartOf();
+        const cart = runtime.handle(Cart);
+        const node = yield* cart.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(cart.state)._tag,
+          () => undefined
+        );
+        const seen: Array<string> = [];
+        const unwatchBoth = Realm.watch(
+          runtime.realm,
+          (read) => `${read(node.result)} ${read(cart.validity.state)._tag}`,
+          (both) => {
+            seen.push(both);
+          }
+        );
+        const saving = yield* Effect.forkChild(
+          Effect.tap(cart.operations.save({ words: ["invalidate"], ending: "wait" }), () =>
+            Effect.sync(() => {
+              log.answered = true;
+            })
+          )
+        );
+        yield* turns;
+        // The body said its word and still runs: nothing of the call shows yet.
+        expect(peek(runtime.realm, cart.validity.state)._tag).toBe("Current");
+        expect(log.refreshes).toBe(0);
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(saving);
+        yield* turns;
+        expect({ seen, refreshes: log.refreshes, answered: log.answeredAtRefresh }).toEqual({
+          // The staged write and the mark show in one update; the refresh's landing follows.
+          seen: ["1 Stale", "1 Current"],
+          refreshes: 1,
+          answered: [true],
+        });
+        unwatchBoth();
+        unwatch();
+      })
+    ));
+
+  test("an invalidate on a watched node whose refresh waits behind the call starts no second refresh", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Cart, log, gate } = cartOf();
+        const cart = runtime.handle(Cart);
+        yield* cart.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(cart.state)._tag,
+          () => undefined
+        );
+        const saving = yield* Effect.forkChild(
+          cart.operations.save({ words: ["invalidate"], ending: "wait" })
+        );
+        yield* turns;
+        // Marked stale while the call runs: the watched value's refresh queues behind it.
+        yield* cart.validity.invalidate;
+        yield* turns;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(saving);
+        yield* turns;
+        // The queued refresh fetched after the call's mark, so it alone makes the value current.
+        expect({
+          refreshes: log.refreshes,
+          state: peek(runtime.realm, cart.validity.state)._tag,
+        }).toEqual({ refreshes: 1, state: "Current" });
+        unwatch();
+      })
+    ));
+
+  test("a watched value marked stale while a refresh waits behind a call refreshes once that refresh's caller leaves", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Cart, log, gate } = cartOf();
+        const cart = runtime.handle(Cart);
+        yield* cart.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(cart.state)._tag,
+          () => undefined
+        );
+        const saving = yield* Effect.forkChild(cart.operations.save({ words: [], ending: "wait" }));
+        yield* turns;
+        // A screen pulls to refresh while the save runs: its refresh queues behind the call.
+        const pulling = yield* Effect.forkChild(cart.refresh());
+        yield* turns;
+        yield* cart.validity.invalidate;
+        yield* turns;
+        // The screen unmounts: its refresh leaves before it began.
+        yield* Fiber.interrupt(pulling);
+        yield* turns;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(saving);
+        yield* turns;
+        expect({
+          refreshes: log.refreshes,
+          state: peek(runtime.realm, cart.validity.state)._tag,
+        }).toEqual({ refreshes: 1, state: "Current" });
+        unwatch();
+      })
+    ));
+
+  test("the body's last word wins: invalidate then confirm lands Current", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Cart, log } = cartOf();
+        const cart = runtime.handle(Cart);
+        yield* cart.read;
+        yield* cart.validity.invalidate;
+        yield* cart.operations.save({ words: ["invalidate", "confirm"], ending: "succeed" });
+        expect(peek(runtime.realm, cart.validity.state)._tag).toBe("Current");
+        yield* cart.read;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+      })
+    ));
+
+  test("the body's last word wins: confirm then invalidate lands Stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Cart } = cartOf();
+        const cart = runtime.handle(Cart);
+        yield* cart.read;
+        yield* cart.operations.save({ words: ["confirm", "invalidate"], ending: "succeed" });
+        expect(peek(runtime.realm, cart.validity.state)._tag).toBe("Stale");
+      })
+    ));
+
+  test("an invalidate on a call its incarnation's close lets go past the close limit lands nothing", () =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+          const cancelled = Deferred.makeUnsafe<void>();
+          const entered = Deferred.makeUnsafe<void>();
+          class Draft extends Frond.Node(
+            {
+              name: "Draft",
+              key: Frond.Key.singleton(),
+              result: Frond.Result.type<{ text: Box<string> }>(),
+              resultValidity: { policy: "manual" },
+            },
+            {
+              acquire: Frond.Acquire(
+                function* (ctx) {
+                  return yield* Effect.succeed({ text: Box.make(ctx.realm, "") });
+                },
+                { timeout: "unbounded" }
+              ),
+              refresh: Frond.Refresh(
+                function* () {
+                  yield* Effect.void;
+                },
+                { timeout: "unbounded" }
+              ),
+              operations: {
+                // A request whose cancel the server acknowledges only later.
+                send: Frond.Operation(
+                  function* (ctx) {
+                    yield* ctx.validity.invalidate;
+                    yield* Deferred.succeed(entered, undefined);
+                    return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(cancelled));
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+              },
+            }
+          ) {}
+          const draft = runtime.handle(Draft);
+          yield* draft.read;
+          const sending = yield* Effect.forkChild(Effect.exit(draft.operations.send()));
+          yield* Deferred.await(entered);
+          yield* Effect.forkChild(draft.evict);
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* turns;
+          yield* Fiber.join(sending);
+          yield* Deferred.succeed(cancelled, undefined);
+          yield* turns;
+          const changes = runtime.collected.filter((event) => event._tag === "ValidityChanged");
+          yield* draft.read;
+          const state = peek(runtime.realm, draft.validity.state)._tag;
+          // The close past its limit is reported as a defect, which this test's stop dies with.
+          yield* Effect.exit(runtime.stop);
+          expect({ changes, state }).toEqual({ changes: [], state: "Current" });
+        }),
+        TestClock.layer()
+      )
     ));
 });

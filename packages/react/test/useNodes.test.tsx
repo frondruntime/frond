@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
-import { Box } from "@frondruntime/sorus";
+import { Box, Source } from "@frondruntime/sorus";
 import { useValue, useValues } from "@frondruntime/sorus-react";
 import { Deferred, Effect } from "effect";
 import { Activity, act, StrictMode, useState, useTransition } from "react";
@@ -667,5 +667,41 @@ describe("useNodes over a list", () => {
     await settle(() => toList());
     expect(view.text()).toBe("failed");
     expect(view.caught).toEqual([expect.any(TypeError)]);
+  });
+
+  test("every entry starts before a failed entry reaches the boundary", async () => {
+    class Row extends Frond.Node(
+      {
+        name: "Row",
+        key: Frond.Key.structure<{ readonly id: number }>(),
+        result: Frond.Result.type<number>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            if (ctx.key.id === 2) return yield* Effect.fail("offline");
+            return ctx.key.id;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const runtime = start();
+    expect((await Frond.runEffect(runtime.handle(Row, { id: 2 }).read))._tag).toBe("Failure");
+    const Board = () => {
+      const rows = useNodes([
+        [Row, { id: 1 }],
+        [Row, { id: 2 }],
+        [Row, { id: 3 }],
+      ]);
+      return <p>{rows.length}</p>;
+    };
+    const view = await mount(runtime, <Board />);
+    expect(view.text()).toBe("failed");
+    expect([1, 2, 3].map((id) => Source.peek(runtime.handle(Row, { id }).state)._tag)).toEqual([
+      "Ready",
+      "Failed",
+      "Ready",
+    ]);
   });
 });

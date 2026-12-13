@@ -395,6 +395,64 @@ describe("a channel", () => {
     expect(failures).toEqual([]);
   });
 
+  test("keeps a value an operation published though its call then fails", async () => {
+    const { runtime, failures } = host();
+    class Counter extends Frond.Node(
+      {
+        name: "Counter",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("counter");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          announce: Frond.Operation(
+            function* (ctx, value: number) {
+              yield* Effect.sync(() => {
+                ctx.publish(numbers, value);
+              });
+              return yield* Effect.fail("refused");
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const counter = runtime.handle(Counter);
+    const received = Effect.runSync(Queue.unbounded<number>());
+    await run(runtime.handle(listenerOf(received)).read);
+    const exit = await run(Effect.exit(counter.operations.announce(7)));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(await run(takeMany(received, 1))).toEqual([7]);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("returns from a publish before any consumer runs, so none runs on the publisher's stack", async () => {
+    const { runtime, failures } = host();
+    const received: Array<number> = [];
+    const consumer = Effect.runFork(
+      Stream.runForEach(runtime.subscribe(numbers), (value) =>
+        Effect.sync(() => {
+          received.push(value);
+        })
+      )
+    );
+    await run(turns);
+    runtime.publish(numbers, 1);
+    expect(received).toEqual([]);
+    await run(turns);
+    expect(received).toEqual([1]);
+    await run(runtime.stop);
+    await run(Fiber.join(consumer));
+    expect(failures).toEqual([]);
+  });
+
   test("wakes a consumer on the scheduler the runtime runs on, so the test clock tracks it", () =>
     run(
       Effect.provide(

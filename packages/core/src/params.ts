@@ -1,4 +1,4 @@
-// A node's params are the inputs of its fetch that are not part of its identity: a page, a filter,
+// A node's params are the inputs of its fetch that do not name the instance: a page, a filter,
 // a sort. A node declares its first params as `params: Frond.Params((key) => ({ page: 1 }))`, read
 // once per instance from its key, and its refresh is the one way to change them: `refresh({ page:
 // 2 })` aims at the whole params it is handed, never a patch of them. Params are plain data, compared by

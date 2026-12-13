@@ -74,7 +74,7 @@ const ReadState = readOnly(
   Tool.make("read_state", {
     description:
       "Reads every node instance of an attached runtime now, without the app's values: for " +
-      "each, its `node` name, its `instance` ordinal, its `identity`, the text that names it " +
+      "each, its `node` name, its `instance` ordinal, its `keyText`, the text that names it " +
       "among its class's instances, its `key`, its `incarnation`, its `state` " +
       "(Idle, Pending, Ready, Failed or Defect), the `call` its lane runs when one runs, whether " +
       "its `live` body runs when it declares one, and the ordinals of its `dependencies`. Call " +

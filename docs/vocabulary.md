@@ -23,7 +23,7 @@ Base path: `packages/core/src/kernel/`.
 | `answerWaiters`, `answerCallers`, `callers` | `answer.ts` | Order one answer to a list of waiters or of callers, and list the callers still waiting on a set of calls. | |
 | `Exit` | `cell.ts` | How an acquire's or a call's job ended: `Success` with its value, which only an acquire commits, `Failure`, or `Interrupted`. | |
 | `Closed` | `cell.ts` | The intent a close's end is reported with, stamped with the close's job. | |
-| `Call` | `cell.ts` | One admitted call: its id, operation name, the canonical text of its input, admission, the callers still waiting on it (its placer first, each removed in the step that answers it), and whether it was superseded. | |
+| `Call` | `cell.ts` | One admitted call: its id, operation name, its kind (operation or refresh), the canonical text of its input, admission, the callers still waiting on it (its placer first, each removed in the step that answers it), and whether it was superseded. | |
 | job | `cell.ts` | A numbered piece of work the phase runs; its id is the one stamp a settle must match. | |
 | `waiters` | `cell.ts` | The ids that demand readiness, held by `Acquiring` and `Closing`. | |
 | `Waiting` | `cell.ts` | The waiters and inbox a phase that waits for an incarnation holds. | |
@@ -32,8 +32,12 @@ Base path: `packages/core/src/kernel/`.
 | `demandOf` | `demand.ts` | A cell's demand, its phase's waiters and inbox, derived, not stored. | |
 | `hasValue`, `Valued` | `value.ts` | Whether the phase carries a value, which only `Ready` and `Running` do, and those two phases. | |
 | `Admission` | `admission.ts` | How a call meets one of the same name in flight: `queue`, `reject`, `join`, or `latest`; `join` and `latest` join only a call made with the same input. | AdmissionMode, policy, strategy, group |
+| `optimistic` | `operation.ts`, `runtime/call.ts` | An operation option: its call stage opens visible, so the body's staged writes show while it runs and land or drop as any stage does. | `visible` (Sorus's stage option, not the operation's), guess, preview |
 | `admit` | `admission.ts` | Places a call by its admission and answers the inbox, the running call, the refusals, and whether to interrupt. | schedule, dispatch |
 | `Admitted` | `admission.ts` | What `admit` answers. | |
+| `Releasing` | `cell.ts` | A running call whose incarnation ended while its body still ran, held on `Closing` or `Disposed`, with or without callers: its job, its callers, the reason they are answered with, and the close it waits under. | |
+| `Released` | `cell.ts`, `job.ts` | The order a step gives when a releasing call ends, at its own `Settled` or at its close's limit: the interpreter drops its stage and records its end. | |
+| `lands` | `lane.ts` | Whether a call's settle lands what its body did: still the running call, not superseded, and with a caller left unless it is a refresh. | may commit |
 | `ending` | `admission.ts` | Whether a call's job was already interrupted: superseded, or left by every caller. Admission meets such a call as finished work, and the runtime does not count it as a refresh in flight. | |
 | `acquire` | `close.ts` | Starts an incarnation with the waiters and inbox it is handed: raises the incarnation and orders an `Acquire` job. | |
 | `toEmpty` | `close.ts` | P2, the one way a transition enters `Empty`: with demand it acquires instead. | |
@@ -63,8 +67,8 @@ Base path: `packages/core/src/runtime/`.
 | `InstanceState`, `makeInstanceState` | `instanceState.ts` | The one record an instance's parts share: what is fixed when it is made, its boxes, and the fields its jobs change; and the function that makes it. | |
 | `fork` | `instanceState.ts` | Forks an effect in the instance's context after one yield, so no fiber an instance starts runs on a job's stack. | |
 | `Jobs`, `InstanceJobs` | `job.ts` | How an instance's parts reach its cell, each intent posted as one job that steps it; and the job interpreter that runs each such job, carries out its orders, and writes the projection last. | |
-| destroyed, `destroyed` | `instanceState.ts` | An instance an evict ended, whose cell came back to `Empty` with nothing waiting: the runtime forgets it, and its key's next use makes a new instance. | forgotten, released, collected, deleted |
-| `Onward` | `instanceState.ts` | How a read, an unpinned call or an unpinned refresh that meets a destroyed instance goes on to the instance its key names now. | forward, redirect |
+| destroyed, `destroyed` | `instanceState.ts` | An instance an evict ended, whose cell came back to `Empty` with nothing waiting and no request held on it: the runtime forgets it, and its key's next use makes a new instance. | forgotten, released, collected, deleted |
+| held, `held` | `instanceState.ts` | Of an instance: a read, an unpinned call or an unpinned refresh was issued to it and its job has not run, so an evict cannot destroy it. | pending, retained |
 | `Incarnation`, `startAcquire`, `startLive`, `startClose`, `interruptUnstarted` | `incarnation.ts` | An incarnation's scope, acquire fiber, lifetime, dependency views, and live run; and the lifecycle that starts its acquire and its live body, interrupts what has not started, and closes it. | |
 | `LiveRun` | `incarnation.ts` | One run of a node's live body: its scope, its fiber, and the owner of its subscriptions, all ended when the run stops. | |
 | `Channels`, `makeChannels` | `channels.ts` | One runtime's channels: which subscription queues each channel reaches, the host's `publish` and `subscribe`, and the subscribe of a body owned by an incarnation or a live run. | |
@@ -92,7 +96,7 @@ Base path: `packages/core/src/runtime/`.
 | `RuntimeOptions`, `RuntimeHost` | `runtime.ts` | What `start` takes, the host's realm, and what `makeRuntime` takes, the realm and a scheduler. | |
 | `Calls` | `runtime.ts` | A node's operations as a consumer calls them, on its handle's `operations`: each takes its input and answers an Effect of its output. | |
 | `Handle`, `handle` | `runtime.ts` | One node instance in one runtime as a consumer holds it, its `state`, `read`, `evict`, `retry`, `operations`, `params`, `refreshState`, `busy`, `landedAt`, `validity`, and `refresh` when its node declares one; and the runtime method that answers the same handle for a class and key on every call. | |
-| `busy` | `runtime.ts`, `job.ts` | Whether work is in flight on a node: an acquire, a call or a refresh from its admission to its settle, or readers waiting through a close. Derived from the cell by each job, never stored. | loading, pending, `isFetching` |
+| `busy` | `runtime.ts`, `job.ts` | Whether work is in flight on a node: an acquire, a call or a refresh from its admission to its settle, a call an evict ended until it has released, or readers waiting through a close. Derived from the cell by each job, never stored. | loading, pending, `isFetching` |
 | `resultValidity`, `ResultValidity`, `ValidityPolicy` | `node.ts`, `validity.ts` | How a node's value goes stale: `static`, `manual`, or `timeBound` with `staleAfter`. | `freshness`, `staleness`, `cachePolicy` |
 | `validity`, `ValidityState`, `invalidate`, `confirm`, `ValidityChanged`, `ValidityCause` | `validity.ts`, `runtime/validity.ts`, `event.ts` | Whether a node's value is `Current` or `Stale` from `staleAt`, the two transitions that move it, and the event each move emits with what moved it; `invalidate` is on a handle, a dependency's view, and an operation's `ctx`, where `confirm` also marks it current as the call lands. | `markStale`, `markCurrent`, `Refreshing`, `expire` (kept for a later expiry) |
 | `landedAt`, `stampLanding` | `runtime.ts`, `instanceState.ts` | When the value a node holds last landed, by its acquire or a refresh, in epoch milliseconds from the runtime's `Clock`, each stamp later than the one before; and what stamps it. | `loadedAt`, `committedAt`, `updatedAt` |
@@ -134,11 +138,9 @@ Base path: `packages/core/src/`.
 | `Timeout`, `"unbounded"` | `timeout.ts` | What an acquire or an operation must declare: a duration, or `"unbounded"` for no bound. | `"Infinity"`, optional timeout, default timeout |
 | `Bound`, `Frond.timeout` | `timeout.ts` | A finite duration; and the function that bounds one step of a body by it with `TimedOut`. | |
 | `DependencyCycle` | `dependency.ts` | The defect for declared dependencies that reach a node again, with the path from the first repeat back to it. | |
-| `Key`, `KeyType` | `key.ts` | `Key.singleton()` and `Key.structure<K>(project?)`, one of which every node declares as its `key`, and what they answer: the key's type and how keys name instances. | `Key.type` |
-| projection | `key.ts` | The optional pure function `Key.structure` takes, from a key to plain data, whose canonical text is the key's identity. | key function |
-| identity, identity text | `key.ts` | The text that names an instance among its class's: the canonical text of the projection's answer, or the key text without one, `""` for a singleton; `identityText` makes it. Events, inspect and the hub carry it. | key string |
-| key | `key.ts` | A node instance's identity: the plain-data object a caller names it with, `{ shopId }`. The instance keeps a frozen copy. | key args |
-| key text | `key.ts` | The text two keys that hold the same data share, which names the instance; `keyText` makes it or throws a `TypeError`. | fingerprint, id, hash, key string, serialized key |
+| `Key`, `KeyType` | `key.ts` | `Key.singleton()` and `Key.structure<K>()`, one of which every node declares as its `key`, and what they answer: the key's type and how keys name instances. | `Key.type` |
+| key | `key.ts` | What names a node instance among its class's: the plain-data value a caller names it with, `{ shopId }`. The instance keeps a frozen copy. | key args |
+| key text, `keyText` | `key.ts`, `event.ts`, `inspection.ts` | The text two keys that hold the same data share, which names the instance, `""` for a singleton; `keyText` makes it or throws a `TypeError`. Events, inspect and the hub carry it as `keyText`. At most 2,048 characters, from a key nested at most 32 levels. | identity, identity text, fingerprint, id, hash, key string, serialized key |
 | `Key.none` | `key.ts` | What a hook takes in the key's place for a node without a key that declares params: `useNode(Settings, Frond.Key.none, params)`. | `Args.none` |
 | `PlainData` | `key.ts` | A key, params or operation input type made only of plain data; anything else reads as `never`. | `KeyData` |
 | `PlainObject` | `key.ts` | A params type that is a plain object at the top, as the runtime takes params; a primitive, `null` or an array reads as `never`. | |

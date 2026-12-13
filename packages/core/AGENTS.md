@@ -177,9 +177,9 @@ devtools or the hub; there is no other entry. Pages are under
       start no attempt until `handle.retry` or an evict. Retry the
       dependent that failed with `DependencyFailed`: the retry goes to its
       deepest failed dependencies.
-    - Retry transient failures inside the acquire with `Effect.retry`, so
-      the node fails only when the retries do. The acquire's timeout bounds
-      all attempts together.
+    - Retry transient failures inside the acquire with `Effect.retry`; the
+      acquire's timeout bounds all attempts. Put `Frond.Failure.classify`
+      outside a retry or a catch that fails again, or it loses its label.
     - An app's error extends `Frond.Failure.Tagged`, whose class names
       its `recovery` and `report`. A defect always reports.
 12. **What an acquire opens closes with its incarnation.**
@@ -211,9 +211,9 @@ devtools or the hub; there is no other entry. Pages are under
     - A refresh's failure is not thrown: read `handle.refreshState` to
       show it.
 14. **Reports carry no key, params, input, or result, and events only
-    the key's identity text; reporters see only reported failures.**
-    - Events carry ids, declared names, and the key's `identity` text,
-      never params, input, results, or messages; spans carry no identity.
+    the key's text; reporters see only reported failures.**
+    - Events carry ids, declared names, and the key's text as `keyText`,
+      never params, input, results, or messages; spans carry no key.
       A key cannot hold a `Frond.Sensitive`, so key a node by an opaque
       id, never a secret or personal data.
       `runtime.inspect()` carries the app's values and stays inside the

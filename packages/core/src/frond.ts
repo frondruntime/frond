@@ -22,7 +22,7 @@ export type { RecoverEnd, RuntimeEvent, Sink, WorkEnd } from "./event";
  * `Frond.Failure.SchemaTagged` for an app's errors, `Frond.Failure.classify` around a call.
  */
 export * as Failure from "./failure";
-export type { KeyArguments, KeyType, PlainData } from "./key";
+export type { ExactKey, ExactKeyArguments, KeyArguments, KeyType, PlainData } from "./key";
 export { Key } from "./key";
 export type { LiveContext } from "./live";
 export { Live } from "./live";

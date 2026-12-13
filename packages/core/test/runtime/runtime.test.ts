@@ -620,15 +620,13 @@ describe("a keyed node", () => {
     expect(failures).toEqual([]);
   });
 
-  test("a projected key names one instance per identity, and the key that made it is ctx.key", async () => {
+  test("every field of a key names the instance: keys that differ in any field name two instances", async () => {
     const { runtime, failures } = host();
     const acquired: Array<unknown> = [];
     class Quote extends Frond.Node(
       {
         name: "Quote",
-        key: Frond.Key.structure<{ readonly symbol: string; readonly locale: string }>((key) => ({
-          symbol: key.symbol,
-        })),
+        key: Frond.Key.structure<{ readonly symbol: string; readonly locale: string }>(),
         result: Frond.Result.type<string>(),
       },
       {
@@ -642,144 +640,19 @@ describe("a keyed node", () => {
       }
     ) {}
     const english = runtime.handle(Quote, { symbol: "btc", locale: "en" });
-    // A field the projection leaves out names no instance of its own.
-    expect(runtime.handle(Quote, { symbol: "btc", locale: "de" })).toBe(english);
-    const ether = runtime.handle(Quote, { symbol: "eth", locale: "en" });
-    expect(ether).not.toBe(english);
-    expect((await run(runtime.handle(Quote, { symbol: "btc", locale: "de" }).read)).result).toBe(
-      "btc in en"
-    );
-    expect((await run(ether.read)).result).toBe("eth in en");
+    expect(runtime.handle(Quote, { locale: "en", symbol: "btc" })).toBe(english);
+    const german = runtime.handle(Quote, { symbol: "btc", locale: "de" });
+    expect(german).not.toBe(english);
+    expect((await run(german.read)).result).toBe("btc in de");
+    expect((await run(english.read)).result).toBe("btc in en");
     expect(acquired).toEqual([
+      { symbol: "btc", locale: "de" },
       { symbol: "btc", locale: "en" },
-      { symbol: "eth", locale: "en" },
     ]);
-    expect(runtime.inspect().map(({ identity, key }) => ({ identity, key }))).toEqual([
-      { identity: '{"symbol":"btc"}', key: { symbol: "btc", locale: "en" } },
-      { identity: '{"symbol":"eth"}', key: { symbol: "eth", locale: "en" } },
+    expect(runtime.inspect().map(({ keyText }) => keyText)).toEqual([
+      '{"locale":"de","symbol":"btc"}',
+      '{"locale":"en","symbol":"btc"}',
     ]);
-    await run(runtime.stop);
-    expect(failures).toEqual([]);
-  });
-
-  test("a dependency named with a projected key reaches the instance of its identity", async () => {
-    const { runtime, failures } = host();
-    let acquires = 0;
-    class Quote extends Frond.Node(
-      {
-        name: "Quote",
-        key: Frond.Key.structure<{ readonly symbol: string; readonly locale: string }>((key) => ({
-          symbol: key.symbol,
-        })),
-        result: Frond.Result.type<string>(),
-      },
-      {
-        acquire: Frond.Acquire(
-          function* (ctx) {
-            acquires += 1;
-            return yield* Effect.succeed(`${ctx.key.symbol} in ${ctx.key.locale}`);
-          },
-          { timeout: "unbounded" }
-        ),
-      }
-    ) {}
-    class Board extends Frond.Node(
-      {
-        name: "Board",
-        key: Frond.Key.singleton(),
-        result: Frond.Result.type<string>(),
-        dependencies: Frond.Dependencies(() => ({
-          quote: Frond.Dependency.on(Quote, { symbol: "btc", locale: "de" }),
-        })),
-      },
-      {
-        acquire: Frond.Acquire(
-          function* (ctx) {
-            return yield* Effect.succeed(ctx.dependencies.quote.result);
-          },
-          { timeout: "unbounded" }
-        ),
-      }
-    ) {}
-    expect((await run(runtime.handle(Quote, { symbol: "btc", locale: "en" }).read)).result).toBe(
-      "btc in en"
-    );
-    expect((await run(runtime.handle(Board).read)).result).toBe("btc in en");
-    expect(acquires).toBe(1);
-    await run(runtime.stop);
-    expect(failures).toEqual([]);
-  });
-
-  test("two spellings of one key name one instance under a projection that reads field order", async () => {
-    const { runtime, failures } = host();
-    class Lookup extends Frond.Node(
-      {
-        name: "Lookup",
-        key: Frond.Key.structure<{ readonly sku?: string; readonly name?: string }>(
-          (key) => Object.keys(key)[0] ?? null
-        ),
-        result: Frond.Result.type<string>(),
-      },
-      {
-        acquire: Frond.Acquire(
-          function* (ctx) {
-            return yield* Effect.succeed(JSON.stringify(ctx.key));
-          },
-          { timeout: "unbounded" }
-        ),
-      }
-    ) {}
-    await run(runtime.handle(Lookup, { sku: "s2" }).read);
-    const first = (await run(runtime.handle(Lookup, { sku: "s1", name: "n1" }).read)).result;
-    const second = (await run(runtime.handle(Lookup, { name: "n1", sku: "s1" }).read)).result;
-    expect(first).toBe(second);
-    await run(runtime.stop);
-    expect(failures).toEqual([]);
-  });
-
-  test("a projection that answers what is not plain data throws a TypeError from handle", async () => {
-    const { runtime, failures } = host();
-    class Quote extends Frond.Node(
-      {
-        name: "Quote",
-        // A cast reaches past the type, which refuses a promise.
-        key: Frond.Key.structure<{ readonly symbol: string }>(
-          (key) => Promise.resolve(key.symbol) as unknown as string
-        ),
-        result: Frond.Result.type<string>(),
-      },
-      {
-        acquire: Frond.Acquire(
-          function* (ctx) {
-            return yield* Effect.succeed(ctx.key.symbol);
-          },
-          { timeout: "unbounded" }
-        ),
-      }
-    ) {}
-    expect(() => runtime.handle(Quote, { symbol: "btc" })).toThrow(
-      "frond: a key's projection answers only plain data, but identity is a Promise"
-    );
-    // The whole key is plain data even where the projection leaves a field out.
-    class Row extends Frond.Node(
-      {
-        name: "Row",
-        key: Frond.Key.structure<{ readonly id: string; readonly at: string }>((key) => ({
-          id: key.id,
-        })),
-        result: Frond.Result.type<string>(),
-      },
-      {
-        acquire: Frond.Acquire(
-          function* (ctx) {
-            return yield* Effect.succeed(ctx.key.id);
-          },
-          { timeout: "unbounded" }
-        ),
-      }
-    ) {}
-    const dated = { id: "a", at: new Date(0) } as unknown as { readonly id: string; at: string };
-    expect(() => runtime.handle(Row, dated)).toThrow("key.at");
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -1070,8 +943,8 @@ describe("stop", () => {
   });
 
   // A request can still reach a node once `stop` answered: through a node the host kept, or one
-  // queued on an instance an evict destroyed just before `stop` began. Its job answers `Stopped`
-  // without entering the realm, which the host disposed.
+  // queued behind an evict just before `stop` began, which keeps its instance until it runs. Its
+  // job answers `Stopped` without entering the realm, which the host disposed.
   const logged = () => {
     const lines: Array<unknown> = [];
     const logger = Logger.make(({ message, cause }) => {
@@ -1771,8 +1644,9 @@ describe("Frond.Runtime.start", () => {
       "frond.instance": instance,
       "frond.incarnation": incarnation,
     });
-    // The evict destroyed Ticker's first instance, so the second defect is its key's next one's.
-    expect(lines).toEqual([at(2, 1), at(3, 1)]);
+    // The read was issued before the evict's close ended, so it kept Ticker's instance: the second
+    // defect is that instance's next incarnation's.
+    expect(lines).toEqual([at(2, 1), at(2, 2)]);
     await run(runtime.stop);
   });
 });
@@ -1891,21 +1765,9 @@ export const contracts = (): unknown => {
   Frond.Key.structure<{ readonly shop: { readonly id: string; readonly [symbolKey]: string } }>();
   // An array's own symbol-keyed members, such as its iterator, are not fields.
   Frond.Key.structure<{ readonly ids: ReadonlyArray<string> }>();
-  // A projection reads the declared key and answers plain data.
+  // Every field of a key names the instance: a key takes no projection.
+  // @ts-expect-error a structure key declares no projection
   Frond.Key.structure<{ readonly id: string; readonly locale: string }>((key) => ({ id: key.id }));
-  // @ts-expect-error a projection reads only the declared fields
-  Frond.Key.structure<{ readonly id: string }>((key) => key.locale);
-  // @ts-expect-error a projection is synchronous: a promise is not plain data
-  Frond.Key.structure<{ readonly id: string }>(async (key) => key.id);
-  // A projection may answer the key itself, or a field of it, typed by an interface.
-  interface Row {
-    readonly id: string;
-    readonly note: string;
-  }
-  Frond.Key.structure<Row>((key) => key);
-  Frond.Key.structure<{ readonly row: Row }>((key) => key.row);
-  // @ts-expect-error a projection answers data, never a function
-  Frond.Key.structure<{ readonly id: string }>(() => () => 1);
   Frond.Node(
     // @ts-expect-error every node declares its key
     {

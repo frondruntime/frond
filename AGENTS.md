@@ -18,12 +18,13 @@ settled.
 - **The kernel is carried over.** `packages/core/src/kernel/` and
   `packages/core/src/interruption/interruptReason.ts`, with their tests, were copied from the
   earlier 1.0 build unchanged, then their rule citations were rewritten as reasons. The kernel is
-  engine-free: a cell's value is `unknown`, and `biome.json` refuses an import of
-  `@frondruntime/sorus` or `react` under `kernel/`.
+  engine-free: a cell's value is `unknown`, and `biome.json` refuses an import of any Sorus
+  package (`@frondruntime/sorus*`) or of React (`react`, `react-dom`) under `kernel/`.
 - **Everything else is ported from spec**, not from code: `docs/guarantees.md` says what is built
   so far.
 - **Packages keep their names** (`@frondruntime/core` and the rest), at a `1.0.0` prerelease
-  version (`1.0.0-alpha.0`), set up to publish under the `next` tag. Only the owner publishes.
+  version (`1.0.0-alpha.1`), set up to publish under the `next` tag. Only the owner publishes, with
+  `bun run npm:publish:alpha` from a terminal.
 
 ## Layout
 
@@ -81,7 +82,8 @@ so Sorus's `src` is read with no build.
    publish a package, or change anything else remote unless the owner asked for that exact action
    in this conversation. One approval covers one action.
 2. **Bun only.** Run only scripts that exist in `package.json` today (`build`, `check`,
-   `format`, `lint`, `playground`, `site`, `test`, `typecheck`, `verify:pack`), plus
+   `format`, `lint`, `playground`, `site`, `test`, `typecheck`, `verify:pack`,
+   `publish:npm:dry-run`), plus
    `bun --conditions=source test <path>` for one file or directory. No npm, pnpm, yarn, or npx,
    except the one `npx skills add` command under Layout that refreshes Sorus's skills.
 3. **Never invent** an import, export, path, package name, or command. Verify it in the workspace

@@ -53,6 +53,7 @@ The calls are on [Updates](https://sorus.frondruntime.dev/docs/state/updates.md)
 | `sorus: Source.peek runs where reads are tracked, ...` | `sorus/peek-while-tracking` | `Source.peek` inside a computed value, a watch's select, or an autorun, where the result would go stale. Read with that place's `read`. |
 | `sorus: Source.peek runs inside a stage recipe, ...` | `sorus/peek-in-recipe` | `Source.peek` inside a stage recipe, where it would read the value from before the stage. Read through the recipe's own `read`. |
 | `sorus: <verb>(<name>) is handed an observable of another realm. ...` | `sorus/foreign-realm` | A `read` or a `write` of one realm given what another realm made. `<verb>` is `read`, `read.row`, `write`, `write.modify`, `write.upsert`, `write.remove`, `write.replaceAll`, or `write.changed`. A realm made with `Realm.make({ name })` is named in the message, such as `(realm "inbox", not "app")`. Build each observable from the realm that reads it. |
+| `sorus: Realm.watch needs a selector, a box, or a computed value` | `sorus/not-made-by-sorus` | The second argument must be a selector or a Sorus value. An atom carries no value. |
 | `sorus: <call> needs a box, a computed value, or an atom` | `sorus/not-made-by-sorus` | `Source.onObserved`, `Source.observe`, or `Source.inspect` given a value Sorus did not make. |
 | `sorus: expected a box, a computed value, or an atom` | `sorus/not-made-by-sorus` | `useValues`, `Source.peek`, or `Program.changes` given a value Sorus did not make. |
 
@@ -224,6 +225,7 @@ through a bug in Sorus. Report one with its stack.
 | --- | --- | --- |
 | `sorus: <name> cannot track inside its own run`, `... cannot adopt inside its own run` | `sorus/reentrant-run` | A reaction that tracks inside its own run. |
 | `sorus: endBatch needs a beginBatch before it` | `sorus/unbalanced-batch` | A batch ended twice. |
+| `sorus: watch needs a cell or derived value from this graph` | `sorus/foreign-source` | A core watch needs a value from its own graph. |
 | `sorus: Source.onObserved needs a source from this graph`, `sorus: onObservedNow needs a source from this graph, inside a batch` | `sorus/foreign-source` | A hook on another graph's source. |
 | `sorus: Schema.Class no longer exposes its ast as a getter`, `sorus: Schema.Class no longer builds its instance in one transformation` | `sorus-effect/schema-class-changed` | An Effect version whose `Schema.Class` sorus-effect does not support. Effect is pinned at 4.1.0. |
 

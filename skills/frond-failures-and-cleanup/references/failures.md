@@ -92,6 +92,7 @@ class Outbox extends Frond.Node(
 - Retry the dependent when it failed with `DependencyFailed`: the retry goes to its deepest failed dependencies, and their cascade returns the dependents to `Idle`.
 - Retry transient failures inside the acquire body with `Effect.retry`, as `Profile` does ([Nodes and handles](https://frondruntime.dev/docs/nodes/nodes)), so the node fails only when the retries do. The acquire's timeout bounds all attempts together.
 - An app's error extends `Frond.Failure.Tagged`, or `SchemaTagged` for a Schema error, so its classification cannot be forgotten. `Frond.Failure.classify` is for an error the app does not own. A defect always reports.
+- Put `Frond.Failure.classify` around the complete `Effect.retry`: `Frond.Failure.classify(Effect.retry(work, policy), entries)`. A retry gives up with a fresh cause, so a wrap inside it is lost and the failure reads its class's own classification, else `unknown` and `report`. The same holds for a `catch` that fails again with the error it caught: put the wrap outside it.
 - Every acquire, refresh, and operation declares its own `timeout`: a positive finite duration or `"unbounded"`. None is inherited, and a missing one does not compile.
 - A timeout counts the body's own run: an acquire's starts once its dependencies are read, a call's once the lane runs it. Past it the body is interrupted, its cleanup runs, and the work fails with `TimedOut`.
 

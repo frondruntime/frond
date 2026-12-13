@@ -48,9 +48,9 @@ while writing code.
 ## Rules
 
 14. **Reports carry no key, params, input, or result, and events only
-    the key's identity text; reporters see only reported failures.**
-    - Events carry ids, declared names, and the key's `identity` text,
-      never params, input, results, or messages; spans carry no identity.
+    the key's text; reporters see only reported failures.**
+    - Events carry ids, declared names, and the key's text as `keyText`,
+      never params, input, results, or messages; spans carry no key.
       A key cannot hold a `Frond.Sensitive`, so key a node by an opaque
       id, never a secret or personal data.
       `runtime.inspect()` carries the app's values and stays inside the

@@ -410,6 +410,42 @@ describe("useNodeRead", () => {
     expect(acquired).toEqual([2]);
   });
 
+  test("params that are not plain data reach the boundary as their TypeError", async () => {
+    const runtime = start();
+    const acquired: Array<number> = [];
+    class Orders extends Frond.Node(
+      {
+        name: "Orders",
+        key: Frond.Key.structure<{ readonly shopId: string }>(),
+        result: Frond.Result.type<string>(),
+        params: Frond.Params(() => ({ page: 1 })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            acquired.push(ctx.params.page);
+            return yield* Effect.succeed(`page ${ctx.params.page}`);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const page = new Date(0) as unknown as number;
+    const List = () => <p>{label(useNodeRead(Orders, { shopId: "a" }, { page }))}</p>;
+
+    const view = await mount(runtime, <List />);
+    expect(view.text()).toBe("failed");
+    expect(view.caught).toHaveLength(1);
+    expect(view.caught[0]).toBeInstanceOf(TypeError);
+    expect(acquired).toEqual([]);
+  });
+
   test("params that keep their identity, mounted while another read acquires, refresh once the node is Ready", async () => {
     const runtime = start();
     const fetched: Array<string> = [];

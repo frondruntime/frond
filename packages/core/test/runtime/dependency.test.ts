@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
 import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { DependencyCycle, DependencyFailed } from "../../src/dependency";
 import { Frond } from "../../src/index";
+import { Testing } from "../../src/testing";
 import { readyResult } from "../readyResult";
 import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
 
@@ -1442,3 +1444,66 @@ export const contracts = () => {
   );
   return [session, plain, unfailing];
 };
+
+describe("a cycle made by data", () => {
+  type FolderKey = { readonly id: string; readonly parent?: string };
+  type Link = Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown, unknown>>;
+
+  test("two keys that name each other as parent are refused as a cycle, and stop returns", () =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          class Folder extends Frond.Node(
+            {
+              name: "Folder",
+              key: Frond.Key.structure<FolderKey>(),
+              result: Frond.Result.type<string>(),
+              dependencies: Frond.Dependencies(
+                (key): Readonly<Record<string, Link>> =>
+                  key.parent === undefined
+                    ? {}
+                    : { parent: Frond.Dependency.on(Folder, { id: key.parent, parent: key.id }) }
+              ),
+            },
+            {
+              acquire: Frond.Acquire(
+                function* (context) {
+                  return yield* Effect.succeed(context.key.id);
+                },
+                { timeout: "1 second" }
+              ),
+            }
+          ) {}
+          const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+          const first = runtime.handle(Folder, { id: "a", parent: "b" });
+          // A key that names no parent is a folder of its own, with no dependency.
+          expect(runtime.handle(Folder, { id: "b" })).not.toBe(
+            runtime.handle(Folder, { id: "b", parent: "a" })
+          );
+          const advance = Effect.gen(function* () {
+            for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
+            yield* TestClock.adjust("5 seconds");
+          });
+          const read = yield* Effect.forkChild(
+            Effect.timeoutOption(Effect.flip(first.read), "4 seconds"),
+            { startImmediately: true }
+          );
+          yield* advance;
+          const answer = yield* Fiber.join(read);
+          const stop = yield* Effect.forkChild(Effect.timeoutOption(runtime.stop, "4 seconds"), {
+            startImmediately: true,
+          });
+          yield* advance;
+          const stopped = yield* Fiber.join(stop);
+          expect({ read: answer._tag, stop: stopped._tag }).toEqual({ read: "Some", stop: "Some" });
+          if (answer._tag === "Some") {
+            expect(answer.value).toEqual({
+              _tag: "Defect",
+              defect: new DependencyCycle({ path: ["Folder", "Folder", "Folder"] }),
+            });
+          }
+        }),
+        TestClock.layer()
+      )
+    ));
+});

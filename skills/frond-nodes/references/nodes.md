@@ -34,7 +34,10 @@ class Profile extends Frond.Node(
           if (!response.ok) throw new Error(`Profile request failed with ${response.status}`);
           return (await response.json()) as UserProfile;
         });
-        return yield* load.pipe(Effect.retry({ times: 2 }));
+        // The wrap goes around the whole retry, so it classifies what the retry gives up with.
+        return yield* Frond.Failure.classify(load.pipe(Effect.retry({ times: 2 })), {
+          ProfileUnavailable: { recovery: "retry", report: "report" },
+        });
       },
       { timeout: "10 seconds" }
     ),
@@ -93,11 +96,16 @@ test("an evict ends the incarnation and the next read starts a new one", () =>
 ## Rules
 
 - Equal keys name one instance, whatever the order of their fields. A key is plain data: the
-  instance keeps a frozen copy, and `runtime.handle` throws a `TypeError` for anything else.
+  instance keeps a frozen copy, and `runtime.handle` throws a `TypeError` for anything else, for a
+  field that is not enumerable, for nesting deeper than 32 levels, and for a key text longer than
+  2,048 characters.
 - A handle addresses a class and key, across evicts. Taking one or watching its `state` makes no
   instance; the first read makes it, and `state` reads `Idle` until then.
-- An evict that no read waits through destroys the instance, so the key's next read makes a new
-  one, at a new `instance` ordinal, with the key's first params ([Params and refresh](refresh.md)).
+- An evict that no read waits through to a value destroys the instance, so the key's next read
+  makes a new one, at a new `instance` ordinal, with the key's first params
+  ([Params and refresh](refresh.md)).
+  A read, call or refresh issued after the evict and before the instance is gone keeps it: it acquires again there,
+  with its params, and reads, calls, and refreshes run in the order they were issued.
 - A node's bodies may require only `Scope` or a `Context.Reference`, so another service fails to
   compile. Default a reference to a production value or a named throw, as `Names` does, and
   provide it around `Frond.Runtime.start` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)).
@@ -113,7 +121,7 @@ test("an evict ends the incarnation and the next read starts a new one", () =>
 | the class body | Constructed by the runtime once per incarnation, after the acquire answers and before `Ready`. Fields read `this.result`, `this.key`, `this.params` (a computed), `this.dependencies`, `this.operations`, and `this.realm`. A refresh keeps the instance. A constructor that throws fails the acquire with `NodeConstructionFailed`; a `new` outside the runtime throws `TypeError`. |
 | `this.addFinalizer(finalizer)` | Runs `finalizer` once, synchronously, as the incarnation's scope closes, last added first. The constructor runs outside Effect, so what it opens closes here. |
 | `Frond.Key.singleton()` | The key of a node with one instance per runtime. `runtime.handle` takes no key for it. |
-| `Frond.Key.structure<K>(project?)` | The key of a node with one instance per `K`. With `project`, keys whose projections hold equal data share an instance, and its first key is `context.key`. |
+| `Frond.Key.structure<K>()` | The key of a node with one instance per `K`. Every field names the instance: keys that differ in any field name two instances. Data that should not name an instance goes in params. A key given with a field `K` does not declare does not compile, from a variable as from a literal. |
 | `Frond.Key.none` | Fills the key's place in a hook's arguments for a singleton that takes params after it. |
 | `Frond.NodeContext` | What an acquire body receives: `key`, `params`, `dependencies`, `realm`, `publish`, `subscribe`. |
 | `Frond.AcquireOptions` | The options after an acquire body: `timeout` is required, a duration or `"unbounded"`; `closeTimeout` is optional, which bounds this node's close in place of the runtime's ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). |

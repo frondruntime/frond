@@ -17,7 +17,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | instance | One node class at one key in one runtime. A node with a singleton key has one instance. | [Nodes and handles](../nodes/nodes.md) |
 | key, `Frond.Key.singleton`, `Frond.Key.structure`, `PlainData` | Plain data that names an instance. Equal keys name one instance whatever the order of their fields. | [Nodes and handles](../nodes/nodes.md) |
 | `Frond.Key.none` | Fills the key's place in a hook's arguments for a singleton that takes params after it. | [Nodes and handles](../nodes/nodes.md) |
-| identity | The canonical text of an instance's key, carried on events, spans, and inspection. | [Observability](../tools/observability.md) |
+| key text, `keyText` | The canonical text of an instance's key, carried on events and inspection. | [Observability](../tools/observability.md) |
 | acquire, `NodeContext`, `AcquireOptions` | The Effect body that loads an incarnation's result, the context it receives, and its options: a required `timeout`, and an optional `closeTimeout`. | [Nodes and handles](../nodes/nodes.md) |
 | result | The value an acquire answers. It can hold Sorus boxes. `handle.read` answers the instance, whose `result` is this value. | [Nodes and handles](../nodes/nodes.md) |
 | incarnation | One run of an instance, from its acquire to the evict or stop that ends it. A new incarnation has its own result and boxes. | [Nodes and handles](../nodes/nodes.md) |
@@ -45,6 +45,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | call | One run of an operation. | [Operations](../work/operations.md) |
 | lane | A node's queue: it runs one call or refresh at a time and holds the others. | [Operations](../work/operations.md) |
 | admission, `Admission` | What a second call of the same operation does while one runs or waits: `queue`, `reject`, `join`, or `latest`. | [Operations](../work/operations.md) |
+| optimistic operation, `optimistic` | An operation whose `context.update` writes show while its body runs, landing or taken back as the call ends: an optimistic change. | [Operations](../work/operations.md) |
 | `context.self` | What an operation, refresh, or live body calls, with its class as the type argument, to reach its own instance's members. | [Operations](../work/operations.md) |
 | `context.update` | Stages writes to the result's boxes from an operation, refresh, or live body. In a call, the writes land together when it succeeds. | [Operations](../work/operations.md) |
 | `handle.operations`, `handle.busy` | The functions that call a node's operations, and a Sorus computed that is true while work is in flight on the node. | [Operations](../work/operations.md) |

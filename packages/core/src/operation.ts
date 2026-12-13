@@ -3,7 +3,9 @@
 // method on the result that writes the result's boxes with Sorus's `update`, at once. A body writes
 // the result's boxes with `ctx.update`, which holds them back until the call lands, so a call that
 // fails, times out, is interrupted, or is superseded leaves no half-written value. A write through
-// a result method stays unstaged and shows at once, for a body that wants its progress seen.
+// a result method stays unstaged and shows at once, for a body that wants its progress seen. An
+// operation declared `optimistic` shows its staged writes while its body runs, as an optimistic
+// change: they still land only as the call succeeds, and are taken back otherwise.
 //
 // A node declares them as `operations: { name: Frond.Operation(body, { admission, timeout }) }`.
 // Each body's `ctx.result` takes its type from the node's declared `result`, which the node
@@ -70,8 +72,11 @@ export interface OperationContext<
    * all of it shows in one update, with the validity this body marked, before its caller is
    * answered. A call that fails, times out, is interrupted or superseded, or whose incarnation
    * ends, lands none of it. The body does not see its writes outside its recipes: a recipe's `read`
-   * sees the stage, a read elsewhere sees the boxes as they are. Each recipe runs now and again as
-   * the stage lands, over the realm's values then, so it is a function of its `read`.
+   * sees the stage, a read elsewhere sees the boxes as they are. An operation declared
+   * `optimistic` differs here: its writes show at once to every read at rest, and are taken back if
+   * it does not land.
+   * Each recipe runs now and again as the stage lands, over the realm's values then, so it is a
+   * function of its `read`.
    */
   readonly update: (recipe: (read: Read, write: Write) => undefined) => void;
   /**
@@ -92,6 +97,16 @@ export interface OperationOptions<T = Timeout> {
    * that waits on a person, which bounds its own requests with `Frond.timeout`.
    */
   readonly timeout: T;
+  /**
+   * `true` shows the body's `update` writes in the realm while it runs, over the values there:
+   * what the call would land now, for an optimistic change. They land as the call succeeds and are
+   * taken back as it fails, times out, is interrupted or superseded, or its incarnation ends.
+   * Every read at rest sees them meanwhile; a recipe reads the realm's values under only its own
+   * call's earlier writes, never another call's optimistic writes. A call
+   * waiting for the lane shows nothing until its body runs. Leave it out, or `false`, to show
+   * nothing until the call lands.
+   */
+  readonly optimistic?: boolean;
 }
 
 /**
@@ -115,6 +130,7 @@ export interface Operation<
     input: Input
   ): Effect.Effect<Output, Failure, Scope.Scope>;
   readonly admission: Admission;
+  readonly optimistic: boolean;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -263,13 +279,8 @@ export const Operation = <
       generated(() => generator(ctx, input)),
       timeout
     );
-  return Object.assign(run, { admission: options.admission }) as unknown as OperationOf<
-    F,
-    T,
-    A,
-    Views,
-    K,
-    P,
-    V
-  >;
+  return Object.assign(run, {
+    admission: options.admission,
+    optimistic: options.optimistic === true,
+  }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };

@@ -23,7 +23,7 @@ A screen reads `Directory` with `Frond.Params.keep`, starts its field from `hand
 - A value two consumers need to differ on at the same time belongs in the key, not the params: each instance has one set of params.
 - A refresh changes the value only through boxes in the result, written with `context.update`, because the result object stays for the incarnation. The writes land with the params; a refresh that fails, is interrupted, or is superseded drops both.
 - A refresh runs in the node's lane as `latest`. One aimed at the params in flight joins it; one aimed elsewhere supersedes it and interrupts its body.
-- A refresh body names its own `timeout`; the acquire's does not carry over. With no incarnation, a refresh runs the acquire under the acquire's timeout; on a failed node, only other params restart it.
+- A refresh body names its own `timeout`; the acquire's does not carry over. With no incarnation, a refresh aimed at the params the next acquire fetches with, or at others with no earlier read, call or refresh waiting, runs or shares the acquire under the acquire's timeout; on a failed node, only other params restart it.
 
 ## Answers
 

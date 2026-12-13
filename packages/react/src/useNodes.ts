@@ -5,10 +5,10 @@
 // known by its name, or as a list, which may change between renders, its values in its order.
 import type { Frond } from "@frondruntime/core";
 import { use, useState } from "react";
-import type { NodeArguments } from "./params";
+import type { ExactNodeArguments } from "./params";
 import { answeredReadOf, joinedReadsOf, type ReadAnswer } from "./reads";
 import { type ErasedEntry, useWatchedNodes } from "./useWatchedNode";
-import { findValue, waitValue } from "./value";
+import { type Found, findValue, waitValue } from "./value";
 
 /**
  * An entry of `useNodes` checked against its node: the node class, then the arguments `useNode`
@@ -16,9 +16,17 @@ import { findValue, waitValue } from "./value";
  */
 export type NodeEntry<Entry> = Entry extends readonly [
   Frond.NodeClass<infer A, infer E, infer Ops, infer K, infer P, infer R>,
-  ...ReadonlyArray<unknown>,
+  ...infer Given,
 ]
-  ? readonly [Frond.NodeClass<A, E, Ops, K, P, R>, ...NodeArguments<K, P, R>]
+  ? readonly [
+      Frond.NodeClass<A, E, Ops, K, P, R>,
+      ...ExactNodeArguments<
+        K,
+        P,
+        R,
+        Given extends readonly [infer G, ...ReadonlyArray<unknown>] ? G : K
+      >,
+    ]
   : never;
 
 /** A map or a list of entries, each checked against its node. */
@@ -40,6 +48,11 @@ export type NodeValues<Nodes> = {
 /** Entries whose node classes are erased: a map of them, or a list. */
 export type ErasedEntries = Readonly<Record<string, ErasedEntry>> | ReadonlyArray<ErasedEntry>;
 
+/** What finding one entry did: found its value or its read, or threw for the boundary. */
+type Attempt =
+  | { readonly _tag: "Found"; readonly found: Found<unknown> }
+  | { readonly _tag: "Threw"; readonly thrown: unknown };
+
 /** What must stay the same between renders: a map's names, in their order, or that it is a list. */
 const shapeOf = (nodes: ErasedEntries): string =>
   Array.isArray(nodes) ? "a list" : JSON.stringify(Object.keys(nodes));
@@ -59,9 +72,22 @@ export const useNodeList = (nodes: ErasedEntries): unknown => {
   if (refreshDefect !== undefined) {
     throw refreshDefect.defect;
   }
-  // Every read starts, and every failure is thrown in the order of the entries, before the render
-  // waits on any read, so a failed node reaches the boundary while another still acquires.
-  const found = watched.map((node) => findValue(node));
+  // Every entry is found before anything is thrown, so a failed entry cannot keep a later one's
+  // read from starting. Then the first failure in the order of the entries is thrown, before the
+  // render waits on any read, so a failed node reaches the boundary while another still acquires.
+  const attempts = watched.map((node): Attempt => {
+    try {
+      return { _tag: "Found", found: findValue(node) };
+    } catch (thrown) {
+      return { _tag: "Threw", thrown };
+    }
+  });
+  const found = attempts.map((attempt) => {
+    if (attempt._tag === "Threw") {
+      throw attempt.thrown;
+    }
+    return attempt.found;
+  });
   // The render waits on every read at once, so reads that answer one by one wake it once, after the
   // last. The reads of the nodes already `Ready` are among them, answered, so the render waits on
   // the same promise when React replays it after the reads answered.

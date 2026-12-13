@@ -14,12 +14,13 @@
 // Work that met an occurrence already filed is answered with that report rather than a new one: a
 // dependent whose acquire failed with `DependencyFailed` (its read files the dependency's report
 // under the `DependencyFailed` it makes), work that ends with a call's answer, and a recover that
-// ends with what its program ended with.
+// ends with what its program ended with. A death holding a silenced or an expected occurrence, as
+// `Effect.orDie` makes one, is a crash no tracker heard of, so it builds a `frond/defect` report.
 import { Cause, type Clock, Exit, type Tracer } from "effect";
 import { type ClassificationOf, classification } from "../failure";
 import { type LabelShape, labelOf } from "../failureLabel";
 import type { Exit as JobExit } from "../kernel/cell";
-import { fileAlso, fileFor, isFiled, type Report, type WorkKind } from "../report";
+import { fileAlso, filedFor, fileFor, isFiled, type Report, type WorkKind } from "../report";
 import { causeChainOf, tagOf } from "../reportCause";
 import { asFault, type Fault, type ReadError } from "./answer";
 
@@ -130,6 +131,14 @@ const listedIn = (entry: Entry | undefined): ReadonlyArray<string> | undefined =
 };
 
 const ignore = (): void => undefined;
+
+/**
+ * Whether work whose fault is `fault` met the occurrence filed under `met` again, rather than a
+ * new one. A death holding a silenced or an expected occurrence is a crash every reporter must
+ * hear of, so it is new.
+ */
+const metAgain = (fault: Fault, met: unknown): boolean =>
+  isFiled(met) && (fault._tag !== "Defect" || filedFor(met)?.report === "report");
 
 /** Where a report places its occurrence, beside its fault. */
 interface Place {
@@ -261,7 +270,7 @@ export const makeReports = (
       // Only objects the runtime made are filed, so a filed value is an occurrence met again:
       // the fault itself, when a body forwarded a defect it was answered, or what it holds.
       const met = isFiled(fault) ? fault : fault._tag === "Failed" ? fault.failure : fault.defect;
-      if (isFiled(met)) {
+      if (metAgain(fault, met)) {
         fileAlso(fault, met);
         fileAlso(exit, met);
         return;
@@ -277,7 +286,13 @@ export const makeReports = (
     }
 
     died(defect: unknown, occurrence: Occurrence): void {
-      build({ _tag: "Defect", defect }, this.#placed(occurrence), undefined);
+      const fault: Fault = { _tag: "Defect", defect };
+      // A live body that died with a call's answer met that occurrence again; no caller is
+      // answered, so nothing more is filed.
+      if (metAgain(fault, defect)) {
+        return;
+      }
+      build(fault, this.#placed(occurrence), undefined);
     }
 
     interrupted(exit: Exit.Exit<unknown, unknown>): void {
@@ -299,8 +314,10 @@ export const makeReports = (
   const instanceOf = (node: string, instance: number): InstanceReports => new Filed(node, instance);
 
   const workflows: WorkflowReports = {
+    // `stop` interrupts the run's fiber, which skips the run's handlers, so no exit of its reaches
+    // here: an interruption alone is a program or a recover that interrupted itself, a defect.
     ended: (exit, kind, workflow, run, span, program) => {
-      if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
+      if (Exit.isSuccess(exit)) {
         return;
       }
       // A recover that ends with what its program ended with met that occurrence again.
@@ -321,6 +338,13 @@ export const makeReports = (
       }
       const fault = faultOf(kind, value, exit.cause);
       if (fault === undefined) {
+        return;
+      }
+      // What it holds was filed too when it is a call's answer the program died with, as
+      // `Effect.orDie` makes one: the same occurrence met again, as in an instance's `settled`.
+      const met = fault._tag === "Failed" ? fault.failure : fault.defect;
+      if (metAgain(fault, met)) {
+        fileAlso(exit, met);
         return;
       }
       const report = build(

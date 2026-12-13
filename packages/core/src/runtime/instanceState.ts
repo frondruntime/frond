@@ -5,7 +5,7 @@
 // go stale.
 import { Box, Computed, type Realm, type Write } from "@frondruntime/sorus-effect";
 import { Clock, Context, Effect, type Fiber, type Tracer } from "effect";
-import { type Admission, deserted, newestOf } from "../kernel/admission";
+import { type Admission, newestOf } from "../kernel/admission";
 import { type Call, type Cell, emptyCell, type Intent, type Phase } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import type { Scheduler } from "../kernel/scheduler";
@@ -33,9 +33,21 @@ import { type InstanceReports, noReports, type Occurrence } from "./reports";
 import { noSpans, type Spans } from "./spans";
 import type { CallStage } from "./stage";
 
-/** A call body's stage, and where the body ran once it ended. */
-export interface StagedCall {
-  readonly stage: CallStage;
+/**
+ * The word an operation body said last through its own validity: `confirm`, with `staleMarks` as
+ * it said it, so a mark from elsewhere after it keeps the value stale, or `invalidate`.
+ */
+export type CallWord =
+  | { readonly _tag: "Confirm"; readonly marks: number }
+  | { readonly _tag: "Invalidate" };
+
+/**
+ * What a call holds until its settle lands or drops it: its body's stage, opened at the first
+ * `ctx.update`, its body's last validity word, and where the body ran once it succeeded.
+ */
+export interface HeldCall {
+  stage: CallStage | undefined;
+  word: CallWord | undefined;
   /** The call's declared name, which its end event carries. */
   readonly call: string;
   ended: Occurrence | undefined;
@@ -101,11 +113,6 @@ export interface InstanceState<A> {
   currentFrom: number | undefined;
   /** How many times the value has been marked stale, so a `confirm` knows a later mark. */
   staleMarks: number;
-  /**
-   * The operation calls whose body marked the value current, by job, each with `staleMarks` as
-   * it marked, applied as the call lands.
-   */
-  currentMarks: Map<number, number> | undefined;
   /** Whether anything watches the instance's state, noted only for a node that may go stale. */
   watching: boolean;
   cell: Cell;
@@ -114,11 +121,11 @@ export interface InstanceState<A> {
   unended: Incarnation | undefined;
   running: Running | undefined;
   /**
-   * The stage each call body writes into, by the job that runs it, from the body's first
-   * `ctx.update` until its settle lands or drops it, with where the body ran once it ended, so a
-   * landing that throws files its report there.
+   * What each call holds, by the job that runs it, from its body's first `ctx.update` or validity
+   * word until its settle lands or drops it, with where the body ran once it ended, so a landing
+   * that throws files its report there.
    */
-  callStages: Map<number, StagedCall> | undefined;
+  heldCalls: Map<number, HeldCall> | undefined;
   /** The instance's params: those of the value it holds, or else those its next acquire takes. */
   params: Canonical;
   /** How the last refresh to end in the current incarnation ended; `Settled` once it ends. */
@@ -135,70 +142,18 @@ export interface InstanceState<A> {
   /** The dependent incarnations linked to this instance, kept until each has ended and closed. */
   dependents: Set<Link> | undefined;
   /**
-   * Where a request that meets the instance destroyed goes on; none for an instance made without
-   * a successor, which nothing destroys.
+   * How many reads, unpinned calls and unpinned refreshes were posted to the instance and have not
+   * yet run their job. Each holds the instance from the step that issued it: an evicted, `Empty`
+   * instance one holds is not destroyed, so its job acts on the instance it was issued to.
    */
-  readonly onward: Onward<A> | undefined;
+  held: number;
   /**
-   * Whether an evict met the instance since its last acquire, cleared when the next begins. Stored,
-   * since the cell cannot tell an evict's close from a withdrawn acquire's.
+   * Whether an evict met the instance since a value last landed, cleared when the next lands.
+   * Stored, since the cell cannot tell an evict's close from a withdrawn acquire's.
    */
   evicted: boolean;
   /** Whether the instance is destroyed, set once, in the job that destroys it. */
   gone: boolean;
-}
-
-/**
- * How a read, an unpinned call or an unpinned refresh that meets a destroyed instance goes on to
- * the instance its key names now, made if there is none, or answers `Stopped` once there can be
- * none. A pinned call or refresh does not go on: its incarnation has ended, so it answers `Evicted`
- * where it is.
- */
-export interface Onward<A> {
-  readonly read: (link?: Link) => Effect.Effect<Linked<NodeBase<A>>, ReadError>;
-  readonly call: (name: string, input: Canonical) => Effect.Effect<unknown, ReadError>;
-  readonly refresh: (aimed: Canonical | undefined) => Effect.Effect<void, ReadError>;
-}
-
-const stopped: Effect.Effect<never, ReadError> = Effect.fail({
-  _tag: "Interrupted",
-  reason: "Stopped",
-});
-
-// Goes on to the instance its key names now, reading it through `successor` at each request, with
-// methods written once for every instance.
-class GoingOn<A> implements Onward<A> {
-  readonly #successor: () => Instance<A> | undefined;
-
-  constructor(successor: () => Instance<A> | undefined) {
-    this.#successor = successor;
-  }
-
-  #toNext<X>(
-    then: (next: Instance<A>) => Effect.Effect<X, ReadError>
-  ): Effect.Effect<X, ReadError> {
-    return Effect.suspend(() => {
-      const next = this.#successor();
-      return next === undefined ? stopped : then(next);
-    });
-  }
-
-  // The answer names the instance that gave it, so a dependent's pinned view reaches that one.
-  read(link?: Link): Effect.Effect<Linked<NodeBase<A>>, ReadError> {
-    return this.#toNext((next) =>
-      Effect.map(next.readLinked(link), (linked) =>
-        linked.at === undefined ? { ...linked, at: next as Instance<unknown> } : linked
-      )
-    );
-  }
-
-  call(name: string, input: Canonical): Effect.Effect<unknown, ReadError> {
-    return this.#toNext((next) => next.call(name, input));
-  }
-
-  refresh(aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
-    return this.#toNext((next) => next.refresh(aimed));
-  }
 }
 
 /**
@@ -215,8 +170,8 @@ export const reportDefect = <A>(
 
 /**
  * Whether the instance is destroyed: one a runtime made, whose incarnation an evict ended, and
- * whose cell then came back to `Empty` with nothing waiting. The runtime has forgotten it in that
- * job, and nothing steps it again but a pinned call, which answers at once.
+ * whose cell then came back to `Empty` with nothing waiting and no request held on it. The runtime
+ * has forgotten it in that job, and nothing steps it again but a pinned call, which answers at once.
  */
 export const destroyed = <A>(shared: InstanceState<A>): boolean => shared.gone;
 
@@ -255,12 +210,18 @@ export const refreshStateOf = <A>(shared: InstanceState<A>): RefreshState =>
   newestRefresh(shared.cell.phase) === undefined ? shared.lastRefresh : refreshing;
 
 /**
- * Whether work is in flight on a phase: an acquire, a running call, or demand waiting through a
- * close, whose readers and queued calls the next acquire serves. Derived, never stored.
+ * Whether work is in flight on a phase: an acquire, a running call, a call its incarnation's end
+ * left releasing, or demand waiting through a close, whose readers and queued calls the next
+ * acquire serves. Derived, never stored.
  */
 export const busyOf = <A>(shared: InstanceState<A>): boolean => {
-  const { cell } = shared;
-  return cell.phase._tag === "Acquiring" || cell.phase._tag === "Running" || demandOf(cell) > 0;
+  const { phase } = shared.cell;
+  return (
+    phase._tag === "Acquiring" ||
+    phase._tag === "Running" ||
+    ("releasing" in phase && phase.releasing !== undefined) ||
+    demandOf(shared.cell) > 0
+  );
 };
 
 /** When the value the instance holds landed; none while it holds none. */
@@ -372,14 +333,13 @@ export const makeInstanceState = <A, E>(
     heldAt: undefined,
     currentFrom: undefined,
     staleMarks: 0,
-    currentMarks: undefined,
     markedJob: 0,
     watching: false,
     cell: emptyCell,
     current: undefined,
     unended: undefined,
     running: undefined,
-    callStages: undefined,
+    heldCalls: undefined,
     params: first,
     lastRefresh: settled,
     landed: undefined,
@@ -389,7 +349,7 @@ export const makeInstanceState = <A, E>(
     calling: undefined,
     closes: undefined,
     dependents: undefined,
-    onward: options.successor === undefined ? undefined : new GoingOn(options.successor),
+    held: 0,
     evicted: false,
     gone: false,
   };
@@ -425,6 +385,7 @@ export const withdrawWaiter = <A>(
 export const addCall = <A>(
   shared: InstanceState<A>,
   caller: Caller,
+  kind: Call["kind"],
   name: string,
   taken: Canonical,
   admission: Admission,
@@ -439,6 +400,7 @@ export const addCall = <A>(
     call: {
       id,
       name,
+      kind,
       text: taken.text,
       input: taken.value,
       admission,
@@ -493,22 +455,4 @@ export const stampLanding = <A>(shared: InstanceState<A>): void => {
   // is unless a mark came after it began.
   shared.currentFrom = now;
   shared.heldAt = undefined;
-};
-
-/**
- * Whether the call that `job` runs may still commit what its body did: it is the lane's running
- * call, not superseded, and some caller still waits on it. A call every caller left was
- * interrupted, and one a newer call superseded is answered `Superseded`, so neither lands its stage
- * nor marks the value current, even when its body succeeded before the interrupt reached it. A
- * refresh is the exception to callers leaving: it serves the value, so reads that found the value
- * stale while it ran count on it landing, or on its failure holding off the next fetch.
- */
-export const mayCommit = <A>(shared: InstanceState<A>, job: number): boolean => {
-  const { phase } = shared.cell;
-  return (
-    phase._tag === "Running" &&
-    phase.job === job &&
-    !phase.call.superseded &&
-    (phase.call.name === refreshName || !deserted(phase.call))
-  );
 };

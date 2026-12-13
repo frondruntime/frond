@@ -75,6 +75,45 @@ describe("useNode", () => {
     expect(acquires).toBe(1);
   });
 
+  test("an unmount evicts nothing: a remount renders the same incarnation, on one acquire", async () => {
+    const realm = Realm.make();
+    const runtime = start(realm);
+    let acquires = 0;
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            acquires += 1;
+            return yield* Effect.succeed(acquires);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const Seats = () => <p>{useNode(Desk).result}</p>;
+    let setShown: (shown: boolean) => void = () => undefined;
+    const Shell = () => {
+      const [shown, set] = useState(true);
+      setShown = set;
+      return shown ? <Seats /> : <p>hidden</p>;
+    };
+
+    const view = await mount(runtime, <Shell />);
+    expect(view.text()).toBe("1");
+    await act(async () => setShown(false));
+    expect(view.text()).toBe("hidden");
+    expect(peek(realm, runtime.handle(Desk).state)._tag).toBe("Ready");
+
+    await act(async () => setShown(true));
+    expect(view.text()).toBe("1");
+    expect(acquires).toBe(1);
+  });
+
   test("an evict while mounted suspends again and renders the next incarnation's value", async () => {
     const runtime = start();
     const second = Deferred.makeUnsafe<void>();

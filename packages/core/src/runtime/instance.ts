@@ -11,7 +11,7 @@
 // - `answer.ts`: how exits and answers cross between the kernel and the Effect face;
 // - `refreshRouting.ts`: where a refresh goes, and when its params land.
 import type { Computed, Realm } from "@frondruntime/sorus-effect";
-import { type Duration, Effect, Fiber, type Scope } from "effect";
+import { type Duration, Effect, Fiber, type Scope, type Tracer } from "effect";
 import type { Scheduler } from "../kernel/scheduler";
 import { type Canonical, noValue } from "../key";
 import type {
@@ -40,10 +40,10 @@ import {
 } from "./instanceState";
 import { type Commits, InstanceJobs } from "./job";
 import type { Projection } from "./projection";
-import { routeRefresh } from "./refreshRouting";
+import { refreshRequest, routeRefresh } from "./refreshRouting";
 import type { InstanceReports } from "./reports";
-import { demand, place } from "./request";
-import type { Spans, Where } from "./spans";
+import { demand, place, type Request } from "./request";
+import { type Spans, type Where, withCallerSpan } from "./spans";
 import { validityFor, watchValidity } from "./validity";
 
 /** A dependency as an incarnation's acquire reads it: its instance and its operations' names. */
@@ -52,7 +52,12 @@ export interface ResolvedDependency {
   readonly declaredAs: string;
   /** The dependency's node name, for `DependencyFailed`. */
   readonly name: string;
-  readonly instance: Instance<unknown>;
+  /**
+   * The instance the dependency's key names now, made if there is none, or none once the runtime
+   * stopped: resolved as the dependent's read registers, so the read and the view it makes reach
+   * the instance the read was issued to.
+   */
+  readonly instance: () => Instance<unknown> | undefined;
   readonly operations: ReadonlyArray<string>;
   /** Whether the dependency declares a refresh, which its view then offers. */
   readonly refreshes: boolean;
@@ -117,15 +122,10 @@ export interface InstanceOptions<A, E> {
   /** How the instance files its reports; an instance made without them files none. */
   readonly reports?: InstanceReports;
   /**
-   * The instance its key names now, made if there is none, or none once the runtime stopped. An
-   * instance made with one is destroyed when an evict's close ends with nothing waiting, and a
-   * request that meets it destroyed goes on to this one. An instance made without one is never
-   * destroyed: its next read acquires again.
-   */
-  readonly successor?: () => Instance<A> | undefined;
-  /**
    * Told in the job that destroys the instance, with that job's projection writes, so the runtime
-   * forgets it in the same job and commits with it.
+   * forgets it in the same job and commits with it. An instance made with it is destroyed when an
+   * evict leaves it `Empty` with nothing waiting and no request held on it; one made without it is
+   * never destroyed: its next read acquires again.
    */
   readonly destroyed?: (commits: Commits) => void;
   /**
@@ -182,10 +182,21 @@ export interface Instance<A> {
    */
   readonly call: (name: string, input: Canonical) => Effect.Effect<unknown, ReadError>;
   /**
-   * Reads as `read` does, linking the dependent incarnation in the read's demand job, and answers
-   * the incarnation that held the value too.
+   * A read as `read` makes one, to be issued with `requestOn`, linking the dependent incarnation in
+   * the read's demand job, and answering the incarnation that held the value too.
    */
-  readonly readLinked: (link?: Link) => Effect.Effect<Linked<NodeBase<A>>, ReadError>;
+  readonly readRequest: (link?: Link) => Request<Linked<NodeBase<A>>>;
+  /** A call as `call` makes one, to be issued with `requestOn`; its body's span hangs off `parent`. */
+  readonly callRequest: (
+    name: string,
+    input: Canonical,
+    parent: Tracer.AnySpan | undefined
+  ) => Request<unknown>;
+  /** A refresh as `refresh` makes one, to be issued with `requestOn`, hanging off `parent`. */
+  readonly refreshRequest: (
+    params: Canonical | undefined,
+    parent: Tracer.AnySpan | undefined
+  ) => Request<void>;
   /**
    * Calls as `call` does, pinned to `incarnation`: once that incarnation is closing or ended, the
    * call answers `Interrupted` with `Evicted` at once.
@@ -254,7 +265,7 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   get read(): Effect.Effect<NodeBase<A>, ReadError> {
-    return Effect.map(demand(this.#shared, this.#jobs), (linked) => linked.value);
+    return Effect.map(Effect.callback(demand(this.#shared, this.#jobs)), (linked) => linked.value);
   }
 
   get evict(): Effect.Effect<void> {
@@ -289,11 +300,19 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   call(name: string, input: Canonical): Effect.Effect<unknown, ReadError> {
-    return place(this.#shared, this.#jobs, name, input);
+    return withCallerSpan((parent) => Effect.callback(this.callRequest(name, input, parent)));
   }
 
-  readLinked(link?: Link): Effect.Effect<Linked<NodeBase<A>>, ReadError> {
+  readRequest(link?: Link): Request<Linked<NodeBase<A>>> {
     return demand(this.#shared, this.#jobs, link);
+  }
+
+  callRequest(
+    name: string,
+    input: Canonical,
+    parent: Tracer.AnySpan | undefined
+  ): Request<unknown> {
+    return place(this.#shared, this.#jobs, name, input, parent);
   }
 
   callPinned(
@@ -301,7 +320,9 @@ class LiveInstance<A> implements Instance<A> {
     name: string,
     input: Canonical
   ): Effect.Effect<unknown, ReadError> {
-    return place(this.#shared, this.#jobs, name, input, incarnation);
+    return withCallerSpan((parent) =>
+      Effect.callback(place(this.#shared, this.#jobs, name, input, parent, incarnation))
+    );
   }
 
   interruptUnstarted(): void {
@@ -309,7 +330,11 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   refresh(aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
-    return routeRefresh(this.#shared, this.#jobs, aimed);
+    return withCallerSpan((parent) => Effect.callback(this.refreshRequest(aimed, parent)));
+  }
+
+  refreshRequest(aimed: Canonical | undefined, parent: Tracer.AnySpan | undefined): Request<void> {
+    return refreshRequest(this.#shared, this.#jobs, aimed, parent);
   }
 
   refreshPinned(incarnation: number, aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
@@ -333,18 +358,24 @@ export const makeInstance = <A, E>(
     const shared = makeInstanceState(options, context);
     // A handle still bound to the destroyed instance reads it, so its params go back to the key's
     // first, as the key's next instance starts with them.
-    const jobs = new InstanceJobs(shared, (commits) => {
-      shared.params = options.params ?? noValue;
-      options.destroyed?.(commits);
-    });
+    const { destroyed: forget } = options;
+    const jobs = new InstanceJobs(
+      shared,
+      forget === undefined
+        ? undefined
+        : (commits) => {
+            shared.params = options.params ?? noValue;
+            forget(commits);
+          }
+    );
     yield* watchValidity(shared, jobs);
     const instance = new LiveInstance(shared, jobs);
     shared.self = instance;
 
     // The dispose job starts every close the instance still owes, so once it has run, `closes`
     // holds each one: the finalizer waits for its own job and its own closes, nothing wider. A
-    // destroyed instance owes none, and is left undisposed, so a request that still meets it goes
-    // on to its key's next instance rather than answering `Stopped`.
+    // destroyed instance owes none, and is left undisposed, so a pinned call that still meets it
+    // answers `Evicted`, as its ended incarnation does, rather than `Stopped`.
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         if (!destroyed(shared)) {

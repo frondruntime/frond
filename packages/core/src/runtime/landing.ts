@@ -1,40 +1,55 @@
 // A call's landing: what its settle does, in its job, before the job steps it.
 //
 // A body that succeeded while its call was still the lane's lands: its stage, the writes its
-// `ctx.update` held back, lands in the job's one Sorus update, and a refresh's params land with it.
-// Every other end drops the stage, so a body that failed, timed out, was interrupted or superseded,
-// or ran on an incarnation that has ended leaves every box as it was. A refresh that failed records
-// its failure until the incarnation ends.
+// `ctx.update` held back, lands in the job's one Sorus update, and a refresh's params land with it,
+// and so does an operation body's last validity word, once its stage has landed. Every other end
+// drops the stage and the word, so a body that failed, timed out, was interrupted or superseded,
+// or ran on an incarnation that has ended leaves every box as it was, and its validity mark with
+// them. A refresh that failed records its failure until the incarnation ends.
 import { Exit } from "effect";
 import type { Intent } from "../kernel/cell";
-import { refreshName } from "../node";
+import { lands } from "../kernel/lane";
 import { asFault, toJobExit, workEndOf } from "./answer";
-import {
-  type InstanceState,
-  mayCommit,
-  type StagedCall,
-  settled,
-  stampLanding,
-} from "./instanceState";
+import { type HeldCall, type InstanceState, settled, stampLanding } from "./instanceState";
 import { paramsOf } from "./refreshRouting";
 import { dropStage, landStage } from "./stage";
-import { becomeCurrent, holdValidity } from "./validity";
+import { becomeCurrent, holdValidity, landWord } from "./validity";
+
+/**
+ * The releasing call on `job` ended for the cell, at its own settle or at the close limit: what
+ * its body staged, and its validity word, are dropped now, in this job, so an optimistic write is
+ * taken back with the call's answer, never later, after a `stop` that has answered. A body that
+ * already succeeded ends here.
+ */
+export const release = <A>(shared: InstanceState<A>, job: number): void => {
+  const staged = shared.heldCalls?.get(job);
+  if (staged === undefined) {
+    return;
+  }
+  shared.heldCalls?.delete(job);
+  if (staged.stage !== undefined) {
+    dropStage(staged.stage);
+  }
+  if (staged.ended !== undefined) {
+    shared.trace.callEnded(staged.ended.incarnation, job, staged.call, "Success");
+  }
+};
 
 /** A job's intent that a call's body ended. */
 type Settled = Extract<Intent, { readonly _tag: "Settled" }>;
 
 /**
- * Lands or drops what a settled call holds, and answers the intent the job steps: `intent`, or a
+ * Lands or drops what a settled call holds, and answers the intent the job steps, `intent` or a
  * defect in its place when the call's stage throws as it lands.
  */
 export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   if (intent._tag !== "Settled") {
     return intent;
   }
-  const staged = shared.callStages?.get(intent.job);
-  shared.callStages?.delete(intent.job);
+  const staged = shared.heldCalls?.get(intent.job);
+  shared.heldCalls?.delete(intent.job);
   const landed = landStaged(shared, intent, staged);
-  // A body that succeeded with a stage ends here, as its stage landed or not.
+  // A body that succeeded holding a record ends here, once what it held landed or dropped.
   if (staged?.ended !== undefined) {
     shared.trace.callEnded(
       staged.ended.incarnation,
@@ -49,13 +64,13 @@ export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
 const landStaged = <A>(
   shared: InstanceState<A>,
   intent: Settled,
-  staged: StagedCall | undefined
+  staged: HeldCall | undefined
 ): Settled => {
   const { phase } = shared.cell;
-  const current = mayCommit(shared, intent.job) && phase._tag === "Running";
-  const refreshes = current && phase.call.name === refreshName;
+  const current = lands(shared.cell, intent.job) && phase._tag === "Running";
+  const refreshes = current && phase.call.kind === "refresh";
   if (!current || intent.exit._tag !== "Success") {
-    if (staged !== undefined) {
+    if (staged?.stage !== undefined) {
       dropStage(staged.stage);
     }
     if (refreshes && intent.exit._tag === "Failure") {
@@ -64,7 +79,7 @@ const landStaged = <A>(
     }
     return intent;
   }
-  if (staged !== undefined) {
+  if (staged?.stage !== undefined) {
     // A recipe runs again as its stage lands, over the realm's values now; one that throws there
     // lands nothing, and the call ends in that defect, a refresh with its params as they were,
     // reported where the body ran, since the body's own success filed nothing.
@@ -93,6 +108,10 @@ const landStaged = <A>(
     if (!marked) {
       becomeCurrent(shared, "refresh");
     }
+  }
+  // An operation body's last validity word lands with its call, once its stage has landed.
+  if (staged?.word !== undefined) {
+    landWord(shared, staged.word);
   }
   return intent;
 };

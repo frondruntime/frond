@@ -223,11 +223,11 @@ export const makeWorkflows = ({
       fileAlso(answered, exit);
       return Effect.fail(answered);
     }
-    if (Cause.hasInterruptsOnly(exit.cause)) {
-      return Effect.fail(defectOf(exit.cause));
-    }
-    // Each caller's fault is its own, filed under the report of the program's death.
-    const fault: ReadError = defectOf(Cause.squash(exit.cause));
+    // Each caller's fault is its own, filed under the report of the program's death, or of its
+    // interruption of itself, which holds the cause.
+    const fault: ReadError = defectOf(
+      Cause.hasInterruptsOnly(exit.cause) ? exit.cause : Cause.squash(exit.cause)
+    );
     fileAlso(fault, exit);
     return Effect.fail(fault);
   };

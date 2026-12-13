@@ -36,10 +36,10 @@ export interface InspectedBase {
   /** The instance's ordinal in its runtime, as its events carry it: 1 for the first made. */
   readonly instance: number;
   /**
-   * The text that names the instance among its class's: the canonical form of what its key's
-   * projection answers, or of the whole key without one; `""` for a singleton.
+   * The text that names the instance among its class's: the canonical form of its key; `""` for
+   * a singleton.
    */
-  readonly identity: string;
+  readonly keyText: string;
   /** The frozen copy of the key the instance was named with; `undefined` for a node without one. */
   readonly key: unknown;
   /** The instance's latest incarnation, as its events count it; 0 before its first acquire. */
@@ -83,24 +83,24 @@ export type Inspection = ReadonlyArray<Inspected>;
 
 /**
  * One instance's part of an inspection, read from its own state: everything but its name, its
- * ordinal, its identity text and its dependencies' ordinals, which only the runtime knows, and what finds those: its
+ * ordinal, its key text and its dependencies' ordinals, which only the runtime knows, and what finds those: its
  * unended incarnation's lifetime and the links its dependents' reads made.
  */
 export interface InstanceReading {
-  readonly fields: Omit<InspectedBase, "node" | "instance" | "identity" | "dependencies"> &
+  readonly fields: Omit<InspectedBase, "node" | "instance" | "keyText" | "dependencies"> &
     InspectedState;
   readonly lifetime: Lifetime | undefined;
   readonly dependents: ReadonlySet<Link>;
 }
 
 /**
- * An instance as the runtime made it: the node's name, its ordinal, its identity text, and how to
+ * An instance as the runtime made it: the node's name, its ordinal, its key text, and how to
  * read the instance.
  */
 export interface Made {
   readonly node: string;
   readonly ordinal: number;
-  readonly identity: string;
+  readonly keyText: string;
   readonly instance: { readonly inspect: () => InstanceReading };
 }
 
@@ -174,7 +174,7 @@ export const inspect = (made: ReadonlyArray<Made>): Inspection => {
   const readings = made.map((each) => ({
     node: each.node,
     ordinal: each.ordinal,
-    identity: each.identity,
+    keyText: each.keyText,
     ...each.instance.inspect(),
   }));
   // A dependent is found by its lifetime, and its place in `readings` takes its dependencies.
@@ -193,10 +193,10 @@ export const inspect = (made: ReadonlyArray<Made>): Inspection => {
       }
     }
   });
-  return readings.map(({ node, ordinal, identity, fields }, index) => ({
+  return readings.map(({ node, ordinal, keyText, fields }, index) => ({
     node,
     instance: ordinal,
-    identity,
+    keyText,
     ...fields,
     dependencies: dependencies[index] ?? [],
   }));

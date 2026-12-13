@@ -29,6 +29,18 @@ export type NodeArguments<K, P, R> = [P] extends [undefined]
       ? [key: typeof Frond.Key.none, params: P | typeof Frond.Params.keep]
       : [key: K, params: P | typeof Frond.Params.keep];
 
+/**
+ * What a hook takes after the node, with the key given as `G`: the key refuses a field the node's
+ * key type does not declare.
+ */
+export type ExactNodeArguments<K, P, R, G> = [P] extends [undefined]
+  ? Frond.ExactKeyArguments<K, G>
+  : [R] extends [undefined]
+    ? Frond.ExactKeyArguments<K, G>
+    : [K] extends [undefined]
+      ? [key: typeof Frond.Key.none, params: P | typeof Frond.Params.keep]
+      : [key: G & Frond.ExactKey<K, G>, params: P | typeof Frond.Params.keep];
+
 /** The params text of params, or `undefined` when they are not plain data. */
 const textOf = (params: unknown): string | undefined => {
   try {

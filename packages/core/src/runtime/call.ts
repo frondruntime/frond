@@ -10,13 +10,13 @@ import { Realm } from "@frondruntime/sorus-effect";
 import { Effect, Fiber, type Scope, type Tracer } from "effect";
 import { deserted } from "../kernel/admission";
 import type { Call } from "../kernel/cell";
-import { type ErasedContext, refreshName } from "../node";
+import type { ErasedContext } from "../node";
 import type { NodeBase } from "../nodeBase";
 import type { RefreshContext } from "../refresh";
 import { asFault, occurrenceOf, toJobExit, workEndOf } from "./answer";
 import type { Incarnation } from "./incarnation";
 import type { InstanceOptions } from "./instance";
-import { fork, type InstanceState, reportDefect } from "./instanceState";
+import { fork, type HeldCall, type InstanceState, reportDefect } from "./instanceState";
 import type { Jobs } from "./job";
 import type { Occurrence } from "./reports";
 import { noteSpan } from "./spans";
@@ -82,7 +82,7 @@ export const startCall = <A>(
   // Whether the body's fiber has ended: a write its own forked work makes after that lands in no
   // stage, since nothing would ever land or drop it.
   const life = { ended: false };
-  const body = bodyOf(shared, jobs, job, call, incarnation.lifetime.number, life);
+  const body = bodyOf(shared, job, call, life);
   if (body === undefined) {
     reportDefect(
       shared,
@@ -144,9 +144,10 @@ export const startCall = <A>(
       span,
     };
     shared.reports.settled(settled, exit, occurrence);
-    // A body that succeeded with a stage ends as its stage lands or not, so its stage keeps
-    // where it ran, and the landing ends it.
-    const staged = shared.callStages?.get(job);
+    // A body that succeeded holding a record, a stage or a validity word, ends at its landing,
+    // after what it holds lands or drops, so its end event always follows the validity change
+    // its word made; the record keeps where the body ran.
+    const staged = shared.heldCalls?.get(job);
     if (staged !== undefined && settled._tag === "Success") {
       staged.ended = occurrence;
     } else {
@@ -173,22 +174,34 @@ const answersCallers = <A>(shared: InstanceState<A>, job: number): boolean => {
   );
 };
 
+// Whether the cell still holds the call on `job`: running in the lane, or releasing as its
+// incarnation's close waits on it.
+const holdsCall = <A>(shared: InstanceState<A>, job: number): boolean => {
+  const { phase } = shared.cell;
+  return phase._tag === "Running"
+    ? phase.job === job
+    : "releasing" in phase && phase.releasing?.job === job;
+};
+
 // The body `call` runs with its input as `job`, handed the context `startCall` builds; none for
 // a name the node does not declare. Each body's `update` writes into a stage of the call's own,
-// which its settle lands or drops. An operation's body sees its node's validity, pinned to the
-// incarnation it runs on.
+// which its settle lands or drops. An operation's body sees its node's validity, whose words are
+// held with the call the same way.
 const bodyOf = <A>(
   shared: InstanceState<A>,
-  jobs: Jobs,
   job: number,
   call: Call,
-  number: number,
   life: { readonly ended: boolean }
 ):
   | ((ctx: ErasedContext & { readonly result: A }) => Effect.Effect<unknown, unknown, Scope.Scope>)
   | undefined => {
-  const update = stagedUpdate(shared, job, call.name, life);
-  if (call.name === refreshName) {
+  // Only an operation declared `optimistic` shows its writes while its body runs; a refresh never
+  // does: its stage opens visible.
+  const visible =
+    call.kind === "operation" && shared.operations.get(call.name)?.optimistic === true;
+  const held = heldOf(shared, job, call.name, life);
+  const update = stagedUpdate(shared, held, call.name, visible);
+  if (call.kind === "refresh") {
     const refresh = shared.options.refresh;
     return refresh === undefined
       ? undefined
@@ -197,33 +210,43 @@ const bodyOf = <A>(
   const operation = shared.operations.get(call.name);
   return operation === undefined
     ? undefined
-    : (ctx) =>
-        operation.body(
-          { ...ctx, update, validity: callValidity(shared, jobs, number, job) },
-          call.input
-        );
+    : (ctx) => operation.body({ ...ctx, update, validity: callValidity(shared, held) }, call.input);
 };
 
-// The `update` a body of `job` is handed: its first write opens the call's stage, named for the
-// call, and every write goes into it until the body ends; a write after that does nothing.
+// What the call on `job` holds until its settle, made at its body's first write or validity
+// word, answered until the body ends or the cell lets the call go, as its close gives up at its
+// limit; none after that, so a write or a word then does nothing.
+const heldOf =
+  <A>(shared: InstanceState<A>, job: number, name: string, life: { readonly ended: boolean }) =>
+  (): HeldCall | undefined => {
+    if (life.ended || !holdsCall(shared, job)) {
+      return undefined;
+    }
+    let held = shared.heldCalls?.get(job);
+    if (held === undefined) {
+      held = { stage: undefined, word: undefined, call: name, ended: undefined };
+      shared.heldCalls ??= new Map();
+      shared.heldCalls.set(job, held);
+    }
+    return held;
+  };
+
+// The `update` a body is handed: its first write opens the call's stage, named for the call and
+// visible when its operation is optimistic, and every write goes into it while the call is held.
 const stagedUpdate =
   <A>(
     shared: InstanceState<A>,
-    job: number,
+    held: () => HeldCall | undefined,
     name: string,
-    life: { readonly ended: boolean }
+    visible: boolean
   ): RefreshContext<unknown>["update"] =>
   (recipe) => {
-    if (life.ended) {
+    const holding = held();
+    if (holding === undefined) {
       return;
     }
-    let staged = shared.callStages?.get(job);
-    if (staged === undefined) {
-      staged = { stage: openStage(shared.realm, name), call: name, ended: undefined };
-      shared.callStages ??= new Map();
-      shared.callStages.set(job, staged);
-    }
-    writeStage(staged.stage, recipe);
+    holding.stage ??= openStage(shared.realm, name, visible);
+    writeStage(holding.stage, recipe);
   };
 
 // An unstarted body is interrupted on the job's stack, before it can enter author code. A

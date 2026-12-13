@@ -4,9 +4,9 @@
 // own, and so is each change of a value's validity. Each end says how the fiber that ran the work exited, keeping a defect apart from a declared
 // failure.
 //
-// An event carries ids, the names the code declared, and the identity text of the instance's key:
+// An event carries ids, the names the code declared, and the key text of the instance's key:
 // no params, no input, no channel value, no failure and no defect message. A node is told apart by
-// its declared name and its identity text, or a runtime-local ordinal, and its work by the
+// its declared name and its key text, or a runtime-local ordinal, and its work by the
 // incarnation and the job the kernel numbered it with. An end is the exit of the fiber that ran the work, so it is emitted
 // even when the kernel refuses that work's settle, and it may arrive before the state the settle
 // commits.
@@ -39,10 +39,10 @@ export interface EventBase extends Stamp {
   /** The instance's ordinal in its runtime: 1 for the first instance made, and so on. */
   readonly instance: number;
   /**
-   * The text that names the instance among its class's: the canonical form of what its key's
-   * projection answers, or of the whole key without one; `""` for a singleton.
+   * The text that names the instance among its class's: the canonical form of its key; `""` for
+   * a singleton.
    */
-  readonly identity: string;
+  readonly keyText: string;
   /** The instance's incarnation the work belongs to, counted from 1. */
   readonly incarnation: number;
 }
@@ -53,7 +53,11 @@ export type RuntimeEvent =
   | (EventBase & { readonly _tag: "AcquireEnded"; readonly job: number; readonly end: WorkEnd })
   /** A call's body started: an operation, or the refresh, by its declared name. */
   | (EventBase & { readonly _tag: "CallStarted"; readonly job: number; readonly call: string })
-  /** The call's body ended, with the declared name its start carried. */
+  /**
+   * The call's body ended, with the declared name its start carried. One that succeeded holding
+   * staged writes or a validity word ends as its call lands, after the `ValidityChanged` its word
+   * made.
+   */
   | (EventBase & {
       readonly _tag: "CallEnded";
       readonly job: number;
