@@ -66,6 +66,38 @@ class User extends Frond.Node(
     ),
   }
 ) {}
+class Pair extends Frond.Node(
+  {
+    name: "Pair",
+    key: Frond.Key.structure<
+      readonly [{ readonly id: string }, { readonly id: string; readonly label: string }]
+    >(),
+    result: Frond.Result.type<string>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (ctx) {
+        return yield* Effect.succeed(ctx.key[0].id);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+class Listed extends Frond.Node(
+  {
+    name: "Listed",
+    key: Frond.Key.structure<{ readonly shops: ReadonlyArray<{ readonly id: string }> }>(),
+    result: Frond.Result.type<string>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (ctx) {
+        return yield* Effect.succeed(ctx.key.shops.length.toString());
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
 class Desk extends Frond.Node(
   { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
   {
@@ -94,6 +126,21 @@ declare const wideEither: { readonly kind: "a"; readonly id: string; readonly mo
 declare const shopKey: Frond.KeyOf<typeof Shop>;
 declare const id: string;
 declare const flag: boolean;
+const goodPair = [{ id: "a" }, { id: "b", label: "ok" }] as const;
+const widePair = [
+  { id: "a", label: "extra" },
+  { id: "b", label: "ok" },
+] as const;
+declare const nestedUnion: {
+  readonly shop: { readonly id: string } | { readonly id: string; readonly name: string };
+  readonly tags: ReadonlyArray<string>;
+  readonly at: readonly [number, number];
+};
+declare const listedUnion: {
+  readonly shops: ReadonlyArray<
+    { readonly id: string } | { readonly id: string; readonly name: string }
+  >;
+};
 declare const unionGiven:
   | { readonly shopId: string }
   | { readonly shopId: string; readonly title: string };
@@ -116,6 +163,9 @@ export const accepted = [
   runtime.handle(User, id),
   runtime.handle(User, `user-${id}`),
   runtime.handle(Desk),
+  runtime.handle(Pair, goodPair),
+  runtime.handle(Pair, [{ id: "a" }, { id: "b", label: "ok" }]),
+  runtime.handle(Listed, { shops: [{ id: "a" }] }),
   runtime.handle(Shop, flag ? exact : { shopId: "b" }),
   // A limit of a type-only key: TypeScript reduces this union to its narrower member, since the
   // wider one is its subtype, so the row's field is gone before the key is checked.
@@ -134,6 +184,9 @@ export const refused = [
   runtime.handle(Shop), // MARK left out
   runtime.handle(Shop, unionGiven), // MARK union variable
   runtime.handle(Desk, { a: 1 }), // MARK singleton with key
+  runtime.handle(Pair, widePair), // MARK tuple position
+  runtime.handle(Tagged, nestedUnion), // MARK nested union
+  runtime.handle(Listed, listedUnion), // MARK element union
 ];
 
 export class Order extends Frond.Node(

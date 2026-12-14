@@ -39,7 +39,7 @@ export type ExactNodeArguments<K, P, R, G> = [P] extends [undefined]
     ? Frond.ExactKeyArguments<K, G>
     : [K] extends [undefined]
       ? [key: typeof Frond.Key.none, params: P | typeof Frond.Params.keep]
-      : [key: G & Frond.ExactKey<K, G>, params: P | typeof Frond.Params.keep];
+      : [key: Frond.ExactGivenKey<K, G>, params: P | typeof Frond.Params.keep];
 
 /** The params text of params, or `undefined` when they are not plain data. */
 const textOf = (params: unknown): string | undefined => {

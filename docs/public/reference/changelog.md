@@ -13,6 +13,14 @@ Published to npm under the `next` tag.
 - Sorus moves to 0.4.0: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are peers at
   exactly `0.4.0`, so an app installs that version beside Frond.
 
+- A key given as a tuple is checked position by position, and a union inside a key's field or
+  element, or one given to a hook beside params, is checked member by member: a member with a field
+  the key type does not declare no longer compiles. [Nodes](../nodes/nodes.md)
+
+- A refresh of a stale value that interrupts itself holds as a failed one does, with a `Defect`
+  refresh state, where a watched node started it again at once, without end.
+  [Validity](../work/validity.md)
+
 - An evicted instance that a read, call or refresh acquires again, then leaves before that
   acquire ends, is destroyed once the acquire's close ends, where it stayed `Idle`.
   [Nodes](../nodes/nodes.md)

@@ -7,6 +7,7 @@
 // or ran on an incarnation that has ended leaves every box as it was, and its validity mark with
 // them. A refresh that failed records its failure until the incarnation ends.
 import { Exit } from "effect";
+import { deserted } from "../kernel/admission";
 import type { Intent } from "../kernel/cell";
 import { lands } from "../kernel/lane";
 import { asFault, toJobExit, workEndOf } from "./answer";
@@ -75,6 +76,19 @@ const landStaged = <A>(
     }
     if (refreshes && intent.exit._tag === "Failure") {
       shared.lastRefresh = asFault(intent.exit.failure);
+      holdValidity(shared);
+    } else if (
+      refreshes &&
+      intent.exit._tag === "Interrupted" &&
+      !phase.call.superseded &&
+      !deserted(phase.call)
+    ) {
+      // The kernel interrupts a running refresh only when it is superseded or every caller left
+      // it; one that ends interrupted with neither interrupted itself. It holds a stale value as a
+      // failed refresh does, a defect holding the cause, so a watched node does not start the same
+      // refresh again at once. The kernel holds the exit the body ended with as `unknown`.
+      const exit = intent.exit.exit as Exit.Failure<unknown, unknown>;
+      shared.lastRefresh = { _tag: "Defect", defect: exit.cause };
       holdValidity(shared);
     }
     return intent;

@@ -65,5 +65,8 @@ export const Refused = () => {
   useNodes([[Shop, row]]); // MARK useNodes list
   useNode(Shop, unionGiven); // MARK useNode union
   useNodes({ orders: [Orders, row, { page: 2 }] }); // MARK useNodes with params
+  useNode(Orders, unionGiven, { page: 2 }); // MARK useNode params union
+  useNodeRead(Orders, unionGiven, { page: 2 }); // MARK useNodeRead params union
+  useNodes({ orders: [Orders, unionGiven, { page: 2 }] }); // MARK useNodes params union
   return <Preload nodes={[{ shop: [Shop, row] }]}>no</Preload>; // MARK Preload
 };

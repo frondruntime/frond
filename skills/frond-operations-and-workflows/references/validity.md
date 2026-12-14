@@ -90,7 +90,7 @@ test("a stale read answers the held list, and the refresh lands the new one", as
 - Declare a `refresh` on every node whose policy is `manual` or `timeBound`. Nothing else makes a stale value current, so a declaration without one fails to compile.
 - A read of a stale value answers the held result at once and starts one refresh; reads during it share that refresh. It lands the value `Current` unless a mark came after it began.
 - Only `handle.read`, a first watcher of `handle.state`, or `invalidate` on a watched node starts a stale refresh; that `invalidate` shares a refresh queued but not begun, and a watched value left stale with none in flight starts the next. A screen kept mounted while hidden does none of these, so run `handle.read` when it shows again.
-- A refresh that fails on a stale value holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
+- A refresh that fails on a stale value, or interrupts itself, holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
 - `context.validity.invalidate` and `confirm` land with the call's `context.update` writes, the body's last word winning. A call that fails, is interrupted or superseded, or loses its callers marks nothing, so after a failed call the caller runs `handle.validity.invalidate`. A dependency view's `validity.invalidate` is not the call's word: it marks the dependency at once, as its handle's does, and stays if the call then fails.
 
 ## Answers

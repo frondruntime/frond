@@ -74,19 +74,27 @@ export interface NotAFieldOfTheKey {
 /**
  * A given key as its key type allows it: every field the key type declares, and no other. A field
  * the key type does not declare reads as `never`, so a wider object, which TypeScript accepts
- * anywhere but in an object literal, is refused where the key is given.
+ * anywhere but in an object literal, is refused where the key is given. A tuple is checked
+ * position by position, and a field or an element is checked as the whole key is, a union member
+ * by member, since a wide member also fits an exact member's type.
  */
 export type ExactKey<K, G> =
-  G extends ReadonlyArray<infer GivenElement>
+  G extends ReadonlyArray<unknown>
     ? K extends ReadonlyArray<infer KeyElement>
-      ? ReadonlyArray<ExactKey<KeyElement, GivenElement>>
+      ? number extends G["length"]
+        ? ReadonlyArray<ExactPart<KeyElement, G[number]>>
+        : {
+            readonly [Index in keyof G]: Index extends keyof K
+              ? ExactPart<K[Index], G[Index]>
+              : ExactPart<KeyElement, G[Index]>;
+          }
       : never
     : G extends object
       ? K extends unknown
         ? G extends K
           ? {
               readonly [Field in keyof G]: Field extends keyof K
-                ? ExactKey<K[Field], G[Field]>
+                ? ExactPart<K[Field], G[Field]>
                 : NotAFieldOfTheKey;
             }
           : never
@@ -95,13 +103,17 @@ export type ExactKey<K, G> =
         ? G
         : K;
 
+/** A field or an element of a given key, exact as a whole key is: every union member exact. */
+type ExactPart<K, G> = ExactKey<K, G> & EveryMemberExact<K, G>;
+
 /**
  * The key arguments a node of key type `K` takes, given as `G`: none, or the key with no field
  * beyond `K`'s.
  */
-export type ExactKeyArguments<K, G> = [K] extends [undefined]
-  ? []
-  : [key: G & ExactKey<K, G> & EveryMemberExact<K, G>];
+export type ExactKeyArguments<K, G> = [K] extends [undefined] ? [] : [key: ExactGivenKey<K, G>];
+
+/** A key given as `G` for a node of key type `K`, refused when any of its members is wider. */
+export type ExactGivenKey<K, G> = G & ExactPart<K, G>;
 
 /**
  * The members of a given key that hold a field the key type does not declare. A union is checked

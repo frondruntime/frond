@@ -32,9 +32,15 @@ const staleAt = (at: number) => ({ _tag: "Stale", staleAt: at }) as const;
  * fails while `failing` is set.
  */
 const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "static" }>) => {
-  const log: { refreshes: number; failing: boolean; gate?: Deferred.Deferred<void> } = {
+  const log: {
+    refreshes: number;
+    failing: boolean;
+    interrupting: boolean;
+    gate?: Deferred.Deferred<void>;
+  } = {
     refreshes: 0,
     failing: false,
+    interrupting: false,
   };
   class Counter extends Frond.Node(
     {
@@ -79,6 +85,9 @@ const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "stat
           log.refreshes += 1;
           if (log.failing) {
             return yield* Effect.fail("refresh failed" as const);
+          }
+          if (log.interrupting) {
+            return yield* Effect.interrupt;
           }
           ctx.result.fetched = log.refreshes;
           yield* Effect.void;
@@ -289,6 +298,33 @@ describe("a manual node", () => {
         expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
 
         log.failing = false;
+        yield* counter.validity.invalidate;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        unwatch();
+      })
+    ));
+
+  test("a stale refresh of a watched value that interrupts itself holds, as a failed one does", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        log.interrupting = true;
+        yield* counter.validity.invalidate;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(1);
+        expect(peek(runtime.realm, counter.refreshState)._tag).toBe("Defect");
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+
+        log.interrupting = false;
         yield* counter.validity.invalidate;
         yield* Testing.settle(runtime);
         expect(log.refreshes).toBe(2);
