@@ -3,12 +3,10 @@
 // `key: Key.structure<{ readonly shopId: string }>()` for one instance per key. A key is plain data,
 // compared by value: its canonical form orders its fields, drops a field whose value is
 // `undefined`, keeps an array element that is, and reads `-0` as `0`, so two keys that hold the
-// same data name the same instance however each object was spelled. A structure key may project
-// itself, `Key.structure<Row>((key) => ({ id: key.id }))`, and then its identity is the canonical
-// form of what the projection answers: two keys whose projections hold the same data name one
-// instance, and the key that made it is the one its bodies read. Each instance keeps a frozen copy
-// of the key it was first named with, so a later write to the caller's object cannot change what
-// its acquire and its operations read as `ctx.key`.
+// same data name the same instance however each object was spelled. Every field of a key names the
+// instance: data a fetch needs that should not name an instance of its own is a param. Each
+// instance keeps a frozen copy of its key, so a later write to the caller's object cannot change
+// what its acquire and its operations read as `ctx.key`.
 
 /** The key a node's key type sits under; it holds no value at runtime. */
 declare const keyTypeKey: unique symbol;
@@ -16,13 +14,9 @@ declare const keyTypeKey: unique symbol;
 /** The key a key declaration's runtime half sits under. */
 export const keyDeclarationKey: unique symbol = Symbol("frond/key-declaration");
 
-/**
- * What a node's key declaration holds at runtime: whether each key names an instance of its own,
- * and the projection that decides which keys share one, when it declares one.
- */
+/** What a node's key declaration holds at runtime: whether each key names an instance of its own. */
 export interface KeyDeclaration {
   readonly keyed: boolean;
-  readonly project: ((key: unknown) => unknown) | undefined;
 }
 
 /** What `Key.singleton` and `Key.structure` answer: the key's type, and how it names instances. */
@@ -30,20 +24,6 @@ export interface KeyType<K> {
   readonly [keyTypeKey]?: (key: K) => K;
   readonly [keyDeclarationKey]: KeyDeclaration;
 }
-
-/**
- * What a key's projection may answer, as far as a type can tell: a primitive, `null`, an array, or
- * an object that is neither a function nor a promise. An object typed by an interface, as a key
- * often is, compiles; the runtime walks the answer and refuses what is not plain data, such as a
- * `Date` or `NaN`.
- */
-export type Projected =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<unknown>
-  | (object & { readonly then?: never; readonly call?: never });
 
 /**
  * A type made only of plain data, as a key and params are: strings, finite numbers, booleans,
@@ -83,37 +63,99 @@ type PlainField<V> = 0 extends 1 & V ? never : V extends undefined ? V : PlainDa
 /** The key arguments a node of key type `K` takes after its class: none when it has no key. */
 export type KeyArguments<K> = [K] extends [undefined] ? [] : [key: K];
 
+/** The key a field that is no part of a node's key sits under; it holds no value at runtime. */
+declare const notAFieldOfTheKey: unique symbol;
+
+/** What a given key's field reads as when the node's key type declares no such field. */
+export interface NotAFieldOfTheKey {
+  readonly [notAFieldOfTheKey]: never;
+}
+
+/**
+ * A given key as its key type allows it: every field the key type declares, and no other. A field
+ * the key type does not declare reads as `never`, so a wider object, which TypeScript accepts
+ * anywhere but in an object literal, is refused where the key is given. A tuple is checked
+ * position by position, and a field or an element is checked as the whole key is, a union member
+ * by member, since a wide member also fits an exact member's type.
+ */
+export type ExactKey<K, G> =
+  G extends ReadonlyArray<unknown>
+    ? K extends ReadonlyArray<infer KeyElement>
+      ? number extends G["length"]
+        ? ReadonlyArray<ExactPart<KeyElement, G[number]>>
+        : {
+            readonly [Index in keyof G]: Index extends keyof K
+              ? ExactPart<K[Index], G[Index]>
+              : ExactPart<KeyElement, G[Index]>;
+          }
+      : never
+    : G extends object
+      ? K extends unknown
+        ? G extends K
+          ? {
+              readonly [Field in keyof G]: Field extends keyof K
+                ? ExactPart<K[Field], G[Field]>
+                : NotAFieldOfTheKey;
+            }
+          : never
+        : never
+      : G extends K
+        ? G
+        : K;
+
+/** A field or an element of a given key, exact as a whole key is: every union member exact. */
+type ExactPart<K, G> = ExactKey<K, G> & EveryMemberExact<K, G>;
+
+/**
+ * The key arguments a node of key type `K` takes, given as `G`: none, or the key with no field
+ * beyond `K`'s.
+ */
+export type ExactKeyArguments<K, G> = [K] extends [undefined] ? [] : [key: ExactGivenKey<K, G>];
+
+/** A key given as `G` for a node of key type `K`, refused when any of its members is wider. */
+export type ExactGivenKey<K, G> = G & ExactPart<K, G>;
+
+/**
+ * The members of a given key that hold a field the key type does not declare. A union is checked
+ * member by member, since a wide member also fits an exact member's type.
+ */
+type WideMembers<K, G> = G extends unknown ? (G extends ExactKey<K, G> ? never : G) : never;
+
+/** Nothing when every member of a given key is exact; else what its wide members must be. */
+type EveryMemberExact<K, G> = [WideMembers<K, G>] extends [never]
+  ? unknown
+  : ExactKey<K, WideMembers<K, G>>;
+
 /** Names no key in a hook's arguments, for a node without a key that takes params after it. */
 const none: unique symbol = Symbol("Frond.Key.none");
 
 const singletonDeclaration: KeyType<undefined> = {
-  [keyDeclarationKey]: { keyed: false, project: undefined },
+  [keyDeclarationKey]: { keyed: false },
+};
+
+// It holds no key type at runtime, so one object serves every structure key's declaration.
+const structureDeclaration: Pick<KeyType<unknown>, typeof keyDeclarationKey> = {
+  [keyDeclarationKey]: { keyed: true },
 };
 
 /**
  * Declares a node's key. `Key.singleton()` declares one instance per runtime, named with no key.
- * `Key.structure<{ readonly shopId: string }>()` declares one instance per key, and a type that
- * is not plain data asks for an argument no value can fill, so the call does not compile. Its
- * optional projection decides identity: `Key.structure<Row>((key) => ({ id: key.id }))` names one
- * instance for every key with the same `id`, and the first key that names it is the one its
- * bodies read as `ctx.key`. The projection is pure and synchronous and answers plain data; what
- * it answers otherwise is refused with a `TypeError` where the key is given. `Key.none` fills the
- * key's place in a hook's arguments for a node without a key that takes params after it:
+ * `Key.structure<{ readonly shopId: string }>()` declares one instance per key, every field of it
+ * naming the instance. A type that is not plain data, or `never`, which no key could fill, asks for
+ * an argument no value can fill, so the call does not compile. `Key.none` fills the key's place in
+ * a hook's arguments for a node without a key that takes params after it:
  * `useNode(Settings, Frond.Key.none, params)`.
  */
 export const Key = {
   singleton: (): KeyType<undefined> => singletonDeclaration,
   // A constraint `K extends PlainData<K>` would be circular, so the check sits in the parameters.
   structure: <K>(
-    ...declared: [K] extends [PlainData<K>]
-      ? [project?: (key: K) => Projected]
-      : [keyIsNotPlainData: never]
-  ): KeyType<K> => ({
-    [keyDeclarationKey]: {
-      keyed: true,
-      project: declared[0] as ((key: unknown) => unknown) | undefined,
-    },
-  }),
+    ..._declared: [K] extends [never]
+      ? [keyIsNever: never]
+      : [K] extends [PlainData<K>]
+        ? []
+        : [keyIsNotPlainData: never]
+  ): KeyType<K> => structureDeclaration as KeyType<K>,
   none,
 } as const;
 
@@ -123,11 +165,8 @@ export interface Canonical {
   readonly value: unknown;
 }
 
-/**
- * What plain data in its canonical form belongs to: a node key, what a key's projection answers,
- * a node's params, or an operation's input.
- */
-export type PlainKind = "key" | "identity" | "params" | "input";
+/** What plain data in its canonical form belongs to: a node key, a node's params, or an operation's input. */
+export type PlainKind = "key" | "params" | "input";
 
 /**
  * Each kind's refusal: what it says the value holds, the path the value sits at, and, for a kind
@@ -143,7 +182,6 @@ const plainKinds: {
   key: { holds: "a node key holds", root: "key" },
   params: { holds: "node params hold", root: "params", object: "node params are a plain object" },
   input: { holds: "an operation input holds", root: "input" },
-  identity: { holds: "a key's projection answers", root: "identity" },
 };
 
 /**
@@ -154,6 +192,12 @@ export const noValue: Canonical = { text: "", value: undefined };
 
 const identifier = /^[A-Za-z_$][\w$]*$/;
 
+/** How deep a node key may nest arrays and objects: real keys nest a level or two. */
+export const keyDepthLimit = 32;
+
+/** How long a node key's text may be, as 0.x capped it: the text rides on every event. */
+export const keyTextLimit = 2048;
+
 /**
  * One walk over plain data: what a refusal says it holds, the path its value sits at, the fields
  * and indexes from there to the value walked now, the objects that value sits in, and whether the
@@ -162,13 +206,15 @@ const identifier = /^[A-Za-z_$][\w$]*$/;
 interface Walk {
   readonly holds: string;
   readonly root: string;
+  /** How many arrays and objects deep the walk may go; none for params and input. */
+  readonly depth: number | undefined;
   readonly trail: Array<string | number>;
   readonly ancestors: Array<object>;
   readonly copies: boolean;
 }
 
 // Builds the path only for a refusal, so a walk that accepts its value writes no path at all.
-const refuse = (walk: Walk, what: string): never => {
+const pathOf = (walk: Walk): string => {
   let path = walk.root;
   for (const step of walk.trail) {
     path =
@@ -178,16 +224,32 @@ const refuse = (walk: Walk, what: string): never => {
           ? `${path}.${step}`
           : `${path}[${JSON.stringify(step)}]`;
   }
-  throw new TypeError(`frond: ${walk.holds} only plain data, but ${path} is ${what}`);
+  return path;
 };
 
+const refuse = (walk: Walk, what: string): never => {
+  throw new TypeError(`frond: ${walk.holds} only plain data, but ${pathOf(walk)} is ${what}`);
+};
+
+// Names what a value that is not a plain object or array is: an instance of its class, an array or
+// an object from another realm, or an object that inherits from another.
 const kindOf = (value: object): string => {
+  if (Array.isArray(value)) {
+    return "an array from another realm or with another prototype";
+  }
   const prototype: unknown = Object.getPrototypeOf(value);
   const name =
     typeof prototype === "object" && prototype !== null && "constructor" in prototype
       ? (prototype.constructor as { readonly name?: unknown }).name
       : undefined;
-  return typeof name === "string" && name !== "" ? `a ${name}` : "an object with a prototype";
+  if (name === "Object") {
+    return Object.getPrototypeOf(prototype) === null
+      ? "an object from another realm"
+      : "an object that inherits from another object";
+  }
+  return typeof name === "string" && name !== ""
+    ? `${/^[AEIO]/.test(name) ? "an" : "a"} ${name}`
+    : "an object that inherits from another object";
 };
 
 const undefinedElement: Canonical = { text: "undefined", value: undefined };
@@ -227,6 +289,12 @@ const walkOf = (walk: Walk, value: unknown): Canonical => {
   if (walk.ancestors.includes(value)) {
     return refuse(walk, "the object it sits in");
   }
+  if (walk.depth !== undefined && walk.ancestors.length >= walk.depth) {
+    throw new TypeError(
+      `frond: ${walk.holds} at most ${walk.depth} levels of arrays and objects, but ` +
+        `${pathOf(walk)} is deeper`
+    );
+  }
   const prototype: unknown = Object.getPrototypeOf(value);
   if (Array.isArray(value) && prototype === Array.prototype) {
     walk.ancestors.push(value);
@@ -261,11 +329,16 @@ const walkOf = (walk: Walk, value: unknown): Canonical => {
   if (Object.getOwnPropertySymbols(value).length > 0) {
     return refuse(walk, "an object with a symbol field");
   }
-  walk.ancestors.push(value);
   const fields = value as Readonly<Record<string, unknown>>;
+  const names = Object.keys(fields);
+  // A field that is not enumerable would be in neither the text nor the copy.
+  if (Object.getOwnPropertyNames(value).length !== names.length) {
+    return refuse(walk, "an object with a field that is not enumerable");
+  }
+  walk.ancestors.push(value);
   let text = "{";
   const copied: Record<string, unknown> = {};
-  for (const field of Object.keys(fields).sort()) {
+  for (const field of names.sort()) {
     const read = fields[field];
     if (read !== undefined) {
       walk.trail.push(field);
@@ -295,7 +368,24 @@ const walkKind = (kind: PlainKind, value: unknown, copies: boolean): Canonical =
   ) {
     throw new TypeError(`frond: ${object}, but ${root} is ${describe(value)}`);
   }
-  return walkOf({ holds, root, trail: [], ancestors: [], copies }, value);
+  const walked = walkOf(
+    {
+      holds,
+      root,
+      depth: kind === "key" ? keyDepthLimit : undefined,
+      trail: [],
+      ancestors: [],
+      copies,
+    },
+    value
+  );
+  if (kind === "key" && walked.text.length > keyTextLimit) {
+    throw new TypeError(
+      `frond: a node key's text is at most ${keyTextLimit} characters, but key's is ` +
+        `${walked.text.length}`
+    );
+  }
+  return walked;
 };
 
 /**
@@ -318,29 +408,3 @@ export const canonicalOf = (kind: PlainKind, value: unknown): Canonical =>
  * `TypeError` naming where the key holds something that is not plain data.
  */
 export const keyText = (key: unknown): string => plainText("key", key);
-
-/**
- * The canonical form of a key under its declaration: the text that names its instance and the
- * frozen copy the instance keeps. The text is the key text without a projection; with one, it is
- * the text of what the projection answers when handed the frozen copy, so every spelling of a key
- * is projected from one object, its fields in the same order. The whole key is walked either way,
- * so a key that is not plain data is refused even where its projection leaves the field out.
- * Throws a `TypeError` naming where the key, or what its projection answers, holds what is not
- * plain data.
- */
-export const identityOf = (declaration: KeyDeclaration, key: unknown): Canonical => {
-  const canonical = canonicalOf("key", key);
-  return declaration.project === undefined
-    ? canonical
-    : {
-        text: plainText("identity", declaration.project(canonical.value)),
-        value: canonical.value,
-      };
-};
-
-/**
- * The identity text of a key under its declaration: its key text without a projection, which
- * walks the key once and copies nothing, or else the text `identityOf` answers.
- */
-export const identityText = (declaration: KeyDeclaration, key: unknown): string =>
-  declaration.project === undefined ? keyText(key) : identityOf(declaration, key).text;

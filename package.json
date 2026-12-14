@@ -12,9 +12,12 @@
     "check": "bun run lint && bun run typecheck && bun run test && bun run verify:pack",
     "format": "bunx biome format . --write",
     "lint": "bunx biome check .",
-    "test": "bun --conditions=source test ./packages/core/test ./packages/devtools/test ./packages/hub/test ./scripts/skills && cd packages/react && bun --conditions=source test ./test && cd ../../apps/playground && bun --conditions=source test ./test",
+    "test": "bun --conditions=source test ./packages/core/test ./packages/devtools/test ./packages/hub/test ./scripts/skills ./scripts/publish.test.ts && cd packages/react && bun --conditions=source test ./test && cd ../../apps/playground && bun --conditions=source test ./test",
     "typecheck": "bunx effect-tsgo tsc -p packages/core/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/core/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/core/tsconfig.host-meta.json --noEmit && bunx effect-tsgo tsc -p packages/react/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/react/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/devtools/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/devtools/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p packages/hub/tsconfig.json --noEmit && bunx effect-tsgo tsc -p packages/hub/tsconfig.tests.json --noEmit && bunx effect-tsgo tsc -p scripts/tsconfig.json && bunx effect-tsgo tsc -p apps/playground/tsconfig.json",
     "verify:pack": "bun scripts/pack.ts",
+    "npm:publish:alpha": "bun scripts/publish.ts --alpha",
+    "publish:npm": "bun scripts/publish.ts",
+    "publish:npm:dry-run": "bun scripts/publish.ts --dry-run",
     "skills": "bun scripts/skills/build.ts",
     "site": "bun run --cwd apps/site dev",
     "playground": "bun run --cwd apps/playground dev"

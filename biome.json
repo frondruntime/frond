@@ -67,10 +67,20 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                "paths": {
-                  "@frondruntime/sorus": "The kernel is pure: the runtime owns the Sorus realm.",
-                  "react": "The kernel is pure: it never imports React."
-                }
+                "patterns": [
+                  {
+                    "group": ["@frondruntime/*/src/**"],
+                    "message": "Do not import package-private source paths. Use the package export surface."
+                  },
+                  {
+                    "group": ["@frondruntime/sorus*", "@frondruntime/sorus*/**"],
+                    "message": "The kernel is pure: the runtime owns the Sorus realm."
+                  },
+                  {
+                    "group": ["react", "react/**", "react-dom", "react-dom/**"],
+                    "message": "The kernel is pure: it never imports React."
+                  }
+                ]
               }
             }
           }

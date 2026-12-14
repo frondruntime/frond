@@ -51,16 +51,20 @@ export type Validity<V extends ValidityPolicy = ValidityPolicy> = {
 
 /**
  * A node's validity as its own operation's body sees it: on a node whose policy is not `static`,
- * also `confirm`, for a body that wrote the fresh value the server answered.
+ * also `confirm`, for a body that wrote the fresh value the server answered. Here `invalidate` and
+ * `confirm` are noted with the call and land with it, in the update that lands its staged writes,
+ * the body's last word winning: a call that fails, is interrupted or superseded, or loses its
+ * callers marks nothing, so its caller marks the value stale through the handle. `state` reads the
+ * value as it stands, which the call's own word has not moved.
  */
 export type OperationValidity<V extends ValidityPolicy = ValidityPolicy> = Validity<V> &
   ([V] extends [Exclude<ValidityPolicy, "static">]
     ? {
         /**
          * Marks the value current, from the moment the call lands: it lands Current, and a
-         * time-bound value's `staleAfter` counts from then. It applies only if the body succeeds,
-         * an `invalidate` after it in the same body undoes it, and a mark from elsewhere after it
-         * keeps the value stale.
+         * time-bound value's `staleAfter` counts from then. It applies only if the call lands,
+         * an `invalidate` after it in the same body replaces it, and a mark from elsewhere after
+         * it keeps the value stale.
          */
         readonly confirm: Effect.Effect<void>;
       }

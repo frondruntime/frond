@@ -53,7 +53,8 @@ the caller is answered. A call that fails, times out, is interrupted, or is supe
 box as it was.
 
 The cost is that a staged write is invisible until landing, even to the body that made it, which
-sees the stage only inside a recipe. Each recipe also runs again as the stage lands, against the
+sees the stage only inside a recipe; an operation declared `optimistic` shows its writes while it
+runs, and takes them back if it does not land. Each recipe also runs again as the stage lands, against the
 values then present, so a write must be a function of what it reads, not of what it read earlier.
 [Operations](../work/operations.md)
 

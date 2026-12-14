@@ -5,7 +5,7 @@
 // when the tree is shown. A `Failed` or a `Defect` state, and a kept answer, such as `Stopped`,
 // are thrown for the nearest error boundary.
 import type { Frond } from "@frondruntime/core";
-import type { NodeArguments } from "./params";
+import type { ExactNodeArguments, NodeArguments } from "./params";
 import { useWatchedNode } from "./useWatchedNode";
 import { findValue, waitValue } from "./value";
 
@@ -25,12 +25,15 @@ import { findValue, waitValue } from "./value";
  * whose value may go stale once it is `Ready`, so a stale value renders at once and starts its
  * one refresh.
  */
-export const useNode = <A, E, Ops, K, P, R, I extends object>(
+export const useNode = <A, E, Ops, K, P, R, I extends object, G extends K = K>(
   node: Frond.NodeClass<A, E, Ops, K, P, R> & (new () => I),
-  ...args: NodeArguments<NoInfer<K>, NoInfer<P>, NoInfer<R>>
+  ...args: ExactNodeArguments<K, NoInfer<P>, NoInfer<R>, G>
 ): I => {
   // The React Compiler takes no spread in a hook's arguments, so the arguments go as one array.
-  const { watched, wanted, state, refreshDefect } = useWatchedNode(node, args);
+  const { watched, wanted, state, refreshDefect } = useWatchedNode(
+    node,
+    args as unknown as NodeArguments<K, P, R>
+  );
   if (refreshDefect !== undefined) {
     throw refreshDefect.defect;
   }

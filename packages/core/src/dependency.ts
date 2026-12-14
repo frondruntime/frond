@@ -8,7 +8,7 @@
 // none.
 import type { Computed } from "@frondruntime/sorus-effect";
 import { Data, type Effect } from "effect";
-import type { KeyArguments } from "./key";
+import type { ExactKeyArguments } from "./key";
 import type { KeyOf, NodeClass } from "./node";
 import type { NodeBase } from "./nodeBase";
 import type { RefreshCall } from "./refresh";
@@ -38,9 +38,19 @@ export interface KeyedDependency<C extends AnyNodeClass = AnyNodeClass> {
 /** Names a dependency with its key: `Dependency.on(Shop, { id })`, or `Dependency.on(Transport)`. */
 export const Dependency = {
   // The class's types are inferred one by one so the key is checked against the class's own.
-  on: <A, E, Ops, K, P, R, V extends ValidityPolicy, C extends NodeClass<A, E, Ops, K, P, R, V>>(
+  on: <
+    A,
+    E,
+    Ops,
+    K,
+    P,
+    R,
+    V extends ValidityPolicy,
+    C extends NodeClass<A, E, Ops, K, P, R, V>,
+    G extends K = K,
+  >(
     node: C & NodeClass<A, E, Ops, K, P, R, V>,
-    ...key: KeyArguments<NoInfer<K>>
+    ...key: ExactKeyArguments<K, G>
   ): KeyedDependency<C> =>
     // `KeyArguments<K>` is `[]` only where `K` is `undefined`, so the first argument is the key.
     ({ node, key: key[0] as KeyOf<C> }),

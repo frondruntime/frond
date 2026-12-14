@@ -15,6 +15,7 @@ const call = (id: number, name: string, admission: Call["admission"], text = `${
   admission,
   callers: [id],
   superseded: false,
+  kind: "operation",
 });
 
 const run = (cell: Cell, ...intents: ReadonlyArray<Intent>) => {

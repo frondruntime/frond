@@ -15,6 +15,11 @@ import type { Waiters } from "./waiters";
 export interface Call {
   readonly id: number;
   readonly name: string;
+  /**
+   * What the call runs: an operation's body, or the node's refresh. Set when the call is made, so
+   * the step tells them apart without reading a name.
+   */
+  readonly kind: "operation" | "refresh";
   /** The canonical text of the input it was made with; a call joins only one with the same text. */
   readonly text: string;
   /**
@@ -44,6 +49,22 @@ export type CallerAnswer =
   | { readonly _tag: "Interrupted"; readonly reason: InterruptReason }
   | { readonly _tag: "Rejected" };
 
+/**
+ * A running call whose incarnation ended while its body still ran: the body is being interrupted,
+ * and its callers are answered `reason` only when its own `Settled` arrives, once its fiber has
+ * exited and its finalizers have run, or when the close it waits under gives up at its limit.
+ * Every running call releases, whether callers are still on it or not, so the call ends for the
+ * cell at one of those two points, which a `Released` order names, and at no later settle.
+ */
+export interface Releasing {
+  /** The job the body runs as, whose `Settled` answers the callers. */
+  readonly job: number;
+  readonly callers: ReadonlyArray<number>;
+  readonly reason: InterruptReason;
+  /** The close the body is interrupted under, whose `Closed` answers the callers at the latest. */
+  readonly close: number;
+}
+
 export type Waiting = {
   readonly waiters: Waiters;
   readonly inbox: ReadonlyArray<Call>;
@@ -66,8 +87,12 @@ export type Phase =
       /** The failed attempt's scope closes as this job; the failure stands meanwhile. */
       readonly closing?: number;
     }
-  | ({ readonly _tag: "Closing"; readonly job: number } & Waiting)
-  | { readonly _tag: "Disposed" };
+  | ({
+      readonly _tag: "Closing";
+      readonly job: number;
+      readonly releasing?: Releasing;
+    } & Waiting)
+  | { readonly _tag: "Disposed"; readonly releasing?: Releasing };
 
 export interface Cell {
   readonly phase: Phase;
@@ -115,7 +140,9 @@ export type Order =
   | { readonly _tag: "AnswerCaller"; readonly to: number; readonly answer: CallerAnswer }
   | { readonly _tag: "Cascade" }
   | { readonly _tag: "Committed" }
-  | { readonly _tag: "Ended"; readonly reason: InterruptReason };
+  | { readonly _tag: "Ended"; readonly reason: InterruptReason }
+  /** The releasing call on `job` is no longer the cell's: what it holds back is dropped. */
+  | { readonly _tag: "Released"; readonly job: number };
 
 export const emptyCell: Cell = {
   phase: { _tag: "Empty" },

@@ -586,6 +586,52 @@ describe("close time limit", () => {
     expect(closeTimedOut(stopped)).toBe(true);
   });
 
+  test("a call's finalizer that outlives the limit has its caller answered at the limit", async () => {
+    let answered: string | undefined;
+    class Stuck extends Frond.Node(
+      { name: "Stuck", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          hold: Frond.Operation(
+            function* () {
+              return yield* Effect.onInterrupt(Effect.never, () => Effect.never);
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    const stopped = await closing("1 second", (runtime) =>
+      Effect.gen(function* () {
+        const stuck = runtime.handle(Stuck);
+        yield* stuck.read;
+        const call = yield* Effect.forkChild(
+          Effect.flatMap(Effect.flip(stuck.operations.hold()), (error) =>
+            Effect.sync(() => {
+              answered = error._tag === "Interrupted" ? error.reason : error._tag;
+            })
+          ),
+          { startImmediately: true }
+        );
+        yield* turns;
+        yield* stuck.evict;
+        yield* turns;
+        yield* TestClock.adjust("999 millis");
+        expect(answered).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(call);
+        expect(answered).toBe("Evicted");
+      })
+    );
+    expect(closeTimedOut(stopped)).toBe(true);
+  });
+
   test("a dependent stuck closing releases its dependency at its limit, and the dependency and its other dependents read again", async () => {
     class Session extends Frond.Node(
       {

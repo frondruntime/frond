@@ -27,7 +27,7 @@ import {
   workspaceRoot,
 } from "./packages.ts";
 
-type Tarballs = ReadonlyArray<readonly [ShippedPackage, string]>;
+export type Tarballs = ReadonlyArray<readonly [ShippedPackage, string]>;
 
 interface Manifest {
   readonly dependencies?: Readonly<Record<string, string>>;
@@ -350,8 +350,11 @@ const assertHubBin = async (project: string): Promise<void> => {
   console.log("hub bin ok");
 };
 
-/** Packs into `work/tarballs`, installs into `work/project`, and checks the install. */
-export const packAndSmoke = async (work: string): Promise<void> => {
+/**
+ * Packs into `work/tarballs`, installs into `work/project`, and checks the install. Answers the
+ * tarballs it checked, in dependency order, so a publish uploads those very files.
+ */
+export const packAndSmoke = async (work: string): Promise<Tarballs> => {
   const tarballs = join(work, "tarballs");
   const project = join(work, "project");
   mkdirSync(tarballs, { recursive: true });
@@ -371,6 +374,7 @@ export const packAndSmoke = async (work: string): Promise<void> => {
   run("typecheck", ["bunx", "tsc", "-p", "tsconfig.json"], project);
   console.log(run("run", ["bun", "index.tsx"], project).trimEnd());
   await assertHubBin(project);
+  return packed;
 };
 
 if (import.meta.main) {

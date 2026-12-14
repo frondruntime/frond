@@ -89,9 +89,9 @@ test("a stale read answers the held list, and the refresh lands the new one", as
 
 - Declare a `refresh` on every node whose policy is `manual` or `timeBound`. Nothing else makes a stale value current, so a declaration without one fails to compile.
 - A read of a stale value answers the held result at once and starts one refresh; reads during it share that refresh. It lands the value `Current` unless a mark came after it began.
-- Only `handle.read`, a first watcher of `handle.state`, or `invalidate` on a watched node starts a stale refresh. A screen kept mounted while hidden does none of these, so run `handle.read` when it shows again.
-- A refresh that fails on a stale value holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
-- `context.validity.confirm` marks the value current only if the call succeeds and nothing marked it stale since. An `invalidate` later in the same body undoes it.
+- Only `handle.read`, a first watcher of `handle.state`, or `invalidate` on a watched node starts a stale refresh; that `invalidate` shares a refresh queued but not begun, and a watched value left stale with none in flight starts the next. A screen kept mounted while hidden does none of these, so run `handle.read` when it shows again.
+- A refresh that fails on a stale value, or interrupts itself, holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
+- `context.validity.invalidate` and `confirm` land with the call's `context.update` writes, the body's last word winning. A call that fails, is interrupted or superseded, or loses its callers marks nothing, so after a failed call the caller runs `handle.validity.invalidate`. A dependency view's `validity.invalidate` is not the call's word: it marks the dependency at once, as its handle's does, and stays if the call then fails.
 
 ## Answers
 
@@ -103,7 +103,7 @@ test("a stale read answers the held list, and the refresh lands the new one", as
 | `ValidityPolicy` | `"static"`, `"manual"`, or `"timeBound"`: the `policy` of `resultValidity`. |
 | `ValidityState` | `{ _tag: "Current" }` or `{ _tag: "Stale", staleAt }`, `staleAt` in epoch milliseconds. A node holding no value, and a new incarnation, read `Current`. |
 | `ValidityCause` | Why a `ValidityChanged` event fired: `"invalidate"` and `"staleAfter"` make the value stale, `"refresh"` and `"confirm"` make it current. |
-| `OperationValidity` | An operation's `context.validity`: `state` and `invalidate` as above, plus `confirm`, which marks the value current as the call lands and restarts `staleAfter` from then. |
+| `OperationValidity` | An operation's `context.validity`: `state` as above, which the call's own word does not move; `invalidate`, which marks the value stale as the call lands; and `confirm`, which marks it current as the call lands, unless something else marked it stale after the body said so, and restarts `staleAfter` from then. |
 
 ## See also
 

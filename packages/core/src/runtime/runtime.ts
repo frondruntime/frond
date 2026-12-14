@@ -1,7 +1,8 @@
 // The runtime: one realm, one scheduler, and one instance per node class and key, made on first use
 // in a scope of its own inside the runtime's. Two keys name the same instance when their canonical
 // forms are equal; a node without a key has one instance. An instance an evict ended is destroyed in
-// the job that brings it back to `Empty` with nothing waiting, which a withdrawn acquire never does:
+// the job that brings it back to `Empty` with nothing waiting and no request held on it, which a
+// withdrawn acquire never does:
 // the runtime forgets it and closes its scope, and the class and key's next use makes a new one,
 // with the next ordinal, at its first incarnation and its key's first params. A handle is an
 // address, the class and key: taking one makes no instance, and neither does reading or watching
@@ -9,7 +10,8 @@
 // instance, and its state follows the key to whichever instance the key has, however it was made.
 // The runtime holds a key's handle weakly, so a key nobody holds a handle to, and that has no
 // instance, costs nothing; while someone holds it, the key answers that handle. Ordinals are
-// never reused. A request that still meets a destroyed instance goes on to the key's instance now.
+// never reused. A read, call or refresh resolves the key's instance in the step that registers it
+// there, and holds that instance until its job runs, so no request ever meets a destroyed one.
 // The first act of `stop` posts every instance's
 // dispose and interrupts its unstarted acquire, in one synchronous act, before any finalizer runs:
 // from then on `handle` never touches the scope, a read or an evict answers before it reaches the
@@ -64,14 +66,7 @@ import type { Publish, Subscribe } from "../channel";
 import { type Dependencies, DependencyCycle } from "../dependency";
 import type { RuntimeEvent, Sink } from "../event";
 import { makeScheduler, type Scheduler } from "../kernel/scheduler";
-import {
-  type Canonical,
-  canonicalOf,
-  identityOf,
-  identityText,
-  type KeyArguments,
-  noValue,
-} from "../key";
+import { type Canonical, canonicalOf, type ExactKeyArguments, keyText, noValue } from "../key";
 import { type Definition, definitionKey, type NodeClass, type NoOperations } from "../node";
 import type { Operation, Shaped } from "../operation";
 import type { RefreshCall, RefreshFailureOf, RefreshState } from "../refresh";
@@ -95,6 +90,7 @@ import type { Commits } from "./job";
 import { idle, type Projection } from "./projection";
 import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
+import { type Request, requestOn } from "./request";
 import { retryTargets } from "./retry";
 import {
   mintRuntimeId,
@@ -102,6 +98,7 @@ import {
   noWorkflowSpans,
   spansOf,
   whereOf,
+  withCallerSpan,
   workflowSpansOf,
 } from "./spans";
 import { takingInput } from "./takingPlain";
@@ -223,9 +220,19 @@ export interface Runtime {
    * equal key answers the same handle while someone holds it. A node without a key takes none.
    * Throws a `TypeError` when the key is not plain data.
    */
-  readonly handle: <A, E, Ops, K, P, R, V extends ValidityPolicy, I extends object>(
+  readonly handle: <
+    A,
+    E,
+    Ops,
+    K,
+    P,
+    R,
+    V extends ValidityPolicy,
+    I extends object,
+    G extends K = K,
+  >(
     node: NodeClass<A, E, Ops, K, P, R, V> & (new () => I),
-    ...key: KeyArguments<NoInfer<K>>
+    ...key: ExactKeyArguments<K, G>
   ) => Handle<I, E, Ops, P, R, V>;
   /**
    * Stops the runtime: every node's readers and every later read answer `Stopped`. Answers once
@@ -403,14 +410,14 @@ export const makeRuntime = ({
       }
     };
 
-    // The text that names an instance: a structure key's identity text, which throws a
-    // `TypeError` when the key, or what its projection answers, is not plain data, and `""` for a
-    // singleton. A class under a name another class claimed throws its `TypeError` first.
+    // The text that names an instance: a structure key's key text, which throws a `TypeError`
+    // when the key is not plain data, and `""` for a singleton. A class under a name another class
+    // claimed throws its `TypeError` first.
     const textOf = (node: AnyNode, key: unknown): string => {
       const { key: declaration, name } = definitionOf(node);
       claim(node, name);
       if (declaration.keyed) {
-        return identityText(declaration, key);
+        return keyText(key);
       }
       if (key !== undefined) {
         throw new TypeError(`frond: node ${name} declares no key, but was named with one`);
@@ -418,19 +425,21 @@ export const makeRuntime = ({
       return "";
     };
 
-    // Names an instance by its key's canonical form: its identity text, and the frozen copy the
-    // instance keeps, both from one read of the key; a projection reads the frozen copy.
+    // Names an instance by its key's canonical form: its key text, and the frozen copy the
+    // instance keeps, both from one read of the key.
     const named = (node: AnyNode, key: unknown): Named => {
       const { key: declaration, name } = definitionOf(node);
       if (!declaration.keyed) {
         return { node, text: textOf(node, key), key: undefined };
       }
       claim(node, name);
-      const { text, value } = identityOf(declaration, key);
+      const { text, value } = canonicalOf("key", key);
       return { node, text, key: value };
     };
 
-    // The instances a declaration names, each through `Dependency.on` with its key.
+    // The instances a declaration names, each through `Dependency.on` with its key. A declaration
+    // reads only its key, and one key names one instance, so the cycle walk, the instances an
+    // acquire reads, and a retry's targets all read one graph.
     const declaredBy = (instance: Named): ReadonlyArray<readonly [string, Named]> =>
       Object.entries<Dependencies[string]>(
         definitionOf(instance.node).dependencies?.(instance.key) ?? {}
@@ -547,23 +556,25 @@ export const makeRuntime = ({
         return closing !== undefined ? undefined : byNode.get(instance.node)?.get(instance.text);
       }
 
-      // A read, call or refresh reaches the key's instance, made if there is none; the key keeps
-      // this handle while it is held, so making the instance binds it. Once `stop` began it posts
-      // nothing: a job posted after its instance's dispose and closes have run is one `stop` would
-      // not wait for, and it would write the realm after `stop` answered.
+      // A read, call or refresh reaches the key's instance, made if there is none, resolved in
+      // the step that registers the request on it; the key keeps this handle while it is held, so
+      // making the instance binds it. Once `stop` began it posts nothing: a job posted after its
+      // instance's dispose and closes have run is one `stop` would not wait for, and it would
+      // write the realm after `stop` answered.
       protected using<X>(
-        then: (each: Instance<unknown>) => Effect.Effect<X, ReadError>
+        request: (each: Instance<unknown>) => Request<X>
       ): Effect.Effect<X, ReadError> {
-        return Effect.suspend(() => {
-          const each = closing === undefined ? instanceOf(this.#kept.instance) : undefined;
-          if (each === undefined) {
-            return stoppedRead;
-          }
-          if (this.#kept.bound !== undefined) {
-            bindLater(this.#kept.bound, each);
-          }
-          return then(each);
-        });
+        return requestOn(
+          () => {
+            const each = closing === undefined ? instanceOf(this.#kept.instance) : undefined;
+            if (each !== undefined && this.#kept.bound !== undefined) {
+              bindLater(this.#kept.bound, each);
+            }
+            return each;
+          },
+          request,
+          stoppedRead
+        );
       }
 
       get state(): Computed<Projection<unknown>> {
@@ -592,7 +603,10 @@ export const makeRuntime = ({
       }
 
       get read(): Effect.Effect<unknown, ReadError> {
-        this.#read ??= this.using((each) => each.read);
+        this.#read ??= Effect.map(
+          this.using((each) => each.readRequest()),
+          (linked) => linked.value
+        );
         return this.#read;
       }
 
@@ -614,7 +628,11 @@ export const makeRuntime = ({
       // runs with, and any other value as the caller's own, compared by identity.
       get operations(): AnyHandle["operations"] {
         this.#operations ??= callsOf(this.#definition.operations.keys(), (name, input) =>
-          takingInput(input, (taken) => this.using((each) => each.call(name, taken ?? noValue)))
+          takingInput(input, (taken) =>
+            withCallerSpan((parent) =>
+              this.using((each) => each.callRequest(name, taken ?? noValue, parent))
+            )
+          )
         );
         return this.#operations;
       }
@@ -663,7 +681,7 @@ export const makeRuntime = ({
       get refresh(): (params?: unknown) => Effect.Effect<void, ReadError> {
         this.#refresh ??= (params) =>
           takingParams(this.#declares, params, (taken) =>
-            this.using((each) => each.refresh(taken))
+            withCallerSpan((parent) => this.using((each) => each.refreshRequest(taken, parent)))
           );
         return this.#refresh;
       }
@@ -849,18 +867,15 @@ export const makeRuntime = ({
     // none once `stop` began. It starts from `first`, or else the first params its key's handle
     // kept, so its key's params are read once. A handle the key already has is bound to it in a
     // job posted before any the instance posts, so the handle reads its first commit.
-    // A key held by a handle is the identity's first key, so an instance made for the identity
-    // reads that key, beside the first params the handle read from it.
-    const instanceOf = (asked: Named, first?: Canonical): Instance<unknown> | undefined => {
-      const known = byNode.get(asked.node)?.get(asked.text);
+    const instanceOf = (instance: Named, first?: Canonical): Instance<unknown> | undefined => {
+      const known = byNode.get(instance.node)?.get(instance.text);
       if (known !== undefined) {
         return known;
       }
       if (closing !== undefined) {
         return undefined;
       }
-      const kept = keptAt(asked);
-      const instance = kept?.instance ?? asked;
+      const kept = keptAt(instance);
       const params = first ?? kept?.first ?? firstParamsOf(instance);
       const {
         acquire,
@@ -897,7 +912,6 @@ export const makeRuntime = ({
             spans: traced ? spansOf(where) : noSpans,
             where,
             reports: reports.instanceOf(name, ordinal),
-            successor: () => instanceOf(instance),
             retryTargets: () => retryFrom(made),
             destroyed: (commits) => {
               forget(instance, made, own, commits);
@@ -915,7 +929,7 @@ export const makeRuntime = ({
       instances.set(made, {
         node: name,
         ordinal,
-        identity: instance.text,
+        keyText: instance.text,
         instance: made,
         named: instance,
       });
@@ -977,7 +991,7 @@ export const makeRuntime = ({
           resolved.push({
             declaredAs,
             name: definition.name,
-            instance: made,
+            instance: () => instanceOf(dependency),
             operations: [...definition.operations.keys()],
             refreshes: definition.refresh !== undefined,
             declaresParams: declaresParams(definition),
@@ -1027,9 +1041,19 @@ export const makeRuntime = ({
       return kept.handle;
     };
 
-    const handle = <A, E, Ops, K, P, R, V extends ValidityPolicy, I extends object>(
+    const handle = <
+      A,
+      E,
+      Ops,
+      K,
+      P,
+      R,
+      V extends ValidityPolicy,
+      I extends object,
+      G extends K = K,
+    >(
       node: NodeClass<A, E, Ops, K, P, R, V> & (new () => I),
-      ...key: KeyArguments<NoInfer<K>>
+      ...key: ExactKeyArguments<K, G>
     ): Handle<I, E, Ops, P, R, V> => {
       // The key is walked once for its text; only a handle not made yet walks it again for its
       // canonical form.

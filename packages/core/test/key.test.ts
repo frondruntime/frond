@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { canonicalOf, keyText } from "../src/key";
+import { runInNewContext } from "node:vm";
+import { canonicalOf, keyDepthLimit, keyText, keyTextLimit, plainText } from "../src/key";
 
 describe("a key's canonical form", () => {
   test("ignores field order, and treats an undefined field as absent", () => {
@@ -141,5 +142,71 @@ describe("a key's canonical form", () => {
       expect(() => canonicalOf("key", key)).toThrow(TypeError);
       expect(() => canonicalOf("key", key)).toThrow(where);
     }
+  });
+
+  test("refuses an object with a field that is not enumerable, which neither text nor copy holds", () => {
+    const hidden = Object.defineProperty({ id: "a" }, "secret", { value: "s", enumerable: false });
+    expect(() => canonicalOf("key", { shop: hidden })).toThrow(
+      "frond: a node key holds only plain data, but key.shop is an object with a field that is " +
+        "not enumerable"
+    );
+    // The same walk serves params, which refuse it, and an operation's input, which takes such a
+    // value as the caller's own instead.
+    expect(() => plainText("params", { filter: hidden })).toThrow("params.filter");
+  });
+
+  test("refuses a key nested deeper than its limit, naming where", () => {
+    let deep: unknown = "leaf";
+    for (let level = 0; level < keyDepthLimit; level += 1) {
+      deep = { next: deep };
+    }
+    expect(keyText(deep)).toStartWith('{"next":');
+    expect(() => keyText({ next: deep })).toThrow(
+      `frond: a node key holds at most ${keyDepthLimit} levels of arrays and objects, but key${".next".repeat(keyDepthLimit)} is deeper`
+    );
+    // Far deeper than the limit is refused the same way, not by the stack.
+    let deeper: unknown = [];
+    for (let level = 0; level < 20_000; level += 1) {
+      deeper = [deeper];
+    }
+    expect(() => keyText(deeper)).toThrow(TypeError);
+    // Params keep no depth limit of their own.
+    expect(plainText("params", { deep: { next: deep } })).toStartWith('{"deep":');
+  });
+
+  test("refuses a key whose text is longer than its limit", () => {
+    const fits = "a".repeat(keyTextLimit - 2);
+    expect(keyText(fits)).toHaveLength(keyTextLimit);
+    expect(() => keyText(`${fits}a`)).toThrow(
+      `frond: a node key's text is at most ${keyTextLimit} characters, but key's is ${keyTextLimit + 1}`
+    );
+    // Params and input keep no length limit.
+    expect(plainText("params", { text: "a".repeat(keyTextLimit * 2) })).toHaveLength(
+      keyTextLimit * 2 + 11
+    );
+  });
+
+  test("names an object or an array from another realm, and one that inherits from another", () => {
+    const foreign = runInNewContext("({ object: { id: 'a' }, array: [1] })") as {
+      readonly object: object;
+      readonly array: ReadonlyArray<number>;
+    };
+    expect(() => keyText({ shop: foreign.object })).toThrow(
+      "key.shop is an object from another realm"
+    );
+    expect(() => keyText({ list: foreign.array })).toThrow(
+      "key.list is an array from another realm or with another prototype"
+    );
+    expect(() => keyText({ shop: Object.create({ id: "a" }) })).toThrow(
+      "key.shop is an object that inherits from another object"
+    );
+    class Item {
+      readonly id = "a";
+    }
+    expect(() => keyText({ item: new Item() })).toThrow("key.item is an Item");
+    class User {
+      readonly id = "a";
+    }
+    expect(() => keyText({ user: new User() })).toThrow("key.user is a User");
   });
 });

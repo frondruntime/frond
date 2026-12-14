@@ -88,7 +88,7 @@ describe("runtime.inspect", () => {
       {
         node: "Shop",
         instance: 1,
-        identity: '{"id":"a"}',
+        keyText: '{"id":"a"}',
         key: { id: "a" },
         incarnation: 1,
         state: "Ready",
@@ -103,7 +103,7 @@ describe("runtime.inspect", () => {
       {
         node: "Transport",
         instance: 2,
-        identity: "",
+        keyText: "",
         key: undefined,
         incarnation: 1,
         state: "Ready",
@@ -118,7 +118,7 @@ describe("runtime.inspect", () => {
       {
         node: "Shop",
         instance: 3,
-        identity: '{"id":"b"}',
+        keyText: '{"id":"b"}',
         key: { id: "b" },
         incarnation: 1,
         state: "Ready",

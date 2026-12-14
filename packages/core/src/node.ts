@@ -13,7 +13,7 @@
 // to the requirement channel. Its
 // dependencies, when it declares some, are read before its acquire runs, and the acquire and every
 // body see each as `ctx.dependencies.<name>`. Every node declares its key: `Key.singleton()` for one
-// instance per runtime, or `Key.structure<K>()` for one instance per key identity, and its
+// instance per runtime, or `Key.structure<K>()` for one instance per key text, and its
 // dependencies, its acquire, and every body read the key the instance was named with.
 // A node that declares params reads its first params from its key, and declares a refresh, the one
 // way to change them; its acquire and every body read the params as `ctx.params`. Its live body,
@@ -194,6 +194,8 @@ export interface OperationDefinition<A> {
     input: unknown
   ): Effect.Effect<unknown, unknown, Scope.Scope>;
   readonly admission: Admission;
+  /** Whether the body's `update` writes show while it runs. */
+  readonly optimistic: boolean;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -225,7 +227,7 @@ export interface LiveDefinition<A> {
  */
 export interface Definition<A, E> {
   readonly name: string;
-  /** How the node's keys name its instances: one for all, or one per key identity. */
+  /** How the node's keys name its instances: one for all, or one per key text. */
   readonly key: KeyDeclaration;
   /** The node's declared dependencies, read from an instance's key; none when absent. */
   readonly dependencies?: (key: unknown) => Dependencies;
@@ -334,7 +336,7 @@ export interface NodeDeclaration<
   readonly name: string;
   /**
    * The node's key: `Key.singleton()` for one instance per runtime, or `Key.structure<{ ... }>()`
-   * for one instance per key, or per what its projection answers when it declares one.
+   * for one instance per key, every field of it naming the instance.
    */
   readonly key: KeyType<K>;
   /** The type of the value the node's acquire answers: `Frond.Result.type<R>()`. */
@@ -538,6 +540,7 @@ export const Node = <
         {
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
+          optimistic: declared.optimistic,
         },
       ])
     ),

@@ -37,41 +37,51 @@ class Refused {
 }
 
 describe("0.x Key.structure projection (key: args => Key.structure({ ... }))", () => {
-  test("a field the 0.x key function left out shares one instance, and the first key wins", async () => {
-    const seen: Array<unknown> = [];
+  test("a field the 0.x key function left out moves to params, which one instance holds", async () => {
+    const seen: Array<string> = [];
     // 0.x: `key: (args) => Frond.Key.structure({ status: args.status })` over `{ status, sort }`.
+    // 1.0: every field of a key names the instance, so `sort` is a param of the `status` instance.
     class Positions extends Frond.Node(
       {
         name: "Positions",
-        key: Frond.Key.structure<{ readonly status: string; readonly sort: string }>((key) => ({
-          status: key.status,
-        })),
-        result: Frond.Result.type<string>(),
+        key: Frond.Key.structure<{ readonly status: string }>(),
+        result: Frond.Result.type<Box<string>>(),
+        params: Frond.Params((): { readonly sort: string } => ({ sort: "date" })),
       },
       {
         acquire: Frond.Acquire(
           function* (ctx) {
-            seen.push(ctx.key);
-            return yield* Effect.succeed(`${ctx.key.status} by ${ctx.key.sort}`);
+            seen.push(`${ctx.key.status} by ${ctx.params.sort}`);
+            return yield* Effect.succeed(
+              Box.make(ctx.realm, `${ctx.key.status} by ${ctx.params.sort}`)
+            );
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            seen.push(`${ctx.key.status} by ${ctx.params.sort}`);
+            const text = `${ctx.key.status} by ${ctx.params.sort}`;
+            ctx.update((_read, write) => {
+              write(ctx.result, text);
+            });
+            yield* Effect.void;
           },
           { timeout: "unbounded" }
         ),
       }
     ) {}
-    const runtime = await run(
-      Frond.Runtime.start({ closeTimeout: "unbounded", realm: Realm.make() })
-    );
-    const byDate = runtime.handle(Positions, { status: "open", sort: "date" });
-    const bySize = runtime.handle(Positions, { status: "open", sort: "size" });
-    expect(bySize).toBe(byDate);
-    expect((await run(bySize.read)).result).toBe("open by date");
+    const realm = Realm.make();
+    const runtime = await run(Frond.Runtime.start({ closeTimeout: "unbounded", realm }));
+    const open = runtime.handle(Positions, { status: "open" });
+    const node = await run(open.read);
+    expect(peek(realm, node.result)).toBe("open by date");
+    await run(open.refresh({ sort: "size" }));
+    expect(peek(realm, node.result)).toBe("open by size");
     expect(
-      (await run(runtime.handle(Positions, { status: "closed", sort: "size" }).read)).result
-    ).toBe("closed by size");
-    expect(seen).toEqual([
-      { status: "open", sort: "date" },
-      { status: "closed", sort: "size" },
-    ]);
+      peek(realm, (await run(runtime.handle(Positions, { status: "closed" }).read)).result)
+    ).toBe("closed by date");
+    expect(seen).toEqual(["open by date", "open by size", "closed by date"]);
     await run(runtime.stop);
   });
 });
@@ -157,14 +167,14 @@ describe("0.x result validity (Static, Manual, TimeBound, Stale, Expired)", () =
     expect((await run(rate.read)).result).toBe(1);
     await run(rate.evict);
     expect((await run(rate.read)).result).toBe(2);
-    // The evict destroyed the instance once its close ended, so the second acquire is the first
-    // incarnation of the key's next instance.
+    // The read was issued before the evict's close ended, so it kept the instance: the second
+    // acquire is the same instance's next incarnation.
     const acquired = runtime.collected.filter((event) => event._tag === "AcquireEnded");
     expect(
       acquired.map((event) => ("incarnation" in event ? [event.instance, event.incarnation] : []))
     ).toEqual([
       [1, 1],
-      [2, 1],
+      [1, 2],
     ]);
   });
 

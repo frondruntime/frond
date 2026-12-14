@@ -9,15 +9,16 @@
 // `Frond.Failure.classify(effect, entries)` labels the failures `effect` ends in: its entry for a
 // failure's tag wins over the class's own, its `default` applies only below it. The label rides on
 // the Effect cause, on failure reasons alone, so a defect or an interrupt inside the wrap is never
-// classified by it, and is kept by the failure object too, for a cause rebuilt without it, such as
-// by `Effect.retry`. Nested wraps merge per tag, and the outer one wins for the tags it names.
+// classified by it. A cause rebuilt after the wrap, as `Effect.retry` or a `catch` fails again,
+// holds no label, so a wrap meant to hold across a retry goes around the whole retry. Nested
+// wraps merge per tag, and the outer one wins for the tags it names.
 //
-// A failure with neither reads as `{ recovery: "unknown", report: "report" }`. The report reads
-// the classification once, where the body that met the failure ends. A failure a call into
-// another node answered was reported there, and keeps that report: a wrap around such a call does
-// not reclassify it, so a wrap around nothing but such calls does not compile.
+// A failure with no label and no class classification reads as
+// `{ recovery: "unknown", report: "report" }`. The report reads the classification once, where
+// the body that met the failure ends. A failure a call into another node answered was reported
+// there, and keeps that report: a wrap around such a call does not reclassify it, so a wrap around nothing but such calls does not compile.
 import { Cause, Context, Data, Effect, Schema } from "effect";
-import { entriesOf, keepFor, keptFor, Label, type LabelShape } from "./failureLabel";
+import { entriesOf, Label, type LabelShape } from "./failureLabel";
 import type { ReadError } from "./runtime/answer";
 
 /** Whether a new attempt the host starts can succeed. */
@@ -161,10 +162,8 @@ export const classify = <A, E, R>(
               return reason;
             }
             const label = Context.getOrUndefined(Cause.reasonAnnotations(reason), Label);
-            const inner =
-              label === undefined ? keptFor(reason.error) : entriesOf(label, reason.error);
+            const inner = label === undefined ? undefined : entriesOf(label, reason.error);
             const entries = inner === undefined ? own : { ...inner, ...own };
-            keepFor(reason.error, entries);
             return reason.annotate(Context.make(Label, { failure: reason.error, entries }), {
               overwrite: true,
             });

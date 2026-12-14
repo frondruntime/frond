@@ -196,6 +196,134 @@ describe("a refresh on a node with no incarnation", () => {
     expect(failures).toEqual([]);
   });
 
+  test("on a node whose close still runs, behind a read and a call issued before it, waits its turn in the lane", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const closing = open();
+    class Slow extends Frond.Node(
+      {
+        name: "Slow",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            log.push(`acquire ${label(ctx.params)}`);
+            if (log.length === 1) {
+              yield* Effect.addFinalizer(() => Deferred.await(closing));
+            }
+            return label(ctx.params);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          note: Frond.Operation(
+            function* (ctx) {
+              log.push(`note ${label(ctx.params)}`);
+              yield* Effect.void;
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            log.push(`refresh ${label(ctx.params)}`);
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const slow = runtime.handle(Slow);
+    await run(slow.read);
+    await run(slow.evict);
+    const reading = Effect.runFork(slow.read);
+    const noting = Effect.runFork(slow.operations.note());
+    const moving = Effect.runFork(slow.refresh({ page: 3, filter: "all" }));
+    await run(turns);
+    // The read and the call were issued under page 1, so the refresh's params wait behind them.
+    expect(peek(realm, slow.params)).toEqual({ filter: "all", page: 1 });
+    release(closing);
+    expect((await run(Fiber.join(reading))).result).toBe("all:1");
+    await run(Fiber.join(noting));
+    await run(Fiber.join(moving));
+    expect(log).toEqual(["acquire all:1", "acquire all:1", "note all:1", "refresh all:3"]);
+    expect(peek(realm, slow.params)).toEqual({ filter: "all", page: 3 });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  /** A node whose first acquire's close waits on `closing`; each acquire and refresh logs its params. */
+  const closingOf = (log: Array<string>, closing: Deferred.Deferred<void>) =>
+    class Slow extends Frond.Node(
+      {
+        name: "Slow",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        params: Frond.Params((): Page => ({ page: 1, filter: "all" })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            log.push(`acquire ${label(ctx.params)}`);
+            if (log.length === 1) {
+              yield* Effect.addFinalizer(() => Deferred.await(closing));
+            }
+            return label(ctx.params);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            log.push(`refresh ${label(ctx.params)}`);
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {};
+
+  test("on a node whose close still runs, two aimed at the same params fetch once, in its acquire", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const closing = open();
+    const slow = runtime.handle(closingOf(log, closing));
+    await run(slow.read);
+    await run(slow.evict);
+    const first = Effect.runFork(slow.refresh({ page: 3, filter: "all" }));
+    const second = Effect.runFork(slow.refresh({ page: 3, filter: "all" }));
+    await run(turns);
+    release(closing);
+    await run(Fiber.join(first));
+    await run(Fiber.join(second));
+    await run(turns);
+    expect(peek(realm, slow.params)).toEqual({ filter: "all", page: 3 });
+    expect(log).toEqual(["acquire all:1", "acquire all:3"]);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("on a node whose close still runs, one handed no params behind a read shares the read's acquire", async () => {
+    const { runtime, failures } = host();
+    const log: Array<string> = [];
+    const closing = open();
+    const slow = runtime.handle(closingOf(log, closing));
+    await run(slow.read);
+    await run(slow.evict);
+    const reading = Effect.runFork(slow.read);
+    const again = Effect.runFork(slow.refresh());
+    await run(turns);
+    release(closing);
+    await run(Fiber.join(reading));
+    await run(Fiber.join(again));
+    await run(turns);
+    expect(log).toEqual(["acquire all:1", "acquire all:1"]);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
   // The params a refresh aims at are written as soon as it meets a node with no incarnation, since
   // they are what that node's next acquire fetches with; how that acquire ends does not undo them.
   test("keeps its params when the acquire it started fails", async () => {

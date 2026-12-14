@@ -334,6 +334,216 @@ describe("an evicted instance nobody waits on is destroyed", () => {
   });
 });
 
+describe("a request issued before its evicted instance is destroyed keeps it", () => {
+  // A failed instance an evict empties at once: its first acquire fails while `down` holds.
+  const failing = () => {
+    const state = { down: true, ran: [] as Array<string> };
+    class Log extends Frond.Node(
+      {
+        name: "Log",
+        key: Frond.Key.structure<{ readonly id: string }>(),
+        result: Frond.Result.type<{ id: string; page: number }>(),
+        params: Frond.Params(() => ({ page: 0 })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            if (state.down) {
+              return yield* Effect.fail("down" as const);
+            }
+            return { id: ctx.key.id, page: ctx.params.page };
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          note: Frond.Operation(
+            function* (_ctx, input: string) {
+              state.ran.push(input);
+              return yield* Effect.succeed(input);
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    return { state, Log };
+  };
+
+  test("a queue operation issued first runs first, though a watcher issued the second", async () => {
+    const { state, Log } = failing();
+    const { realm, runtime, failures } = host();
+    const log = runtime.handle(Log, { id: "a" });
+    await run(Effect.exit(log.read));
+    expect(peek(realm, log.state)._tag).toBe("Failed");
+    state.down = false;
+    let issued = false;
+    const unwatch = Realm.watch(
+      realm,
+      (read) => read(log.state)._tag,
+      (tag) => {
+        if (tag === "Idle" && !issued) {
+          issued = true;
+          Effect.runFork(log.operations.note("second"));
+        }
+      }
+    );
+    Effect.runFork(log.evict);
+    Effect.runFork(log.operations.note("first"));
+    await run(turns);
+    await run(turns);
+    unwatch();
+
+    expect(issued).toBe(true);
+    expect(state.ran).toEqual(["first", "second"]);
+    // Both ran on the evicted instance, acquired again.
+    expect(listed(runtime)).toEqual([{ node: "Log", instance: 1, incarnation: 2 }]);
+    expect(failures).toEqual([]);
+  });
+
+  test("the newer of two refreshes lands, though a watcher issued it", async () => {
+    const { state, Log } = failing();
+    const { realm, runtime, failures } = host();
+    const log = runtime.handle(Log, { id: "a" });
+    await run(Effect.exit(log.read));
+    state.down = false;
+    let issued = false;
+    const unwatch = Realm.watch(
+      realm,
+      (read) => read(log.state)._tag,
+      (tag) => {
+        if (tag === "Idle" && !issued) {
+          issued = true;
+          Effect.runFork(log.refresh({ page: 2 }));
+        }
+      }
+    );
+    Effect.runFork(log.evict);
+    Effect.runFork(log.refresh({ page: 1 }));
+    await run(turns);
+    await run(turns);
+    unwatch();
+
+    expect(issued).toBe(true);
+    // The older refresh acquired with its params, and the newer one landed its own after it.
+    expect(peek(realm, log.params)).toEqual({ page: 2 });
+    expect(listed(runtime)).toEqual([{ node: "Log", instance: 1, incarnation: 2 }]);
+    expect(failures).toEqual([]);
+  });
+
+  test("a read interrupted before its job leaves no evicted instance behind", async () => {
+    const { Log } = failing();
+    const { runtime, failures } = host();
+    const log = runtime.handle(Log, { id: "a" });
+    await run(Effect.exit(log.read));
+    Effect.runFork(log.evict);
+    const reading = Effect.runFork(log.read);
+    reading.interruptUnsafe();
+    await run(turns);
+
+    expect(listed(runtime)).toEqual([]);
+    expect(failures).toEqual([]);
+  });
+
+  test("a read interrupted while the acquire it began runs leaves no evicted instance behind", async () => {
+    let down = true;
+    class Hanging extends Frond.Node(
+      {
+        name: "Hanging",
+        key: Frond.Key.structure<{ readonly id: string }>(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            if (down) {
+              return yield* Effect.fail("down" as const);
+            }
+            yield* Deferred.await(Deferred.makeUnsafe<void>());
+            return ctx.key.id;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const { runtime, failures } = host();
+    const hanging = runtime.handle(Hanging, { id: "a" });
+    await run(Effect.exit(hanging.read));
+    down = false;
+    Effect.runFork(hanging.evict);
+    const reading = Effect.runFork(hanging.read);
+    await run(turns);
+    expect(listed(runtime)).toEqual([{ node: "Hanging", instance: 1, incarnation: 2 }]);
+    await run(Fiber.interrupt(reading));
+    await run(turns);
+
+    expect(listed(runtime)).toEqual([]);
+    expect(failures).toEqual([]);
+  });
+
+  test("a refresh with other params on a dependent its dependency failed acquires it again", async () => {
+    let down = true;
+    class Source extends Frond.Node(
+      { name: "Source", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            if (down) {
+              return yield* Effect.fail("down" as const);
+            }
+            return "up";
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Page extends Frond.Node(
+      {
+        name: "Page",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        params: Frond.Params(() => ({ page: 1 })),
+        dependencies: Frond.Dependencies(() => ({ source: Frond.Dependency.on(Source) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(`${ctx.dependencies.source.result} ${ctx.params.page}`);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const { realm, runtime, failures } = host();
+    const page = runtime.handle(Page);
+    await run(Effect.exit(page.read));
+    expect(peek(realm, page.state)._tag).toBe("Failed");
+    down = false;
+    // The retry it starts restarts the dependency, whose cascade evicts the dependent; the
+    // refresh still holds it, so it acquires there with the refresh's params.
+    await run(page.refresh({ page: 7 }));
+
+    expect((await run(page.read)).result).toBe("up 7");
+    expect(peek(realm, page.params)).toEqual({ page: 7 });
+    expect(listed(runtime)).toEqual([
+      { node: "Page", instance: 1, incarnation: 2 },
+      { node: "Source", instance: 2, incarnation: 2 },
+    ]);
+    expect(failures).toEqual([]);
+  });
+});
+
 // Collects garbage until `done` holds, over a few turns, and answers whether it did.
 const collected = async (done: () => boolean): Promise<boolean> => {
   for (let round = 0; round < 20 && !done(); round += 1) {

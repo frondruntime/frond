@@ -7,27 +7,27 @@
 // passed since it landed. Nothing runs on the clock: a read notices the time, so a time-bound
 // value turns stale at the first read after `staleAfter`. A read of a stale value answers it at
 // once and starts one refresh, pinned to the incarnation that holds it, so it never reaches the
-// key's next instance. Marking a watched value stale starts the refresh at once, since a watcher
-// is a reader that will not read again, and a watcher arriving at a stale value starts it too. A
-// stale refresh that fails holds, starting nothing more, until the value is marked stale again
+// key's next instance. A watched value is decided as each job on its instance ends, since a
+// watcher is a reader that will not read again: one left stale, not held, with no refresh in
+// flight starts its refresh then, whether the job marked it, landed a refresh that fetched before
+// the mark, let a queued refresh go, or brought a new watcher. A stale refresh that fails holds, starting nothing more, until the value is marked stale again
 // or, under a time-bound policy, until `staleAfter` has passed since it failed, so a render loop
 // cannot hammer a failing fetch. A landing, the acquire's or any refresh's, makes the value
 // current.
 import { Source } from "@frondruntime/sorus-effect";
-import { Effect, type Scope } from "effect";
-import type { Intent } from "../kernel/cell";
+import { Context, Effect, type Scope, Tracer } from "effect";
 import { hasValue } from "../kernel/value";
 import type { ErasedValidity } from "../validity";
 import {
-  fork,
+  type CallWord,
+  type HeldCall,
   type InstanceState,
-  mayCommit,
   newestRefresh,
   stateOf,
   validityBoxOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
-import { routeRefresh } from "./refreshRouting";
+import { refreshRequest } from "./refreshRouting";
 
 // The machine has two states, Current and Stale, and these two functions are its only
 // transitions: each moves the value the instance holds, and each move is an event. There is no
@@ -64,25 +64,16 @@ export const holdValidity = <A>(shared: InstanceState<A>): void => {
 };
 
 /**
- * A call settled, in its job: one whose body marked the value current makes it current from now
- * when the body succeeded while the call may still commit, its stage landed, and nothing marked it
- * stale since.
+ * Applies the last validity word of an operation call that landed, in its settle's job, once its
+ * stage has landed: `invalidate` marks the value stale as the handle's `invalidate` does; `confirm`
+ * makes the value current from now, unless a mark from elsewhere came after it.
  */
-export const settleCurrentMark = <A>(shared: InstanceState<A>, intent: Intent): void => {
-  if (intent._tag !== "Settled") {
+export const landWord = <A>(shared: InstanceState<A>, word: CallWord): void => {
+  if (word._tag === "Invalidate") {
+    change(shared, undefined);
     return;
   }
-  const marks = shared.currentMarks?.get(intent.job);
-  if (marks === undefined) {
-    return;
-  }
-  shared.currentMarks?.delete(intent.job);
-  if (
-    intent.exit._tag === "Success" &&
-    mayCommit(shared, intent.job) &&
-    hasValue(shared.cell.phase) &&
-    marks === shared.staleMarks
-  ) {
+  if (word.marks === shared.staleMarks) {
     shared.currentFrom = shared.clock.currentTimeMillisUnsafe();
     shared.heldAt = undefined;
     becomeCurrent(shared, "confirm");
@@ -91,17 +82,13 @@ export const settleCurrentMark = <A>(shared: InstanceState<A>, intent: Intent): 
 
 /**
  * Run in a read's job: notices a time-bound value gone stale, and answers what starts the refresh
- * the read owes once the job has run, if one is owed and none is in flight. The refresh is pinned
- * to the incarnation that holds the value, and forked once the job has run, so it never runs on
- * the job's stack.
+ * the read owes once the job has run. A watched instance's refresh is owed by every job that leaves
+ * its value stale, so `owedRefresh` starts that one as the read's job ends, and the read starts
+ * none of its own.
  */
 export const noticeStale = <A>(shared: InstanceState<A>, jobs: Jobs): (() => void) | undefined => {
   const { rule } = shared;
-  const { phase } = shared.cell;
-  if (rule.policy === "static" || !hasValue(phase)) {
-    return undefined;
-  }
-  if (rule.policy === "timeBound") {
+  if (rule.policy === "timeBound" && hasValue(shared.cell.phase)) {
     const now = shared.clock.currentTimeMillisUnsafe();
     if (
       shared.staleAt === undefined &&
@@ -114,38 +101,37 @@ export const noticeStale = <A>(shared: InstanceState<A>, jobs: Jobs): (() => voi
       shared.heldAt = undefined;
     }
   }
+  return shared.watching ? undefined : owedRefresh(shared, jobs);
+};
+
+/**
+ * Answers what starts the refresh the instance's value owes now, if it owes one: a value that is
+ * stale, not held by a refresh that failed on it, with no refresh in flight. Run as each job on a
+ * watched instance ends, it decides from the cell whatever the job did, so a refresh that landed
+ * a value marked while it ran, a queued refresh whose caller left, and a mark with no refresh in
+ * flight each leave the value owing one, and a failed refresh's hold owes none until it lifts.
+ *
+ * What it answers posts the refresh's own job at once, pinned to the incarnation that holds the
+ * value, so it never reaches the key's next instance. That job places the refresh, and runs
+ * before any refresh body or landing a later job could start: every other job that finds the value
+ * still owing posts its refresh before this one's body can run, so it joins it in the lane, as a
+ * refresh aimed at the params in flight does, and one refresh fetches for one stale value.
+ */
+export const owedRefresh = <A>(shared: InstanceState<A>, jobs: Jobs): (() => void) | undefined => {
+  const { phase, incarnation } = shared.cell;
   if (
+    shared.rule.policy === "static" ||
+    !hasValue(phase) ||
     shared.staleAt === undefined ||
     shared.heldAt !== undefined ||
     newestRefresh(phase) !== undefined
   ) {
     return undefined;
   }
-  const incarnation = shared.cell.incarnation;
+  const parent = Context.getOrUndefined(shared.context, Tracer.ParentSpan);
   return () => {
-    fork(shared.context, Effect.ignore(routeRefresh(shared, jobs, undefined, incarnation)));
+    refreshRequest(shared, jobs, undefined, parent, incarnation)(() => undefined);
   };
-};
-
-// Posts a job that runs `change` and commits, then runs what it answers, then `done`.
-const postChange = (
-  jobs: Jobs,
-  label: string,
-  change: () => (() => void) | undefined,
-  done?: () => void
-): void => {
-  let starting: (() => void) | undefined;
-  jobs.postSteps(
-    label,
-    (commits) => {
-      starting = change();
-      jobs.touch(commits);
-    },
-    () => {
-      starting?.();
-      done?.();
-    }
-  );
 };
 
 const invalidate = <A>(
@@ -154,47 +140,32 @@ const invalidate = <A>(
   incarnation?: number
 ): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
-    postChange(
-      jobs,
+    jobs.postSteps(
       "Invalidate",
-      () => change(shared, jobs, incarnation),
+      (commits) => {
+        change(shared, incarnation);
+        jobs.touch(commits);
+      },
       () => resume(Effect.void)
     );
   });
 
-// Marks the value stale from now, unless it is stale already, and lifts a hold; a value watched
-// owes its refresh at once. One that `incarnation` no longer holds is left as it is. A refresh
-// already running fetched before the mark, so its landing leaves the value stale: a watched value
-// waits for it, then owes the next.
-const change = <A>(
-  shared: InstanceState<A>,
-  jobs: Jobs,
-  incarnation: number | undefined
-): (() => void) | undefined => {
-  const { phase } = shared.cell;
-  if (!hasValue(phase) || (incarnation !== undefined && incarnation !== shared.cell.incarnation)) {
-    return undefined;
+// Marks the value stale from now, unless it is stale already, and lifts a hold. One that
+// `incarnation` no longer holds is left as it is. A watched value's refresh is started by the job
+// the mark is made in as it ends, through `owedRefresh`, or, when a refresh is in flight, by the
+// job that leaves the value still stale with none: a refresh running before the mark lands it
+// stale, while one still queued runs after the mark and lands it current.
+const change = <A>(shared: InstanceState<A>, incarnation: number | undefined): void => {
+  if (
+    !hasValue(shared.cell.phase) ||
+    (incarnation !== undefined && incarnation !== shared.cell.incarnation)
+  ) {
+    return;
   }
   becomeStale(shared, shared.clock.currentTimeMillisUnsafe(), "invalidate");
   shared.markedJob = shared.cell.jobs;
   shared.staleMarks += 1;
   shared.heldAt = undefined;
-  if (!shared.watching) {
-    return undefined;
-  }
-  if (newestRefresh(phase) === undefined) {
-    return noticeStale(shared, jobs);
-  }
-  const holding = shared.cell.incarnation;
-  return () => {
-    fork(
-      shared.context,
-      Effect.andThen(
-        Effect.ignore(routeRefresh(shared, jobs, undefined, holding)),
-        Effect.sync(() => postChange(jobs, "Watched", () => noticeStale(shared, jobs)))
-      )
-    );
-  };
 };
 
 /**
@@ -210,29 +181,34 @@ export const validityFor = <A>(
     ? { state: validityBoxOf(shared) }
     : { state: validityBoxOf(shared), invalidate: invalidate(shared, jobs, incarnation) };
 
+const invalidated: CallWord = { _tag: "Invalidate" };
+
 /**
- * An operation call's own validity, with `confirm`: `confirm` notes the call, applied as
- * it lands, and the body's `invalidate` after it drops the note, so the body's last word wins.
+ * An operation call's own validity. Its `invalidate` and `confirm` only note a word on what the
+ * call holds, which `held` answers while the call may still land; the body's last word wins, and
+ * `landWord` applies it where the call lands, with its staged writes, so a call that fails, is
+ * interrupted or superseded, loses its callers, or is let go at the close limit marks nothing.
+ * Its `state` reads the value's validity as it stands, which the call's own word has not moved.
  */
 export const callValidity = <A>(
   shared: InstanceState<A>,
-  jobs: Jobs,
-  incarnation: number,
-  job: number
+  held: () => HeldCall | undefined
 ): ErasedValidity =>
   shared.rule.policy === "static"
     ? { state: validityBoxOf(shared) }
     : {
         state: validityBoxOf(shared),
-        invalidate: Effect.andThen(
-          Effect.sync(() => {
-            shared.currentMarks?.delete(job);
-          }),
-          invalidate(shared, jobs, incarnation)
-        ),
+        invalidate: Effect.sync(() => {
+          const holding = held();
+          if (holding !== undefined) {
+            holding.word = invalidated;
+          }
+        }),
         confirm: Effect.sync(() => {
-          shared.currentMarks ??= new Map();
-          shared.currentMarks.set(job, shared.staleMarks);
+          const holding = held();
+          if (holding !== undefined) {
+            holding.word = { _tag: "Confirm", marks: shared.staleMarks };
+          }
         }),
       };
 
@@ -248,7 +224,12 @@ export const watchValidity = <A>(
           Effect.sync(() =>
             Source.onObserved(stateOf(shared), () => {
               shared.watching = true;
-              postChange(jobs, "Watched", () => noticeStale(shared, jobs));
+              // The job notices a time-bound value gone stale; as it ends, `owedRefresh` starts
+              // the refresh a stale value owes its new watcher.
+              jobs.postSteps("Watched", (commits) => {
+                noticeStale(shared, jobs);
+                jobs.touch(commits);
+              });
               return () => {
                 shared.watching = false;
               };

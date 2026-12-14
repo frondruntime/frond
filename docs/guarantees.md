@@ -70,12 +70,20 @@ leaves every box as it was, and its validity mark with them, even when its body 
 the interrupt reached it. The body does not see those writes outside its recipes, and each recipe
 runs again as its stage lands, so it is a function of its `read`. A `ctx.update` that work the body
 forked makes after the body ended does nothing. A write through a method on the result is not
-staged: it shows at once, and stays whatever the call does after it.
+staged: it shows at once, and stays whatever the call does after it. An operation declared
+`optimistic: true` shows its staged writes to every read at rest from the moment its body writes
+them, as the call would land them then; they land or are taken back exactly as above, at the
+latest when its close gives up at its limit, so none shows once `stop` answers. A recipe reads the
+values the realm holds, under only its own stage's earlier writes, never another call's optimistic writes, so
+nothing landed derives from them. A call waiting for the lane shows nothing until its body runs. A recipe
+that throws as the realm changes under shown writes stops showing them at once, the error reaches
+the realm's `onError`, and the call ends in that defect.
 
 ## A handle shows work in flight and when its value landed
 
 A handle's `busy` is true through an acquire, from a call's or a refresh's admission to its settle,
-and while readers wait through a close, and false otherwise, a failed node included. Its `landedAt`
+while a call an evict ended is still releasing, whether or not anyone still waits on it, and while
+readers wait through a close, and false otherwise, a failed node included. Its `landedAt`
 is when the value it holds landed, by its acquire or by a refresh that landed, read from the
 runtime's Effect `Clock`, each stamp later than the one before; an operation lands nothing, and a
 node with no value reads `undefined`. Both are written in the same Sorus `Realm.update` as `state`, so a
@@ -90,16 +98,34 @@ write to a box of an ended incarnation changes only that box.
 ## A key names one instance
 
 Every node declares its key. A node declared with `Key.singleton()` has one instance per runtime,
-and a node declared with `Key.structure` has one per key identity. Two keys that hold the same
-data name the same instance, however each was spelled, and so do two keys whose projection answers
-the same data; the key that made the instance is the one its bodies read. A later write to the
-object a key was given as changes nothing the instance reads.
+and a node declared with `Key.structure` has one per key. Every field of a key names the
+instance: two keys that hold the same data name the same instance, however each was spelled, and two that
+differ in any field name two. A key given with a field its node's key type does not declare does
+not compile, from a variable or a spread as from a literal, so a wider object cannot name a second
+instance by mistake; a key typed `any` is not checked. A key that is not plain data, holds a
+field that is not enumerable, nests arrays and objects deeper than 32 levels, or whose key text is
+longer than 2,048 characters, is refused with a `TypeError` naming where. A later write to the object a key was given as changes nothing the
+instance reads.
 
 An evicted instance is destroyed once it is `Idle` with nothing waiting on it, after the close of
-the incarnation the evict ended, if any: the runtime holds nothing of it. A read that leaves before
-its acquire ends destroys nothing; an evict after it does.
-The key's next read, call, refresh or dependent's acquire makes a new instance, at a new ordinal,
-from its first incarnation and its key's first params.
+the incarnation the evict ended, if any: the runtime holds nothing of it. A read, call or refresh
+issued to the instance after the evict and before then keeps it: the request acquires it again, the same instance at
+its next incarnation, with its params; one waiting on the incarnation when the evict lands answers
+`Evicted`. The instance stays evicted until a value lands in it
+again, so one such request that leaves before that acquire ends leaves the instance destroyed once
+the acquire's close ends. A failed acquire lands no value, so the instance stays evicted through
+it too, and is destroyed when it next comes to rest `Idle` with nothing waiting, such as once a
+retry of it is withdrawn. On an instance no evict met, a read, call or refresh that leaves before
+its acquire ends destroys nothing; an evict after it does. A read, call or refresh issued after the instance is destroyed, or a
+dependent's acquire then, makes a new instance, at a new ordinal, from its first incarnation and
+its key's first params. Either way, reads, calls and refreshes are served in the order they were
+issued, across an evict, whether the app or a Sorus watcher issued them, so the newer of two
+refreshes wins. A refresh that meets the instance `Idle`, or while its evict's close runs, aimed
+at the params the next acquire fetches with, with no refresh waiting to aim elsewhere, reorders
+nothing, so it waits on that acquire whatever waits before it, and fetches nothing of its own. One
+aimed at other params sets them at once when no read, call or refresh issued before it waits on
+the instance, for the acquire every request issued after it waits on; behind one it waits its turn
+in the lane, so each earlier request sees the params it was issued under.
 
 A handle is an address, the node and its key. Taking one with `handle` makes no instance, and
 neither does reading or watching it: it reads the instance its key has, `Idle` with its key's first
@@ -107,26 +133,29 @@ params while there is none, and follows the key to each new instance, whoever ma
 read, call or refresh makes the key's instance, and a mount of `useNode` is a read. The key answers
 the same handle while someone holds it; the runtime holds handles weakly, so a key nobody holds a
 handle to and that has no instance costs nothing. A key's instance lives until it is evicted.
-Whether an evict destroys depends on what waits when its close ends, so do not join events,
+Whether an evict destroys depends on what was issued to the instance before its close ends, so do not join events,
 reports or `inspect` entries on the instance ordinal or the incarnation across an evict; join on
 the node and key.
 
 ## Params change only through a refresh
 
 A node's params change only through its refresh, or go back to its key's first params when its
-instance is destroyed. A read posted while an evict's close runs keeps the instance and its params;
-one posted after the close ends meets a new instance. On a node with a value, they change when a
+instance is destroyed. A read, call or refresh issued before an evicted instance is destroyed keeps
+the instance and its params; one issued after meets a new instance. On a node with a value, they change when a
 refresh that aimed at them succeeds and was not superseded, and a refresh that fails or is
-interrupted leaves them as they were. On an `Idle` node, a refresh sets them at once, since they
-are what its acquire fetches with, and fetches once with them; they stay however that acquire
-ends. The boxes a refresh body writes with `ctx.update` are staged: they land as its params do,
+interrupted leaves them as they were. On an `Idle` node that no earlier read or call waits on, a
+refresh sets them at once, since they are what its acquire fetches with, and fetches once with
+them; they stay however that acquire ends. Aimed at the params that acquire already fetches with,
+it shares it, whatever waits, unless a refresh aimed elsewhere already waits in the lane; aimed at others behind an earlier read, call or refresh, it runs in
+the lane once the acquire lands, as on a node with a value. The boxes a refresh body writes with `ctx.update` are staged: they land as its params do,
 and a refresh that fails, is interrupted, or is superseded leaves every box as it was.
 
 ## Nodes reach each other through dependencies
 
 A node reaches another node, its value or its operations, through the `dependencies` it declares,
 at a key it derives from its own. Dependencies form no cycle: a cycle is refused before any of its
-drivers runs, and the refusal names the path.
+drivers runs, and the refusal names the path. A declaration reads only its key, and one key names
+one instance, so the refusal and the instances an acquire reads come from one graph.
 
 ## Evicting a node takes its dependents
 
@@ -147,10 +176,10 @@ ends never fails, so a retry cannot reach it, unless its acquire declares a `tim
 
 ## Every acquire and operation declares its timeout
 
-Every acquire and every operation declares `timeout` in its options: a duration, or
+Every acquire, every refresh and every operation declares `timeout` in its options: a duration, or
 `"unbounded"`. Nothing has a default, so a declaration that names none does not compile, and
-`"Infinity"` is refused for `"unbounded"`. A refresh runs under the acquire's timeout unless it
-declares its own. A body that runs past its timeout is interrupted, runs its own cleanup, and then
+`"Infinity"` is refused for `"unbounded"`. A refresh's body runs under the refresh's own timeout: the
+acquire's does not carry over. A body that runs past its timeout is interrupted, runs its own cleanup, and then
 fails with `TimedOut`, a typed failure like any other: a read, a call, or a refresh answers it as
 `Failed`, and a failed acquire stands until a retry, or until a refresh hands it other params,
 which it fetches again with. The timeout counts the body's own run, from
@@ -173,7 +202,11 @@ read is `handle.read`, a dependent's acquire, a component mounting with the node
 or `useNodes`, a second one beside a component already showing it included, a component selecting
 it again after showing another key, or the first watcher arriving on a node nothing watched. `invalidate` means "refresh the next time someone looks at this
 node": a value marked stale while something watches it is looked at in the next frame, so it starts
-its refresh at once. A screen that stays mounted while hidden, such as one under another in a stack
+its refresh at once. A refresh in flight that has not begun yet, such as one queued behind the call
+whose word marked the value, is that refresh, and if its caller leaves before it begins the next
+starts then; one already running fetched before the mark, so the next starts once it lands, and
+if it fails instead its failure holds the value as any failed refresh does. A
+watched value never rests stale with no refresh in flight unless a failed refresh holds it. A screen that stays mounted while hidden, such as one under another in a stack
 navigator, is not mounted again when it shows, so going back to it is not a read: the app reads
 its node when the screen gains focus, such as by running `handle.read` from the navigator's focus
 callback.
@@ -184,8 +217,16 @@ because it wrote the fresh value the server answered: as the call lands, if its 
 nothing marked the value stale after it, and a time-bound value's `staleAfter` counts from then,
 by the clock: `landedAt` moves a millisecond per landing within one millisecond, `staleAfter`
 does not.
-Operations declare no validity of their own. A stale refresh that fails starts nothing more until the value is
-marked stale again or, under `timeBound`, until `staleAfter` has passed since it failed, so a
+Operations declare no validity of their own. An operation body's `ctx.validity.invalidate` and
+`confirm` are noted with its call, the last one wins, and it lands where the call lands, in the
+update that lands its staged writes: a call that fails, is interrupted or superseded, loses its
+callers, or is let go at the close limit marks nothing, so a caller that wants the value stale after
+a failed call runs `handle.validity.invalidate`. An `invalidate` on a dependency's view is not the
+call's word: it marks the dependency at once, as its handle's does, and stays if the call then
+fails. The `ValidityChanged` event a landed word makes
+comes before its call's `CallEnded`, whether or not the call staged writes. `ctx.validity.state`
+reads the value as it stands while the body runs. A stale refresh that fails starts nothing more
+until the value is marked stale again or, under `timeBound`, until `staleAfter` has passed since it failed, so a
 failing fetch is not retried on every render. `handle.validity.state` reads `Current` or `Stale`
 with when it went stale, written in the same Sorus `Realm.update` as the value, so no watcher sees a
 value that landed still marked stale. Validity ends with the incarnation: the next one starts
@@ -217,14 +258,36 @@ readiness. It runs in a scope of its own, which closes before the incarnation's,
 cascade, and `stop` end it with the rest. A refresh that lands other params restarts it. Demand
 inside it, such as working only while a box is observed, is the body's to express.
 
+## Channels hand a value to whoever listens now
+
+A publish, `ctx.publish` in a body or `runtime.publish` from the host, is synchronous and answers
+nothing: it hands the value to every subscription the channel has at that moment, in the order
+the values were published, and a value published before a subscription attached never reaches it.
+A publish is never staged and never taken back, so a value an operation published stays published
+when its call then fails. It returns before any consumer runs: each subscription is read in a
+fiber of its subscriber's own, never on the publisher's stack. Each subscription holds its own
+queue of `capacity` values, 1024 unless it names another, and drops its oldest once full. A
+channel is the object `Frond.Channel.define` answered, not its name. A subscription an acquire
+makes ends with its incarnation, after its consumer drains what it held, and one a live body makes
+ends with its run.
+
+Tests: `packages/core/test/runtime/channel.test.ts`, "hands each published value to a subscriber,
+in the order it was published", "drops a value published with no subscriber, which a later
+subscription never sees", "keeps a value an operation published though its call then fails",
+"returns from a publish before any consumer runs, so none runs on the publisher's stack", "drops
+its oldest value once a subscription holds its capacity", "is told apart by the object `define`
+answered, not by its name", "ends an acquire's subscription when the node is evicted: its consumer
+drains and completes", "subscribes again in each run of a live body, and ends the run before".
+
 ## Stop cleans up
 
 In normal use, `stop` ends every node the runtime started and runs their finalizers, within each
 close's time limit, so no socket, timer, or subscription is left open. A close that runs past its
 limit is reported and counts as closed, and its cleanup goes on in the background, which `stop`
 does not wait for. Once `stop` begins a publish does nothing, and every channel
-subscription ends without `stop` waiting on its consumer. The runtime's events end last, once every
-node has closed, so a reader that kept up sees each start's end; then `stop` interrupts each sink
+subscription ends without `stop` waiting on its consumer (`channel.test.ts`, "ends every
+subscription on stop, and turns a later publish into a no-op"). The runtime's events end last, once
+every node has closed, so a reader that kept up sees each start's end; then `stop` interrupts each sink
 without waiting on it, and a sink still in a `receive` loses the events it had not read. When
 `stop` answers, Frond has made its own last write to the realm, so the host may dispose the realm
 at once, as `Realm.scoped()` does: what still reaches a node after that, such as a call on a node
@@ -235,10 +298,94 @@ first. An evict
 cleans up the same way for one
 node and its dependents. A resource kept outside a node's scope is the author's to release. What
 an operation's or a refresh's body adds to its scope is released as the body ends, however it
-ends, before its callers are answered, so a node that lives long holds nothing of its settled
-calls; what must outlive a call belongs to the acquire or the live body. A
+ends, before its callers are answered, an evict or a stop that ends it included, so a node that
+lives long holds nothing of its settled calls; what must outlive a call belongs to the acquire or
+the live body. The one exception is a body whose release runs past its node's close limit: its
+callers are answered when the close gives up, and the release goes on in the background. A
 stopped runtime still holds the instances it made and the queues its sinks and reporters left
 unread until the host drops it, so a host that replaces a runtime lets the old object go.
+
+## The React adapter shows a node as the runtime holds it
+
+A tree reads its nodes from the runtime of the nearest `FrondProvider`, which neither starts nor
+stops it. A host that hands the provider a new runtime and then stops the old one has the tree
+acquire again from the new one.
+Tests: `packages/react/test/hotReload.test.tsx`, "the host stops its runtime and hands the provider
+a new one; the tree acquires again from it"; conformance K29.
+
+`useNode` suspends while its node acquires, starting the acquire of an `Idle` node, and renders the
+value once it is `Ready`. Any number of components, StrictMode's double render, and a key written
+inline share one acquire. A render React discards fires no effect, and a read it started is the
+node's one kept read, which runs to its answer for the next render to share, so it starts no second
+acquire; a hidden `Activity` pre-render starts the read, so the node is `Ready` when shown. A key
+changed in a transition, or through `useDeferredValue`, keeps the value shown until the instance it
+now names is ready.
+Tests: `useNode.test.tsx`, "suspends while the node acquires, then renders its value, on one
+acquire", "two components and StrictMode's double render share one acquire", "a key written
+inline in StrictMode's double render names one instance, on one acquire", "the params that
+acquired an Idle node from a component gone before it committed refresh once another refresh moved
+them"; `concurrentFeatures.test.tsx`, "a hidden Activity pre-renders the read, so the node is Ready when
+shown", "a key changed in a transition keeps the value shown, pending, until the new one is
+ready", "a deferred key keeps the value shown while the new key acquires"; conformance K12.
+
+Every component reading a node shows the same value in one commit, and a node's value, `busy` and
+`landedAt` read by one component agree. An evict while mounted suspends again and renders the next
+incarnation's value. An unmount evicts nothing and leaves nothing observing the node, so a remount
+renders the same incarnation with no new acquire.
+Tests: `useNode.test.tsx`, "an evict while mounted suspends again and renders the next
+incarnation's value", "an unmount evicts nothing: a remount renders the same incarnation, on one
+acquire"; `busy.test.tsx`; conformance K15, K17 and K22.
+
+A `Failed` node is thrown to the nearest error boundary as its failure, and a `Defect` node as a
+`Defect`, never as a failure. From the one value thrown, `handleOf` answers the node's handle and
+`Frond.Report.from` its report, and a fallback that runs that handle's `retry` and resets the
+boundary renders the value. A stop reaches a suspended component's boundary once, as `Stopped`,
+for which `handleOf` answers no handle. A refresh's failure is not thrown: the value stays shown
+and `refreshState` holds the failure.
+Tests: `useNode.test.tsx`, "a node whose acquire died reaches the boundary as a Defect, not as a
+Failure", "a stop while suspended reaches the boundary once, without reading again", "a refresh
+that fails keeps the value, throws nothing, and its failure is the refresh state";
+`handleOf.test.tsx`, "a fallback retries the Failed node its child threw, and the tree renders the
+value", "the one error a hook throws answers both handleOf and Frond.Report.from", "answers no
+handle for what a hook did not throw for a failed node".
+
+Params a component passes refresh the node once per change of their params text, without
+suspending, and params equal by value to the node's refresh nothing, so params written inline need
+no memo. On an `Idle` node the first acquire uses them. Params that are not plain data reach the
+boundary as their `TypeError`.
+Tests: `useNode.test.tsx`, "params that change after mount refresh once, without suspending",
+"params equal by value to the node's refresh nothing, on mount or on a render", "on an Idle node
+acquires once with the params, and a sibling reads them", "params that are not plain data reach
+the boundary as their TypeError".
+
+`useNodeRead` answers the node's state without suspending: a `Failed` or a `Defect` node is a state,
+and no boundary catches it. It throws only what no state says: a read answered `Stopped`, and a read
+or a refresh that died, such as one whose params are not plain data, as its `TypeError`. Under a
+hidden `Activity` it starts no acquire, and acquires once shown.
+Tests: `useNodeRead.test.tsx`, "answers Idle, then Pending, then Ready, on one acquire, without
+suspending", "a Failed and a Defect node are answered as their states, and no boundary catches
+them", "a stop while the node acquires reaches the boundary as Stopped, once", "in a hidden Activity
+starts no acquire, and acquires once shown", "params that are not plain data reach the boundary as
+their TypeError".
+
+`useNodes` starts every entry's acquire in one render before it waits on any, and renders once all
+are ready; a list answers its values in its order. A failed entry reaches the boundary while
+another still acquires, and when several failed, the first in the map does. `Preload` reads its
+layers in turn, the nodes of one layer side by side, and a failed layer reaches the boundary with
+no later layer acquiring.
+Tests: `useNodes.test.tsx`, "starts every entry's acquire before any answers, and renders once all
+are ready", "starts every entry's acquire in one render, and answers the values in the list's
+order", "a Failed entry reaches the boundary while another entry still acquires", "when several
+entries failed, the first in the map reaches the boundary"; `preload.test.tsx`, "reads its layers
+in turn, then renders its children", "a layer may be a list of entries, whose nodes acquire side by
+side", "a failed layer reaches the boundary, and the layers after it never acquire".
+
+`useHandle` answers the runtime's handle, the same on every render with an equal key; it starts no
+acquire and renders nothing again when the node changes. `usePublish` answers the same function on
+every render, which publishes on the provider runtime's channel.
+Tests: `useHandle.test.tsx`, "names the runtime's handle on every render, starts no acquire, and
+renders nothing again when the node changes"; `usePublish.test.tsx`, "answers the same function on
+every render, which publishes on the runtime's channel".
 
 ## Authoring is in Effect
 
@@ -259,7 +406,8 @@ instance's ordinal and the incarnation its spans carry.
 
 A failure or a defect of an acquire, a call or a refresh has one report, built where its work
 ended and classified by the entry for its tag of a `Frond.Failure.classify` wrap it passed in
-that body, else its error class's own classification, else the wrap's `default`, else as unknown
+that body (a wrap inside an `Effect.retry`, or inside a `catch` that fails again, does not reach
+the failure that follows, so a wrap goes outside both), else its error class's own classification, else the wrap's `default`, else as unknown
 and reported; a `silent` one has none. A failure's code is its tag, `frond/failure` for one with
 none, and a defect's is `frond/defect`, so a `TimedOut` is one more declared failure, classified
 `retry` and reported. A call whose body interrupted
@@ -268,7 +416,12 @@ dependent that failed with `DependencyFailed` for it, which nothing in the depen
 reclassifies, finds the same report, or none when the dependency's was silenced, through
 `Frond.Report.from`, which needs no runtime, as does what `useNode` throws for a failed node. A
 live body's defect, a finalizer's, and a workflow program's or recover's own failure or defect has
-one too; a program that ends with a call's failure answers that call's report. Each report of the
+one too; a program that ends with a call's failure answers that call's report. A program that
+interrupted itself is answered as a defect and has a defect's report; a recover that did has one
+too, though its callers are answered with the program's exit. A body or a program
+that dies with a call's failure, as `Effect.orDie` makes, answers that call's report when it is
+`report`-class, and has a `frond/defect` report of its own when it was `silent` or `expected`, so a
+crash is never missing from the tracker. Each report of the
 `report` class is handed to every reporter in `RuntimeOptions.reporters` once, read from its own
 queue as a sink reads: the queue holds the reporter's `capacity`, a sink's default count when it
 names none, and drops its oldest when full, so a reporter slower than the failures loses the
@@ -278,12 +431,17 @@ oldest, and delivery at stop is best effort. An event's `at`, a report's `at` an
 ## Sensitive values stay redacted
 
 A value wrapped in `Frond.Sensitive` prints redacted. Events carry no application value but the
-identity text of the instance's key, which is plain data and so holds no sealed value: a secret
-or personal data in that text is handed to every sink. The fields that must carry a value print
-a sensitive one redacted. A node's and an operation's declared
-names are code identifiers, not application values, so events may carry them. `runtime.inspect`
-is the one runtime read that carries application values, the keys, values, failures, defects and
-params as they are, for a tool the app runs itself.
+key text of the instance's key, which is plain data and so holds no sealed value: a key that
+holds one does not compile, and one passed past the types is refused with a `TypeError`, and a
+secret or personal data in that text is handed to every sink. The fields that must carry a value
+print a sensitive one redacted: a report's message, and a listed field built from a sealed value,
+hold `<redacted>`, a listed field that holds the sealed value itself is dropped, and `toError` and
+`tags` carry no more of it than the report. A node's and an operation's declared names are code
+identifiers, not application values, so events may carry them. `runtime.inspect` is the one runtime
+read that carries application values, the keys, values, failures, defects and params as they are,
+for a tool the app runs itself.
+Tests: `packages/core/test/runtime/sensitive.test.ts`, "reaches no event, and a report and its
+exports only as <redacted>", "is refused as a key, so an event's key text never holds one".
 
 ## Open questions
 

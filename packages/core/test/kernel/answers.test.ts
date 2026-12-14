@@ -2,7 +2,10 @@
 // step one cell through random demands, withdraws, calls of each admission, aborts of any caller
 // (answered ones included), evicts, retries, and the end of any job in flight, stale ones included;
 // then the cell is disposed, the same intents keep coming, and every job ends. No id may hear
-// twice, and once the dispose's close has ended, every id must have heard.
+// twice, and once the dispose's close has ended, every id must have heard. A caller of a call whose
+// body is running hears only from that body's own settle, from the close it ran under ending, as
+// a close given up at its limit does, or from leaving itself: never while the body may still be
+// releasing what it holds.
 // After every step the inbox also keeps the insert rules `admit` holds: a reject never behind a call
 // of its name, queued or running in effect, per name only the first queued call joins or supersedes, and
 // no queued call of a running call's name that would have joined or superseded it.
@@ -76,9 +79,13 @@ const runSeed = (seed: number): void => {
   const heard = new Map<string, number>();
   const issued: Array<string> = [];
   const inFlight: Array<Job> = [];
+  // The job each caller's call has run as, from the step that ran it.
+  const ranAs = new Map<number, number>();
+  let stepping: Intent | undefined;
 
   const apply = (intent: Intent): void => {
     const [after, orders] = step(cell, intent);
+    stepping = intent;
     cell = after;
     const broken = queueBroken(cell);
     if (broken !== undefined) {
@@ -86,6 +93,29 @@ const runSeed = (seed: number): void => {
     }
     for (const order of orders) {
       carry(order);
+    }
+    if (cell.phase._tag === "Running") {
+      for (const caller of cell.phase.call.callers) {
+        ranAs.set(caller, cell.phase.job);
+      }
+    }
+  };
+  // A caller whose call's body runs as a job still in flight hears only from that job's settle,
+  // from a close ending, or from its own abort.
+  const answeredEarly = (caller: number): boolean => {
+    const job = ranAs.get(caller);
+    if (job === undefined || !inFlight.some((each) => each.kind === "Run" && each.job === job)) {
+      return false;
+    }
+    switch (stepping?._tag) {
+      case "Settled":
+        return stepping.job !== job;
+      case "Closed":
+        return false;
+      case "Abort":
+        return stepping.caller !== caller;
+      default:
+        return true;
     }
   };
   const hear = (key: string): void => {
@@ -110,6 +140,11 @@ const runSeed = (seed: number): void => {
         return;
       case "AnswerCaller":
         hear(`caller ${order.to}`);
+        if (answeredEarly(order.to)) {
+          throw new Error(
+            `seed ${seed}: caller ${order.to} answered by ${stepping?._tag} while its body ran`
+          );
+        }
         return;
       default:
         return;
@@ -172,6 +207,7 @@ const runSeed = (seed: number): void => {
             admission,
             callers: [ids],
             superseded: false,
+            kind: "operation",
           },
         });
         break;

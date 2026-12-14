@@ -34,7 +34,7 @@ const handleOf = <A, E, Ops, K, P, R, I extends object>(
 ) => {
   // Whether the first argument is the key follows from `K`, which no narrowing of the arguments
   // reaches: `Frond.Key.none`, or no argument, leaves no key, and any other first argument is it.
-  const key = (args[0] === Frond.Key.none ? [] : args.slice(0, 1)) as Frond.KeyArguments<K>;
+  const key = (args[0] === Frond.Key.none ? [] : args.slice(0, 1)) as Frond.ExactKeyArguments<K, K>;
   return runtime.handle(node, ...key);
 };
 

@@ -13,8 +13,12 @@ import { type Realm, Stage, type UpdateRecipe } from "@frondruntime/sorus-effect
 /** Writes held back until `landStage` lands them, or `dropStage` discards them. */
 export type CallStage = Stage;
 
-/** Opens a stage over `realm`, named for errors and inspection. */
-export const openStage = (realm: Realm, name: string): CallStage => Stage.make(realm, { name });
+/**
+ * Opens a stage over `realm`, named for errors and inspection. A visible one shows its writes in
+ * the realm while it is open, as `landStage` would land them now, and `dropStage` takes them back.
+ */
+export const openStage = (realm: Realm, name: string, visible: boolean): CallStage =>
+  Stage.make(realm, { name, visible });
 
 /** Runs `recipe` against the stage at once and keeps it for the landing. No box changes. */
 export const writeStage = (stage: CallStage, recipe: UpdateRecipe): void => {

@@ -3,6 +3,8 @@
 <!-- Generated in the Sorus repository (github.com/frondruntime/sorus) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/state/reacting.md.
 
+Sections: Example, Rules, Answers, With Effect, See also.
+
 ## Example
 
 `Realm.watch` runs its effect when the select's result changes, not on the
@@ -57,6 +59,11 @@ const stopEscape = Realm.autorun(app, (read) => {
 
 ## Rules
 
+- To watch one box or computed value, pass it directly as the second
+  argument to `Realm.watch` or `Program.watchScoped`. This has the same
+  effect as a selector that reads just that value. Use a selector to
+  transform a value, read several sources, or change which source is read.
+  An atom has no value to deliver.
 - Reads are tracked in a computed value, a computed function, a watch's
   select, an autorun, and `useSelect`. An update, `Realm.untracked`, a
   watch's effect, and a hook read without tracking and subscribe nothing.

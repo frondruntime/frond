@@ -10,7 +10,19 @@ import { useRuntime } from "./provider";
  * written inline names the same handle. Starts no read and watches nothing; watch a piece of the
  * handle with sorus-react's `useValue`.
  */
-export const useHandle = <A, E, Ops, K, P, R, V extends Frond.ValidityPolicy, I extends object>(
+export const useHandle = <
+  A,
+  E,
+  Ops,
+  K,
+  P,
+  R,
+  V extends Frond.ValidityPolicy,
+  I extends object,
+  G extends K = K,
+>(
   node: Frond.NodeClass<A, E, Ops, K, P, R, V> & (new () => I),
-  ...key: Frond.KeyArguments<NoInfer<K>>
-): Frond.Handle<I, E, Ops, P, R, V> => useRuntime().handle(node, ...key);
+  ...key: Frond.ExactKeyArguments<K, G>
+): Frond.Handle<I, E, Ops, P, R, V> =>
+  // The given key was checked against `K` above, so the runtime takes it as a key of `K`.
+  useRuntime().handle(node, ...(key as Frond.KeyArguments<K> as Frond.ExactKeyArguments<K, K>));

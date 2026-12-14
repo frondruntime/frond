@@ -267,6 +267,243 @@ describe("a reporter", () => {
     await run(runtime.stop);
   });
 
+  test("receives a call's failure once when a workflow program dies with it", async () => {
+    const { runtime, received } = await reported();
+    const Poll = Frond.Workflow.define({
+      name: "poll",
+      program: (current) => Effect.orDie(current.handle(Ledger).operations.poll()),
+      recover: () => Effect.void,
+    });
+    const outcome = await Frond.runEffect(runtime.workflow(Poll));
+    await run(turns);
+    expect(outcome._tag).toBe("Defect");
+    expect(received.map((report) => report.work.kind)).toEqual(["call"]);
+    expect(Frond.Report.from(outcome)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("receives a defect of its own for a workflow program that dies with a silenced or expected call's failure", async () => {
+    const all: Array<Frond.Report> = [];
+    const { runtime, received } = await reported([
+      {
+        name: "all",
+        expected: true,
+        receive: (report) =>
+          Effect.sync(() => {
+            all.push(report);
+          }),
+      },
+    ]);
+    const Hush = Frond.Workflow.define({
+      name: "hush",
+      program: (current) => Effect.orDie(current.handle(Ledger).operations.hush()),
+      recover: () => Effect.void,
+    });
+    const Wait = Frond.Workflow.define({
+      name: "wait",
+      program: (current) => Effect.orDie(current.handle(Ledger).operations.wait()),
+      recover: () => Effect.void,
+    });
+    const hushed = await Frond.runEffect(runtime.workflow(Hush));
+    const waited = await Frond.runEffect(runtime.workflow(Wait));
+    await run(turns);
+    expect([hushed._tag, waited._tag]).toEqual(["Defect", "Defect"]);
+    const shape = (report: Frond.Report) =>
+      `${report.code} ${report.report} ${report.work.kind} ${report.workflow?.name ?? "-"}`;
+    expect(received.map(shape)).toEqual([
+      "frond/defect report workflow hush",
+      "frond/defect report workflow wait",
+    ]);
+    expect(all.map(shape)).toEqual([
+      "frond/defect report workflow hush",
+      "Busy expected call -",
+      "frond/defect report workflow wait",
+    ]);
+    expect(Frond.Report.from(hushed)).toBe(received[0]);
+    expect(Frond.Report.from(waited)).toBe(received[1]);
+    await run(runtime.stop);
+  });
+
+  test("receives a defect of its own for a body that dies with a silenced or expected call's failure", async () => {
+    const all: Array<Frond.Report> = [];
+    const { runtime, received } = await reported([
+      {
+        name: "all",
+        expected: true,
+        receive: (report) =>
+          Effect.sync(() => {
+            all.push(report);
+          }),
+      },
+    ]);
+    class Books extends Frond.Node(
+      {
+        name: "Books",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("books");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          hush: Frond.Operation(
+            function* (ctx) {
+              return yield* Effect.orDie(ctx.dependencies.ledger.operations.hush());
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+          wait: Frond.Operation(
+            function* (ctx) {
+              return yield* Effect.orDie(ctx.dependencies.ledger.operations.wait());
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const books = runtime.handle(Books);
+    const hushed = await errorOf(books.operations.hush());
+    const waited = await errorOf(books.operations.wait());
+    await run(turns);
+    expect([hushed._tag, waited._tag]).toEqual(["Defect", "Defect"]);
+    const shape = (report: Frond.Report) =>
+      `${report.code} ${report.report} ${report.node?.name ?? "-"} ${report.work.call ?? "-"}`;
+    expect(received.map(shape)).toEqual([
+      "frond/defect report Books hush",
+      "frond/defect report Books wait",
+    ]);
+    expect(all.map(shape)).toEqual([
+      "frond/defect report Books hush",
+      "Busy expected Ledger wait",
+      "frond/defect report Books wait",
+    ]);
+    expect(Frond.Report.from(hushed)).toBe(received[0]);
+    expect(Frond.Report.from(waited)).toBe(received[1]);
+    await run(runtime.stop);
+  });
+
+  test("receives a call's failure once when a live body dies with it, and a defect when it was silenced", async () => {
+    const { runtime, received } = await reported();
+    class Ticker extends Frond.Node(
+      {
+        name: "Ticker",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("ticker");
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(function* (ctx) {
+          yield* Effect.orDie(ctx.dependencies.ledger.operations.poll());
+        }),
+      }
+    ) {}
+    class Hushed extends Frond.Node(
+      {
+        name: "Hushed",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("hushed");
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(function* (ctx) {
+          yield* Effect.orDie(ctx.dependencies.ledger.operations.hush());
+        }),
+      }
+    ) {}
+    await run(runtime.handle(Ticker).read);
+    await run(turns);
+    await run(turns);
+    await run(runtime.handle(Hushed).read);
+    await run(turns);
+    await run(turns);
+    expect(
+      received.map((report) => `${report.code} ${report.node?.name} ${report.work.kind}`)
+    ).toEqual(["Busy Ledger call", "frond/defect Hushed live"]);
+    await run(runtime.stop);
+  });
+
+  test("receives a defect for a workflow program that interrupted itself, as its callers are answered", async () => {
+    const { runtime, received } = await reported();
+    const Upload = Frond.Workflow.define({
+      name: "upload",
+      program: () => Effect.interrupt,
+      recover: () => Effect.void,
+    });
+    const outcome = await Frond.runEffect(runtime.workflow(Upload));
+    await run(turns);
+    expect(outcome._tag).toBe("Defect");
+    expect(
+      received.map((report) => ({
+        code: report.code,
+        outcome: report.outcome,
+        kind: report.work.kind,
+        workflow: report.workflow,
+      }))
+    ).toEqual([
+      {
+        code: "frond/defect",
+        outcome: "Defect",
+        kind: "workflow",
+        workflow: { name: "upload", run: 1 },
+      },
+    ]);
+    expect(Frond.Report.from(outcome)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("written as a class receives each report, as a sink written as one receives each event", async () => {
+    class Collect implements Frond.Reporter {
+      readonly name = "collect";
+      readonly received: Array<Frond.Report> = [];
+      receive(report: Frond.Report): Effect.Effect<void> {
+        return Effect.sync(() => {
+          this.received.push(report);
+        });
+      }
+    }
+    class Tail implements Frond.Sink {
+      readonly name = "tail";
+      readonly received: Array<Frond.RuntimeEvent> = [];
+      receive(event: Frond.RuntimeEvent): Effect.Effect<void> {
+        return Effect.sync(() => {
+          this.received.push(event);
+        });
+      }
+    }
+    const reporter = new Collect();
+    const sink = new Tail();
+    const runtime = await run(
+      Frond.Runtime.start({
+        closeTimeout: "unbounded",
+        realm: Realm.make(),
+        reporters: [reporter],
+        sinks: [sink],
+      })
+    );
+    await errorOf(runtime.handle(Ledger).operations.poll());
+    await run(turns);
+    expect(reporter.received.map((report) => report.code)).toEqual(["Busy"]);
+    expect(sink.received.some((event) => event._tag === "CallEnded")).toBe(true);
+    await run(runtime.stop);
+  });
+
   test("that fails, dies or throws is dropped where it is read, and every reporter reads on", async () => {
     const { runtime, received } = await reported([
       { name: "down", receive: () => Effect.fail("tracker down") },

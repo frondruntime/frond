@@ -3,8 +3,7 @@
 // acquire body interrupted by its own shutdown), acquire outcomes, a watcher
 // that throws and an outside fiber that posts, over several node classes on one runtime. Each run
 // checks that every reader is answered, that a read begun after `stop` answers `Stopped`, that a
-// class keeps one handle per key identity, however the key object is spelled and whatever note its
-// projection leaves out, that no acquire starts once `stop` began, that every scope an acquire
+// class keeps one handle per key, however the key object is spelled, that no acquire starts once `stop` began, that every scope an acquire
 // opened is closed exactly once by the time `stop` returns, that no acquire starts while an
 // earlier scope of its instance is still closing, that nothing reaches the reporter but the
 // watcher's own defect, that an acquire's or a body's defect is answered as a `Defect` and never
@@ -20,13 +19,17 @@
 // no params. Two operations take a page, under `join` and `latest`: the run checks that a
 // caller answered with a value was answered by a body that ran with its own page, that a write
 // to the input after its call reaches no body, and that a token each body stages with
-// `ctx.update` shows only once that body succeeded. A third takes a ticket that is not plain data,
+// `ctx.update` shows only once that body succeeded. A fourth, `optimistic`, shows the token its body
+// stages while the body runs: the run checks that a shown token is never one of a body that ended
+// without succeeding, and that once `stop` returned only a succeeded one shows. A fifth takes a ticket that is not plain data,
 // under `join`: its body must run with the caller's own ticket, and a caller is answered with its
 // own ticket's page, so only a call with the same ticket joins it. Each class is keyed by a shard, and
 // each of its instances depends on a seeded set of the classes before it, at a shard its own key
-// names, so the declarations stay acyclic: the run checks that no scope a dependent
-// read closes before the dependent's own, and that no dependent is ever committed `Ready` over a
-// dependency incarnation other than the one it read, until `stop` begins. In a third of the seeds
+// names, so the declarations stay acyclic. Some steps read a folder whose parent, at the next
+// shard, names it back through its key alone: each such read must be refused as that cycle, by
+// its path, before any body runs, or answered `Stopped` once stop reached it. The run checks that
+// no scope a dependent read closes before the dependent's own, and that no dependent is ever
+// committed `Ready` over a dependency incarnation other than the one it read, until `stop` begins. In a third of the seeds
 // some classes are replaced by a fake of the same shape, as a test replaces them: every check above
 // holds through the fake, and the run checks that a replaced class only ever runs its fake's
 // bodies, and an unreplaced class only its own. Every acquire and live run subscribes to one
@@ -44,23 +47,31 @@
 // bodies and live runs end as `Defect` as the model made die, and some acquire finalizers die, so a
 // close ends as `Defect` at least once for each of those and at most once for each finalizer that
 // died. A sink that blocks for good on a seed-chosen event must be released once `stop` returns.
+// The sink and the reporter are classes, as an app writes them: the reporter must have received
+// reports whenever a reader, a caller or a workflow caller was answered with one.
 // After every step until `stop`, `runtime.inspect` must agree with every handle's state, params and
 // refresh state, and name each instance once, in order, linked only to the instances its key
 // declares; once `stop` returned it answers none. Some steps retry the node they took, from a
 // stream of their own, so a retry lands on a node in any state, a failed dependent's chain
 // included: every check above holds through it, and every retry answers with no failure. Some steps
-// start a workflow, a call then an evict that sometimes fails, of one of two definitions with an
-// input that is often the run before's, so runs join and queue, and sometimes its caller leaves: the run checks that no two programs run at once, none starts once
-// `stop` began, `recover` runs only after a failure and never once `stop` began, no program
-// outlives `stop`, and every workflow caller is answered, `Stopped` after `stop` began. Some steps
+// start a workflow, a call then an evict that sometimes fails, interrupts itself or dies with what
+// its call failed with, of one of two definitions with an input that is often the run before's,
+// so runs join and queue, and sometimes its caller leaves: the run checks that no two programs run
+// at once, none starts once `stop` began, `recover` runs only after a failure or a death and never
+// once `stop` began, no program outlives `stop`, every workflow caller is answered, `Stopped` after
+// `stop` began, and each one answered with a failure or a defect has its occurrence's report: its
+// call's when the program died with that call's answer, the run's own otherwise, a
+// self-interruption included. Some steps
 // take a handle of a second class under a model class's name, which throws its `TypeError` and
 // changes nothing. A failure names its seed, so it replays.
 import { describe, expect, test } from "bun:test";
 import { Box, Realm } from "@frondruntime/sorus-effect";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, type Scope, Stream, Tracer } from "effect";
+import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import type { Definition } from "../../src/node";
+import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
 import { makeRuntime } from "../../src/runtime/runtime";
 import { replacing } from "../../src/testing/testing";
@@ -79,10 +90,22 @@ interface Reader {
   /** Whether `stop` had begun when the read or call started, so it must answer `Stopped`. */
   readonly afterStop: boolean;
 }
+/**
+ * How a workflow program ends after its call and evict: as it should, with a failure of its own,
+ * by interrupting itself, or by dying with what its call failed with, as `Effect.orDie` makes one.
+ */
+type WorkflowEnding = "returns" | "fails" | "interrupts" | "dies";
+const endingOf = (roll: number): WorkflowEnding =>
+  roll < 0.3 ? "fails" : roll < 0.4 ? "interrupts" : roll < 0.5 ? "dies" : "returns";
+/** A workflow's caller, with how the program of the run it called ends. */
+interface WorkflowCaller extends Reader {
+  readonly ending: WorkflowEnding;
+}
 type A = number;
 interface Shard {
   readonly shard: number;
-  readonly note?: string | undefined;
+  // Only ever `undefined`, so a spelling that names the field names the same key.
+  readonly note?: undefined;
 }
 interface Page {
   readonly page: number;
@@ -110,6 +133,13 @@ const tickets: ReadonlyArray<Ticket> = [
   { page: 4, onDone: () => undefined },
   { page: 5, onDone: () => undefined },
 ];
+
+/** A read the runtime's stop answered. */
+const isStopped = (exit: Exit.Exit<unknown, unknown>): boolean =>
+  Exit.isFailure(exit) &&
+  Option.getOrUndefined(Cause.findErrorOption(exit.cause)) !== undefined &&
+  (Option.getOrUndefined(Cause.findErrorOption(exit.cause)) as { readonly reason?: unknown })
+    .reason === "Stopped";
 
 const isWatchDefect = (error: unknown): boolean =>
   error instanceof Error && error.message === "watch defect";
@@ -443,6 +473,21 @@ const runModel = async (seed: number): Promise<void> => {
   // The stream that picks when a second class under a model class's name takes a handle, so it
   // leaves every other choice as it was.
   const nextImpostor = random(seed + 1_300_000);
+  // The stream that picks when a folder whose parent names it back is read, so it leaves every
+  // other choice as it was.
+  const nextLoop = random(seed + 1_400_000);
+  // The stream that picks which interrupted operation bodies hold their cleanup until a later
+  // step, so it leaves every other choice as it was.
+  const nextHeldCleanup = random(seed + 1_500_000);
+  // The stream that picks when an evict is followed by two numbered calls, the second issued by a
+  // watcher, so it leaves every other choice as it was.
+  const nextOrdered = random(seed + 1_600_000);
+  // The stream that picks which superseding page operations mark their node through their own
+  // validity, and in which order, so it leaves every other choice as it was.
+  const nextWord = random(seed + 1_700_000);
+  // The stream that picks which runs come to rest before `stop`, so it leaves every other choice
+  // as it was.
+  const nextRest = random(seed + 1_800_000);
   const pick = <T>(items: ReadonlyArray<T>): T | undefined =>
     items[Math.floor(next() * items.length)];
 
@@ -456,27 +501,30 @@ const runModel = async (seed: number): Promise<void> => {
   // The definition each replaced class runs, filled once the classes are made and before any handle
   // is taken.
   const replacements = new Map<object, Definition<unknown, unknown>>();
-  // A sink that blocks for good in the receive of a seed-chosen event, which stop must end.
+  // A sink that blocks for good in the receive of a seed-chosen event, which stop must end. It is
+  // a class, as an app writes one, so its `receive` reads its own fields through `this`.
   const blocksAt = 1 + Math.floor(random(seed + 200_000)() * 60);
-  let sinkBlocked = false;
-  let sinkReleased = false;
-  const blocking: Frond.Sink = {
-    name: "blocking",
-    receive: (event) =>
-      event.seq < blocksAt
+  class Blocking implements Frond.Sink {
+    readonly name = "blocking";
+    blocked = false;
+    released = false;
+    receive(event: Frond.RuntimeEvent): Effect.Effect<void> {
+      return event.seq < blocksAt
         ? Effect.void
         : Effect.ensuring(
             Effect.andThen(
               Effect.sync(() => {
-                sinkBlocked = true;
+                this.blocked = true;
               }),
               Effect.never
             ),
             Effect.sync(() => {
-              sinkReleased = true;
+              this.released = true;
             })
-          ),
-  };
+          );
+    }
+  }
+  const blocking = new Blocking();
   // Every span the runtime makes, from a tracer in the context it is started in, inside a span of
   // the host's that no span of the runtime's work hangs off.
   const spans: Array<Tracer.Span> = [];
@@ -488,14 +536,18 @@ const runModel = async (seed: number): Promise<void> => {
     },
   });
   // Every report the runtime delivers, which must each arrive once and be of the `report` class.
-  const delivered: Array<Frond.Report> = [];
-  const reporter: Frond.Reporter = {
-    name: "delivered",
-    receive: (report) =>
-      Effect.sync(() => {
-        delivered.push(report);
-      }),
-  };
+  // The reporter is a class, as an app writes one, so its `receive` reads its own field.
+  class Delivered implements Frond.Reporter {
+    readonly name = "delivered";
+    readonly received: Array<Frond.Report> = [];
+    receive(report: Frond.Report): Effect.Effect<void> {
+      return Effect.sync(() => {
+        this.received.push(report);
+      });
+    }
+  }
+  const reporter = new Delivered();
+  const delivered = reporter.received;
   const runtime = await Effect.runPromise(
     Effect.withSpan(
       Effect.provideService(
@@ -580,6 +632,14 @@ const runModel = async (seed: number): Promise<void> => {
   // Every scope an acquire opened, by the order it opened in, and how often each one closed.
   const closedCounts: Array<number> = [];
   const gates: Array<Deferred.Deferred<void>> = [];
+  // Gates an interrupted body's cleanup waits on: a later step opens one, and `stop` opens all,
+  // so a body releases across the steps that probe its instance while it does.
+  const cleanupGates: Array<Deferred.Deferred<void>> = [];
+  const openCleanups = (): void => {
+    for (const gate of cleanupGates.splice(0)) {
+      Deferred.doneUnsafe(gate, Exit.void);
+    }
+  };
   // How many of each instance's scopes are open, their finalizers not yet ended.
   const open: Array<number> = [];
   // The instance each scope belongs to, the dependency scopes its acquire read, and the dependent
@@ -731,6 +791,8 @@ const runModel = async (seed: number): Promise<void> => {
       // Some cleanups die once they ran, which no caller is answered with when the runtime
       // ordered the interrupt, so the scheduler's reporter must see it.
       const cleanupDies = nextCallCleanup() < 0.2;
+      // Some cleanups hold until a later step, as one that waits on its server's reply does.
+      const cleanupHolds = nextHeldCleanup() < 0.3;
       // A body that interrupts itself answers its callers with what its cleanup died with.
       let selfInterrupted = false;
       const work = Effect.gen(function* () {
@@ -771,6 +833,13 @@ const runModel = async (seed: number): Promise<void> => {
             for (let turn = cleanupTurns; turn > 0; turn -= 1) {
               yield* Effect.yieldNow;
             }
+            // A body that interrupted itself does not hold: a caller leaving while it held would
+            // leave its cleanup's defect logged, which the model does not track.
+            if (cleanupHolds && !selfInterrupted && !stopBegun) {
+              const gate = Deferred.makeUnsafe<void>();
+              cleanupGates.push(gate);
+              yield* Deferred.await(gate);
+            }
             const drained = liveDrained[result];
             if (waitsOnLive && drained !== undefined && publishedAtClose[result] !== undefined) {
               yield* Deferred.await(drained);
@@ -791,6 +860,13 @@ const runModel = async (seed: number): Promise<void> => {
       );
     });
 
+  // A word an operation body says through its own validity.
+  type Word = "invalidate" | "confirm";
+  // The last word each page operation's body said before it staged its token, by that token.
+  const wordOf = new Map<number, Word>();
+  // Per instance, how many marks could explain a move of its value to Stale: the model's own
+  // invalidates, and the landings of tokens whose body's last word was `invalidate`.
+  const marksOf: Array<number> = [];
   // The body of an operation that takes a page: it answers the page it ran with, which must be a
   // frozen copy its caller's later write cannot reach. It first stages a token of its own with
   // `ctx.update`, which dies as it is written or as it replays while the instance is locked.
@@ -799,7 +875,8 @@ const runModel = async (seed: number): Promise<void> => {
     result: A,
     input: Page,
     publish: Frond.Publish,
-    update: Frond.RefreshContext<A>["update"]
+    update: Frond.RefreshContext<A>["update"],
+    said?: Word
   ): Effect.Effect<number, string | Muted, Scope.Scope> =>
     Effect.gen(function* () {
       if (input.page === writtenLater || !Object.isFrozen(input)) {
@@ -807,6 +884,9 @@ const runModel = async (seed: number): Promise<void> => {
       }
       tokens += 1;
       const token = tokens;
+      if (said !== undefined) {
+        wordOf.set(token, said);
+      }
       update((read, write) => {
         write(stagedTokens[instance] as Box<number>, token);
         if (read(locks[instance] as Box<boolean>)) {
@@ -817,6 +897,39 @@ const runModel = async (seed: number): Promise<void> => {
       yield* bodyOf(instance, result, publish);
       succeededTokens.add(token);
       return input.page;
+    });
+
+  // The body of the optimistic operation: it shows a token of its own while it runs, then answers
+  // its page. The token joins `runningShown` while the body runs and `failedShown` once it ends
+  // without succeeding.
+  const shownBodyOf = (
+    instance: number,
+    result: A,
+    input: Page,
+    publish: Frond.Publish,
+    update: Frond.RefreshContext<A>["update"]
+  ): Effect.Effect<number, string | Muted, Scope.Scope> =>
+    Effect.suspend(() => {
+      tokens += 1;
+      const token = tokens;
+      runningShown.add(token);
+      return Effect.gen(function* () {
+        update((_read, write) => {
+          write(shownTokens[instance] as Box<number>, token);
+        });
+        yield* bodyOf(instance, result, publish);
+        succeededTokens.add(token);
+        return input.page;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            runningShown.delete(token);
+            if (!succeededTokens.has(token)) {
+              failedShown.add(token);
+            }
+          })
+        )
+      );
     });
 
   // The page of the refresh body that last succeeded on each instance.
@@ -831,11 +944,17 @@ const runModel = async (seed: number): Promise<void> => {
   // ever show the token of a body that succeeded, never one still running or one that failed.
   const stagedTokens: Array<Box<number>> = [];
   const succeededTokens = new Set<number>([0]);
+  // A box per instance the optimistic operation's body shows its token in while it runs.
+  const shownTokens: Array<Box<number>> = [];
+  const runningShown = new Set<number>();
+  const failedShown = new Set<number>();
   let tokens = 0;
   for (let instance = 0; instance < classCount * shardCount; instance += 1) {
     writtenPages.push(Box.make(realm, 0));
     locks.push(Box.make(realm, false));
     stagedTokens.push(Box.make(realm, 0));
+    shownTokens.push(Box.make(realm, 0));
+    marksOf.push(0);
   }
 
   // Each defect a live run died with, its cleanup died with under an interrupt, or its finalizer
@@ -900,6 +1019,10 @@ const runModel = async (seed: number): Promise<void> => {
     });
 
   const admissions: ReadonlyArray<Frond.Admission> = ["queue", "reject", "join", "latest"];
+  // The issue number of each `ordered` call whose body ran, by instance, in the order they ran,
+  // and the last number issued: requests are served in the order they were issued.
+  const ranOrdered: Array<ReadonlyArray<number>> = [];
+  let orderedIssued = 0;
   type AnyKeyed = Frond.KeyedDependency<
     Frond.NodeClass<unknown, unknown, unknown, unknown, Page, unknown>
   >;
@@ -925,8 +1048,7 @@ const runModel = async (seed: number): Promise<void> => {
         name: `Node${index}`,
         // Marked stale by the model's own stream, so a read sometimes starts a refresh.
         resultValidity: { policy: "manual" },
-        // Projected to its shard, so a note names no instance of its own.
-        key: Frond.Key.structure<Shard>((key) => ({ shard: key.shard })),
+        key: Frond.Key.structure<Shard>(),
         result: Frond.Result.type<number>(),
         params: Frond.Params((): Page => ({ page: 0 })),
         dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
@@ -999,10 +1121,38 @@ const runModel = async (seed: number): Promise<void> => {
           latestPage: Frond.Operation(
             function* (ctx, input: Page) {
               // A superseded or deserted call that marked the value current must not make it so.
-              if (nextCurrent() < 0.3) {
+              const confirmed = nextCurrent() < 0.3;
+              if (confirmed) {
                 yield* ctx.validity.confirm;
               }
+              // Nor may one that marked it stale, or said both: only a call that lands marks the
+              // value, with its body's last word, in the update that lands its token.
+              const choice = nextWord();
+              const words: ReadonlyArray<Word> =
+                choice < 0.15
+                  ? ["invalidate"]
+                  : choice < 0.25
+                    ? ["invalidate", "confirm"]
+                    : choice < 0.35
+                      ? ["confirm", "invalidate"]
+                      : [];
+              for (const word of words) {
+                yield* ctx.validity[word];
+              }
               return yield* pageBodyOf(
+                instanceOf(index, ctx.key),
+                ctx.result,
+                input,
+                ctx.publish,
+                ctx.update,
+                words.at(-1) ?? (confirmed ? "confirm" : undefined)
+              );
+            },
+            { timeout: "unbounded", admission: "latest" }
+          ),
+          optimistic: Frond.Operation(
+            function* (ctx, input: Page) {
+              return yield* shownBodyOf(
                 instanceOf(index, ctx.key),
                 ctx.result,
                 input,
@@ -1010,7 +1160,22 @@ const runModel = async (seed: number): Promise<void> => {
                 ctx.update
               );
             },
-            { timeout: "unbounded", admission: "latest" }
+            { timeout: "unbounded", admission: "queue", optimistic: true }
+          ),
+          // Notes the number its caller was issued under and ends at once, so the numbers each
+          // instance notes show the order its queued calls ran in.
+          ordered: Frond.Operation(
+            function* (ctx, input: { readonly issued: number; readonly before?: number }) {
+              const instance = instanceOf(index, ctx.key);
+              ranOrdered[instance] = [...(ranOrdered[instance] ?? []), input.issued];
+              if (input.before !== undefined && ctx.params.page === input.before) {
+                failures.push(
+                  new Error(`instance ${instance} ran a call with the params of a later refresh`)
+                );
+              }
+              return yield* Effect.succeed(input.issued);
+            },
+            { timeout: "unbounded", admission: "queue" }
           ),
           joinTicket: Frond.Operation(
             function* (ctx, input: Ticket) {
@@ -1093,13 +1258,11 @@ const runModel = async (seed: number): Promise<void> => {
     const node = nodes[index] as Node;
     const spelling = next();
     const key: Shard =
-      spelling < 0.3
+      spelling < 0.4
         ? { shard }
-        : spelling < 0.5
+        : spelling < 0.7
           ? { note: undefined, shard }
-          : spelling < 0.7
-            ? { shard, note: undefined }
-            : { shard, note: `note ${Math.floor(next() * 3)}` };
+          : { shard, note: undefined };
     const handle = runtime.handle(node, key);
     const instance = instanceOf(index, key);
     const last = handles.get(instance);
@@ -1218,6 +1381,56 @@ const runModel = async (seed: number): Promise<void> => {
         }
       )
     );
+    // Names a landed token whose body's last word was `invalidate` while the value reads Current
+    // in the update that landed it, and a move to Stale that neither the model's own invalidates
+    // nor such a landing explains, as a call that did not land marking the value would be.
+    let landedToken = 0;
+    let lastValidity = "Current";
+    let moves = 0;
+    stops.push(
+      Realm.watch(
+        realm,
+        (read) =>
+          `${read(stagedTokens[instance] as Box<number>)} ${read(handle.validity.state)._tag}`,
+        (seen) => {
+          const [shown, validity] = seen.split(" ");
+          const token = Number(shown);
+          if (token !== landedToken && wordOf.get(token) === "invalidate") {
+            marksOf[instance] = (marksOf[instance] ?? 0) + 1;
+            if (!stopBegun && validity !== "Stale") {
+              failures.push(
+                new Error(`instance ${instance} landed token ${token} without its invalidate`)
+              );
+            }
+          }
+          if (validity === "Stale" && lastValidity !== "Stale") {
+            moves += 1;
+            if (!stopBegun && moves > (marksOf[instance] ?? 0)) {
+              failures.push(
+                new Error(`instance ${instance} went stale by a mark of no call that landed`)
+              );
+            }
+          }
+          landedToken = token;
+          lastValidity = validity ?? "";
+        }
+      )
+    );
+    // Names a token the optimistic operation's body showed that still shows once that body ended
+    // without succeeding, or that shows while no body of its own ever ran.
+    stops.push(
+      Realm.watch(
+        realm,
+        (read) => read(shownTokens[instance] as Box<number>),
+        (token) => {
+          if (failedShown.has(token) || (!succeededTokens.has(token) && !runningShown.has(token))) {
+            failures.push(
+              new Error(`instance ${instance} shows token ${token} of a body that did not succeed`)
+            );
+          }
+        }
+      )
+    );
     // Marks the close of each value this node held as begun once its state leaves that value.
     let held: number | undefined;
     stops.push(
@@ -1251,8 +1464,37 @@ const runModel = async (seed: number): Promise<void> => {
 
   const readers: Array<Reader> = [];
   const callers: Array<Reader> = [];
+  // A folder keyed by shard whose parent is the folder at the next shard, so its keys name each
+  // other through data alone: every read of one must be refused as a cycle before any body runs.
+  type LoopKey = Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown, unknown>>;
+  class Loop extends Frond.Node(
+    {
+      name: "Loop",
+      key: Frond.Key.structure<Shard>(),
+      result: Frond.Result.type<number>(),
+      dependencies: Frond.Dependencies(
+        (key): Readonly<Record<string, LoopKey>> => ({
+          parent: Frond.Dependency.on(Loop, { shard: (key.shard + 1) % shardCount }),
+        })
+      ),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          failures.push(new Error("a folder on a cycle ran its acquire"));
+          return yield* Effect.succeed(0);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  // Every read of a folder on the cycle, and whether it began after `stop`.
+  const loops: Array<{
+    readonly afterStop: boolean;
+    readonly fiber: Fiber.Fiber<unknown, unknown>;
+  }> = [];
   // Every workflow's caller, and how many workflow programs are running.
-  const workflowCallers: Array<Reader> = [];
+  const workflowCallers: Array<WorkflowCaller> = [];
   let programs = 0;
   // Records a continuation that resumed on a job's stack, whatever the effect answered.
   const offTheStack = <X>(effect: Effect.Effect<X, ReadError>, who: string) =>
@@ -1283,15 +1525,18 @@ const runModel = async (seed: number): Promise<void> => {
     // Entries come in the order they were made, so their ordinals rise, each above every ordinal
     // a destroyed instance took before it: an ordinal is never reused.
     let previous = 0;
-    inspected.forEach((entry) => {
-      const instance = instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard);
-      if (entry.instance <= previous || at.has(instance)) {
-        faults.push(`entry ${entry.instance} after ${previous} names instance ${instance}`);
-      }
-      previous = entry.instance;
-      at.set(instance, entry);
-      madeFor.add(instance);
-    });
+    // A folder on the cycle is no model class: its reads are checked once the run ends.
+    inspected
+      .filter((entry) => entry.node !== "Loop")
+      .forEach((entry) => {
+        const instance = instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard);
+        if (entry.instance <= previous || at.has(instance)) {
+          faults.push(`entry ${entry.instance} after ${previous} names instance ${instance}`);
+        }
+        previous = entry.instance;
+        at.set(instance, entry);
+        madeFor.add(instance);
+      });
     for (const [instance, handle] of handles) {
       const entry = at.get(instance);
       const { state, params, refreshState, busy, landedAt, validity } = Realm.untracked(
@@ -1315,6 +1560,10 @@ const runModel = async (seed: number): Promise<void> => {
       const resting = state._tag !== "Idle" && !running;
       if ((running && !busy) || (resting && busy)) {
         faults.push(`instance ${instance} is ${state._tag} and reads busy ${busy}`);
+      }
+      // A call body runs until its cleanup ends, an evicted one too, and busy holds that long.
+      if ((bodies[instance] ?? 0) > 0 && !busy) {
+        faults.push(`instance ${instance} runs a body and reads busy false`);
       }
       if ((state._tag === "Ready") !== (landedAt !== undefined)) {
         faults.push(`instance ${instance} is ${state._tag} and reads landedAt ${landedAt}`);
@@ -1411,8 +1660,12 @@ const runModel = async (seed: number): Promise<void> => {
     return faults;
   };
 
-  // The instance a workflow run acts on, and whether its program fails after its steps.
-  type WorkflowInput = { readonly index: number; readonly shard: number; readonly fails: boolean };
+  // The instance a workflow run acts on, and how its program ends after its steps.
+  type WorkflowInput = {
+    readonly index: number;
+    readonly shard: number;
+    readonly ending: WorkflowEnding;
+  };
   let lastInput: WorkflowInput | undefined;
   const workflowNamed = (name: string) =>
     Frond.Workflow.define({
@@ -1429,13 +1682,20 @@ const runModel = async (seed: number): Promise<void> => {
           const target = current.handle(nodes[input.index] as Node, { shard: input.shard });
           yield* Effect.ensuring(
             Effect.gen(function* () {
-              yield* Effect.exit(target.operations.queue());
+              const called = yield* Effect.exit(target.operations.queue());
               yield* target.evict;
-              if (input.fails) {
-                return yield* Effect.fail({
-                  _tag: "Failed" as const,
-                  failure: "workflow failed",
-                });
+              switch (input.ending) {
+                case "fails":
+                  return yield* Effect.fail({
+                    _tag: "Failed" as const,
+                    failure: "workflow failed",
+                  });
+                case "interrupts":
+                  return yield* Effect.interrupt;
+                case "dies":
+                  return yield* Effect.orDie(called);
+                case "returns":
+                  return undefined;
               }
             }),
             Effect.sync(() => {
@@ -1443,10 +1703,12 @@ const runModel = async (seed: number): Promise<void> => {
             })
           );
         }),
-      // Handed the run's own input, which names a run that fails.
+      // Handed the run's own input, which names a run that fails or dies; one that dies does so
+      // only when its call failed, so it may also succeed.
       recover: (cause, _runtime, input) =>
         Effect.sync(() => {
-          if (stopBegun || programs > 0 || Cause.hasInterruptsOnly(cause) || !input.fails) {
+          const failing = input.ending === "fails" || input.ending === "dies";
+          if (stopBegun || programs > 0 || Cause.hasInterruptsOnly(cause) || !failing) {
             failures.push(new Error(`workflow ${name} recovered when it must not`));
           }
         }),
@@ -1472,12 +1734,22 @@ const runModel = async (seed: number): Promise<void> => {
       retries.push(Effect.runFork(instance.retry));
     }
     if (nextStale() < 0.1) {
+      const marked = index * shardCount + shard;
+      marksOf[marked] = (marksOf[marked] ?? 0) + 1;
       later.push(Effect.runFork(instance.validity.invalidate));
     }
     if (nextLock() < 0.1) {
       const lock = locks[index * shardCount + shard] as Box<boolean>;
       Realm.update(realm, (read, write) => {
         write(lock, !read(lock));
+      });
+    }
+    if (nextLoop() < 0.1) {
+      loops.push({
+        afterStop: stopBegun,
+        fiber: Effect.runFork(
+          runtime.handle(Loop, { shard: Math.floor(nextLoop() * shardCount) }).read
+        ),
       });
     }
     if (nextImpostor() < 0.05) {
@@ -1520,6 +1792,7 @@ const runModel = async (seed: number): Promise<void> => {
       later.push(Effect.runFork(instance.evict));
     } else if (choice < 0.55 && stopsMidRun && stepIndex >= stepCount / 2) {
       stopBegun = true;
+      openCleanups();
       const stopping = Effect.runFork(runtime.stop);
       // Sometimes the caller of `stop` stops waiting; the shutdown runs on regardless.
       later.push(next() < 0.5 ? stopping : Effect.runFork(Fiber.interrupt(stopping)));
@@ -1527,6 +1800,10 @@ const runModel = async (seed: number): Promise<void> => {
       const gate = gates.shift();
       if (gate !== undefined) {
         Deferred.doneUnsafe(gate, Exit.void);
+      }
+      const cleanup = cleanupGates.shift();
+      if (cleanup !== undefined) {
+        Deferred.doneUnsafe(cleanup, Exit.void);
       }
     } else if (choice < 0.75) {
       throwing = !throwing;
@@ -1567,10 +1844,12 @@ const runModel = async (seed: number): Promise<void> => {
         const input = { page };
         calls.push({
           page,
-          calling:
-            next() < 0.5
+          calling: ((choice) =>
+            choice < 0.4
               ? instance.operations.joinPage(input)
-              : instance.operations.latestPage(input),
+              : choice < 0.8
+                ? instance.operations.latestPage(input)
+                : instance.operations.optimistic(input))(next()),
         });
         input.page = writtenLater;
       }
@@ -1613,21 +1892,24 @@ const runModel = async (seed: number): Promise<void> => {
       );
     }
     // Some steps start a workflow over an instance, written as a sign-out is: a call, then an
-    // evict, and in some runs a failure after both. Two definitions, each run with an input that
-    // names its instance and whether it fails: half the time the input of the run before, so a run
-    // of one definition joins one with equal input and queues behind one with another. Its choices
-    // come from a stream of their own, though its call's body draws from the main one.
+    // evict, and in some runs a failure after both, an interruption of its own, or a death with
+    // what its call failed with, as `Effect.orDie` makes one. Two definitions, each run with an
+    // input that names its instance and how its program ends: half the time the input of the run
+    // before, so a run of one definition joins one with equal input and queues behind one with
+    // another. Its choices come from a stream of their own, though its call's body draws from the
+    // main one.
     if (nextWorkflow() < 0.1) {
       const workflow = nextWorkflow() < 0.5 ? SignOut : Switch;
       const input: WorkflowInput =
         lastInput !== undefined && nextWorkflow() < 0.5
           ? { ...lastInput }
-          : { index, shard, fails: nextWorkflow() < 0.3 };
+          : { index, shard, ending: endingOf(nextWorkflow()) };
       lastInput = input;
       workflowCallers.push({
         afterStop: stopBegun,
         fiber: Effect.runFork(runtime.workflow(workflow, input)),
         interrupted: false,
+        ending: input.ending,
       });
       // Sometimes a caller stops waiting on a run; the run goes on.
       const waiting = workflowCallers.filter((each) => each.fiber.pollUnsafe() === undefined);
@@ -1639,20 +1921,30 @@ const runModel = async (seed: number): Promise<void> => {
     }
     // Some steps, once none of the model's work is waiting, read this step's instance, leave the
     // read, and evict the instance: the evict destroys it once it is `Idle` with nothing waiting,
-    // whether the read left it `Idle` or its acquire ended first.
+    // whether the read left it `Idle` or its acquire ended first. Half of those whose instance is
+    // not `Idle` evict first, so the read acquires the evicted instance again and leaves that
+    // acquire: it is destroyed too.
     const quiet =
       [...readers, ...callers, ...workflowCallers].every(
         (each) => each.fiber.pollUnsafe() !== undefined
-      ) && [...later, ...retries].every((fiber) => fiber.pollUnsafe() !== undefined);
+      ) &&
+      [...later, ...retries].every((fiber) => fiber.pollUnsafe() !== undefined) &&
+      // A body still running, one every caller left included, keeps its instance until it ends.
+      bodies.every((count) => count === 0);
     if (!stopBegun && quiet && nextAbandon() < 0.15) {
       // Its acquire may make its dependencies before the evict destroys it.
       madeFor.add(index * shardCount + shard);
+      const evictFirst =
+        nextAbandon() < 0.5 &&
+        Realm.untracked(realm, (read) => read(instance.state)._tag) !== "Idle";
+      // Issued in one step, so the read is issued before its evicted instance can be destroyed.
+      const evicting = evictFirst ? Effect.runFork(instance.evict) : undefined;
       const left = Effect.runFork(instance.read);
       for (let turns = Math.floor(nextAbandon() * 3); turns > 0; turns -= 1) {
         await turn();
       }
       await Effect.runPromise(Fiber.interrupt(left));
-      await Effect.runPromise(instance.evict);
+      await Effect.runPromise(evicting === undefined ? instance.evict : Fiber.join(evicting));
       for (let turns = 0; turns < 5; turns += 1) {
         await turn();
       }
@@ -1661,12 +1953,62 @@ const runModel = async (seed: number): Promise<void> => {
         .find(
           (entry) =>
             entry.state === "Idle" &&
+            entry.node !== "Loop" &&
             instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard) ===
               index * shardCount + shard
         );
       if (kept !== undefined) {
         failures.push(new Error(`instance ${kept.instance} stayed Idle after its evict`));
       }
+    }
+    // Some steps evict this step's instance and issue two `ordered` calls: one at once, and one
+    // from a watcher of its state, which runs in the commit of the next job that changes it, the
+    // evict's own included, which may destroy the instance. Each call takes its number as it is
+    // issued, and the second must not overtake the first. In half of them a refresh to a page of
+    // the step's own follows the first call, which must not run with that page.
+    if (!stopBegun && nextOrdered() < 0.1) {
+      const laterPage = nextOrdered() < 0.5 ? 1000 + stepIndex : undefined;
+      const issue = (before?: number) =>
+        callers.push({
+          afterStop: stopBegun,
+          fiber: Effect.runFork(
+            offTheStack(
+              Effect.suspend(() => {
+                orderedIssued += 1;
+                return instance.operations.ordered(
+                  before === undefined
+                    ? { issued: orderedIssued }
+                    : { issued: orderedIssued, before }
+                );
+              }),
+              "caller"
+            )
+          ),
+          interrupted: false,
+        });
+      later.push(Effect.runFork(instance.evict));
+      issue(laterPage);
+      if (laterPage !== undefined) {
+        callers.push({
+          afterStop: stopBegun,
+          fiber: Effect.runFork(offTheStack(instance.refresh({ page: laterPage }), "caller")),
+          interrupted: false,
+        });
+      }
+      let watched = true;
+      const unwatch = Realm.watch(
+        realm,
+        (read) => read(instance.state)._tag,
+        () => {
+          if (watched) {
+            watched = false;
+            if (!stopBegun) {
+              issue();
+            }
+          }
+        }
+      );
+      stops.push(unwatch);
     }
     // Half the time the next operation follows with no turn between them.
     for (let turns = next() < 0.5 ? 0 : 1 + Math.floor(next() * 3); turns > 0; turns -= 1) {
@@ -1681,13 +2023,56 @@ const runModel = async (seed: number): Promise<void> => {
     }
   }
 
+  // In half the runs that reach the end with the runtime running, the work comes to rest before
+  // `stop`. The model watches every instance's state, so no instance rests with its value stale,
+  // not held by a refresh that failed on it, and no call in its lane: such a value owes a refresh,
+  // which has started by now.
+  if (!stopBegun && nextRest() < 0.5) {
+    for (let index = 0; index < livenessTurns; index += 1) {
+      await turn();
+    }
+    const callOf = new Map<number, string | undefined>();
+    for (const entry of runtime.inspect()) {
+      if (entry.node !== "Loop") {
+        const instance = instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard);
+        callOf.set(instance, entry.call);
+      }
+    }
+    const stranded: Array<number> = [];
+    for (const [instance, handle] of handles) {
+      const { state, validity, refreshState } = Realm.untracked(realm, (read) => ({
+        state: read(handle.state),
+        validity: read(handle.validity.state),
+        refreshState: read(handle.refreshState),
+      }));
+      if (
+        state._tag === "Ready" &&
+        validity._tag === "Stale" &&
+        refreshState._tag === "Settled" &&
+        callOf.get(instance) === undefined
+      ) {
+        stranded.push(instance);
+      }
+    }
+    expect({ seed, stranded }).toEqual({ seed, stranded: [] });
+  }
+
   stopBegun = true;
+  openCleanups();
   // The app disposes the realm the moment `stop` answers, as one that owns it in a scope does, so
   // a job that ran after `stop` answered would be reported writing a disposed realm.
   await Effect.runPromise(
     Effect.andThen(
       runtime.stop,
-      Effect.sync(() => Realm.dispose(realm))
+      Effect.sync(() => {
+        // Once `stop` answered, no body runs, so only a token of one that succeeded shows.
+        const shown = Realm.untracked(realm, (read) => shownTokens.map((box) => read(box)));
+        expect({ seed, shown: shown.filter((token) => !succeededTokens.has(token)) }).toEqual({
+          seed,
+          shown: [],
+        });
+        Realm.dispose(realm);
+      })
     )
   );
   expect({ seed, inspected: runtime.inspect() }).toEqual({ seed, inspected: [] });
@@ -1704,7 +2089,7 @@ const runModel = async (seed: number): Promise<void> => {
       consumers.every(ended) &&
       ended(hostConsumer) &&
       ended(eventsConsumer) &&
-      sinkReleased === sinkBlocked
+      blocking.released === blocking.blocked
     ) {
       break;
     }
@@ -1727,7 +2112,26 @@ const runModel = async (seed: number): Promise<void> => {
     acquireFinalizers: finalizerDefects.length,
     liveFinalizers: liveDied("live finalizer defect "),
   };
-  expect({ seed, ends: endFaults(events, died) }).toEqual({ seed, ends: [] });
+  // A folder refused as a cycle ends its acquire as `Defect` with no body of the model's dying.
+  expect({
+    seed,
+    ends: endFaults(
+      events.filter((event) => !("node" in event) || event.node !== "Loop"),
+      died
+    ),
+  }).toEqual({ seed, ends: [] });
+  // Every read of a folder on the cycle was refused as the cycle, by its path, or answered
+  // `Stopped` once the runtime's stop reached it.
+  const cycle = new DependencyCycle({ path: ["Loop", "Loop", "Loop"] });
+  for (const loop of loops) {
+    const exit = loop.fiber.pollUnsafe();
+    const stopped = Exit.fail({ _tag: "Interrupted", reason: "Stopped" });
+    const refused = Exit.fail({ _tag: "Defect", defect: cycle });
+    expect({ seed, answered: exit !== undefined }).toEqual({ seed, answered: true });
+    const expected: unknown =
+      loop.afterStop || (exit !== undefined && isStopped(exit)) ? stopped : refused;
+    expect({ seed, exit: exit as unknown }).toEqual({ seed, exit: expected });
+  }
   expect({ seed, spans: spanFaults(runtime.id, spans, events) }).toEqual({ seed, spans: [] });
   expect({
     seed,
@@ -1737,7 +2141,10 @@ const runModel = async (seed: number): Promise<void> => {
     dependents: delivered.filter((report) => report.code === "DependencyFailed").length,
   }).toEqual({ seed, repeated: 0, unreported: 0, dependents: 0 });
   // Stop interrupted the sink blocked in its receive, without waiting on it.
-  expect({ seed, sinkReleased }).toEqual({ seed, sinkReleased: sinkBlocked });
+  expect({ seed, sinkReleased: blocking.released }).toEqual({
+    seed,
+    sinkReleased: blocking.blocked,
+  });
   const hostExit = hostConsumer.pollUnsafe();
   const hostSaw = hostExit !== undefined && Exit.isSuccess(hostExit) ? hostExit.value : [];
   expect({ seed, completed: hostExit !== undefined && Exit.isSuccess(hostExit) }).toEqual({
@@ -1758,6 +2165,15 @@ const runModel = async (seed: number): Promise<void> => {
   for (const stop of stops) {
     stop();
   }
+  // Each instance ran its `ordered` calls in the order they were issued, across evicts.
+  expect({
+    seed,
+    ordered: ranOrdered.filter((ran) =>
+      ran.some((issued, at) => at > 0 && issued < (ran[at - 1] ?? 0))
+    ),
+  }).toEqual({ seed, ordered: [] });
+  // How many readers and callers were answered with a `report`-class report.
+  let answeredReports = 0;
   for (const reader of [...readers, ...callers]) {
     const exit = reader.fiber.pollUnsafe();
     expect({ seed, answered: exit !== undefined }).toEqual({ seed, answered: true });
@@ -1805,6 +2221,9 @@ const runModel = async (seed: number): Promise<void> => {
     // it.
     if (error._tag === "Some" && error.value._tag !== "Interrupted") {
       const report = Frond.Report.from(error.value);
+      if (report?.report === "report") {
+        answeredReports += 1;
+      }
       const met =
         error.value._tag === "Failed" && error.value.failure instanceof Frond.DependencyFailed;
       const silenced =
@@ -1840,13 +2259,51 @@ const runModel = async (seed: number): Promise<void> => {
       continue;
     }
     const error = Cause.findErrorOption(exit.cause);
-    const answered = error._tag === "Some" ? error.value : Cause.squash(exit.cause);
+    const answered = (error._tag === "Some" ? error.value : Cause.squash(exit.cause)) as ReadError;
+    // A defect reaches a caller only from a program that interrupted itself or died.
+    const died = caller.ending === "interrupts" || caller.ending === "dies";
     expect({
       seed,
       expected:
-        (answered as ReadError)._tag === "Failed" || (answered as ReadError)._tag === "Interrupted",
+        answered._tag === "Failed" ||
+        answered._tag === "Interrupted" ||
+        (answered._tag === "Defect" && died),
     }).toEqual({ seed, expected: true });
+    if (answered._tag === "Interrupted") {
+      continue;
+    }
+    // A program that died with what its call failed with is answered with a defect holding that
+    // answer: it met the call's occurrence again, so its callers are answered with the call's
+    // report when that one reached the reporters. When the call's was silenced, the death is a
+    // crash no tracker heard of, so it has a workflow report. Any other failure or defect of a
+    // program, its self-interruption included, has a workflow report.
+    const report = Frond.Report.from(answered);
+    if (report?.report === "report") {
+      answeredReports += 1;
+    }
+    if (
+      answered._tag === "Defect" &&
+      isFiled(answered.defect) &&
+      Frond.Report.from(answered.defect)?.report === "report"
+    ) {
+      expect({ seed, report: report?.id }).toEqual({
+        seed,
+        report: Frond.Report.from(answered.defect)?.id,
+      });
+    } else {
+      expect({ seed, kind: report?.work.kind, outcome: report?.outcome }).toEqual({
+        seed,
+        kind: "workflow",
+        outcome: answered._tag === "Failed" ? "Failure" : "Defect",
+      });
+    }
   }
+  // The reporter is a class: when any caller was answered with a reported occurrence, its
+  // `receive`, read through the reporter itself, received reports.
+  expect({ seed, received: answeredReports === 0 || delivered.length > 0 }).toEqual({
+    seed,
+    received: true,
+  });
   // A body that died is logged only when its settle answers no caller, which the model does not
   // track, so it is logged at most once for each body that died of its own defect.
   const reported = failures.filter((error) => !isWatchDefect(error) && error !== "body defect");

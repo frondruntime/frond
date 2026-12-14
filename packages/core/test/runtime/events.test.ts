@@ -156,7 +156,7 @@ describe("the runtime's events", () => {
     expect(failures).toEqual([]);
   });
 
-  test("carries ids, names and the key's identity text, never params, input, failure or defect", async () => {
+  test("carries ids, names and the key text, never params, input, failure or defect", async () => {
     const { runtime, failures } = host();
     const recording = record(runtime);
     class Vault extends Frond.Node(
@@ -207,9 +207,9 @@ describe("the runtime's events", () => {
       events.flatMap((event) => (event._tag === "CallEnded" ? [`${event.call} ${event.end}`] : []))
     ).toEqual(["open Failure", "crash Defect", "refresh Success"]);
     expect(JSON.stringify(events)).not.toContain("secret");
-    // Devtools data is test data, so an event names its instance by its key's identity text.
+    // Devtools data is test data, so an event names its instance by its key text.
     expect(
-      new Set(events.map((event) => ("identity" in event ? event.identity : undefined)))
+      new Set(events.map((event) => ("keyText" in event ? event.keyText : undefined)))
     ).toEqual(new Set(['{"token":"vault-a"}']));
     expect(unpaired(events)).toEqual([]);
     expect(failures).toEqual([]);

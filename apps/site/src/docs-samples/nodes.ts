@@ -22,7 +22,10 @@ class Profile extends Frond.Node(
           if (!response.ok) throw new Error(`Profile request failed with ${response.status}`);
           return (await response.json()) as UserProfile;
         });
-        return yield* load.pipe(Effect.retry({ times: 2 }));
+        // The wrap goes around the whole retry, so it classifies what the retry gives up with.
+        return yield* Frond.Failure.classify(load.pipe(Effect.retry({ times: 2 })), {
+          ProfileUnavailable: { recovery: "retry", report: "report" },
+        });
       },
       { timeout: "10 seconds" }
     ),

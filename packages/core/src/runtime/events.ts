@@ -45,7 +45,7 @@ export interface WorkflowTrace {
 }
 
 // Where an event happened, for a node's work, and what one tag adds to its stamp.
-type Located = Pick<EventBase, "node" | "instance" | "identity" | "incarnation">;
+type Located = Pick<EventBase, "node" | "instance" | "keyText" | "incarnation">;
 type Detail = RuntimeEvent extends infer Event
   ? Event extends RuntimeEvent
     ? Omit<Event, keyof Stamp>
@@ -83,7 +83,7 @@ export interface Events {
    */
   readonly deliver: (report: Report) => void;
   /** The trace of the `instance`th instance, made of the node named `node`. */
-  readonly traceOf: (node: string, instance: number, identity: string) => Trace;
+  readonly traceOf: (node: string, instance: number, keyText: string) => Trace;
   /** The trace of the runtime's workflow runs. */
   readonly workflows: WorkflowTrace;
   /**
@@ -116,19 +116,19 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
   class InstanceTrace implements Trace {
     readonly #node: string;
     readonly #instance: number;
-    readonly #identity: string;
+    readonly #keyText: string;
 
-    constructor(node: string, instance: number, identity: string) {
+    constructor(node: string, instance: number, keyText: string) {
       this.#node = node;
       this.#instance = instance;
-      this.#identity = identity;
+      this.#keyText = keyText;
     }
 
     #at(incarnation: number): Located {
       return {
         node: this.#node,
         instance: this.#instance,
-        identity: this.#identity,
+        keyText: this.#keyText,
         incarnation,
       };
     }
@@ -198,8 +198,8 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
     }
   }
 
-  const traceOf = (node: string, instance: number, identity: string): Trace =>
-    new InstanceTrace(node, instance, identity);
+  const traceOf = (node: string, instance: number, keyText: string): Trace =>
+    new InstanceTrace(node, instance, keyText);
 
   const workflows: WorkflowTrace = {
     started: (workflow, run) => {
@@ -214,12 +214,16 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
     },
   };
 
-  // The queue attaches now, so its reader reads every value from here on.
+  // The queue attaches now, so its reader reads every value from here on. `receive` is called on
+  // the reader itself, so a sink or reporter written as a class reads its own fields.
   const reading = <A>(
     from: Channel<A>,
-    capacity: number | undefined,
-    receive: (value: A) => Effect.Effect<void, unknown>
+    reader: {
+      readonly capacity?: number;
+      readonly receive: (value: A) => Effect.Effect<void, unknown>;
+    }
   ): void => {
+    const { capacity } = reader;
     const options = capacity === undefined ? undefined : { capacity };
     const stream = channels.subscribeIn(channels.owner())(from, options);
     sinks.push(
@@ -227,21 +231,17 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
         Stream.runForEach(stream, (value) =>
           // A reader's failure, defect or throw is its own: dropped here, the one place, and it
           // reads on. The runtime never reports it and never fails for it.
-          Effect.asVoid(Effect.exit(Effect.suspend(() => receive(value))))
+          Effect.asVoid(Effect.exit(Effect.suspend(() => reader.receive(value))))
         )
       )
     );
   };
 
-  const attach = (sink: Sink): void => reading(channel, sink.capacity, sink.receive);
+  const attach = (sink: Sink): void => reading(channel, sink);
 
   // A reporter reads its own queue as a sink does, so a slow tracker holds up nothing.
   const attachReporter = (reporter: Reporter): void =>
-    reading(
-      reporter.expected === true ? everyReport : reports,
-      reporter.capacity,
-      reporter.receive
-    );
+    reading(reporter.expected === true ? everyReport : reports, reporter);
 
   const deliver = (report: Report): void => {
     if (report.report === "report") {

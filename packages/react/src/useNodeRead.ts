@@ -5,7 +5,7 @@
 // evict interrupted is started again while the component stays mounted.
 import type { Frond } from "@frondruntime/core";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { NodeArguments } from "./params";
+import type { ExactNodeArguments, NodeArguments } from "./params";
 import { forgetKept, isStopped, type ReadAnswer, readOf, throwKept, type Watched } from "./reads";
 import { useWatchedNode } from "./useWatchedNode";
 
@@ -19,12 +19,15 @@ import { useWatchedNode } from "./useWatchedNode";
  * refresh that died, such as on params that are not plain data, as its defect. A read interrupted
  * another way leaves the node `Idle` and starts no other read until the node leaves `Idle`.
  */
-export const useNodeRead = <A, E, Ops, K, P, R, I extends object>(
+export const useNodeRead = <A, E, Ops, K, P, R, I extends object, G extends K = K>(
   node: Frond.NodeClass<A, E, Ops, K, P, R> & (new () => I),
-  ...args: NodeArguments<NoInfer<K>, NoInfer<P>, NoInfer<R>>
+  ...args: ExactNodeArguments<K, NoInfer<P>, NoInfer<R>, G>
 ): Frond.State<I, E> => {
   // The React Compiler takes no spread in a hook's arguments, so the arguments go as one array.
-  const { watched, wanted, state, refreshDefect } = useWatchedNode(node, args);
+  const { watched, wanted, state, refreshDefect } = useWatchedNode(
+    node,
+    args as unknown as NodeArguments<K, P, R>
+  );
   // The params a read starts with are the latest committed, so params written inline, a new
   // object on every render, start no read of their own.
   const paramsToRead = useEffectEvent(() => wanted);

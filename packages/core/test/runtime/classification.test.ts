@@ -32,6 +32,8 @@ class Gone extends Frond.Failure.SchemaTagged<Gone>()(
 ) {}
 // Errors the app does not classify by class.
 class Offline extends Data.TaggedError("Offline")<{ readonly region: string }> {}
+// One error object an app keeps and fails with more than once.
+const reused = new Offline({ region: "eu" });
 class Throwing extends Data.TaggedError("Throwing") {
   [Frond.Failure.classification](): Frond.Failure.Classification<Throwing> {
     throw new Error("classification broke");
@@ -189,12 +191,67 @@ class Desk extends Frond.Node(
         },
         { admission: "queue", timeout: "unbounded" }
       ),
-      // Effect's retry fails again with a fresh cause once it gives up.
+      // Effect's retry fails again with a fresh cause once it gives up, which holds no label.
       retried: Frond.Operation(
         function* () {
           return yield* Frond.Failure.classify(new Offline({ region: "eu" }), {
             Offline: { recovery: "terminal", report: "expected" },
           }).pipe(Effect.retry({ times: 1 }));
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      // A wrap around the complete retry classifies what the retry gives up with.
+      objectAroundRetry: Frond.Operation(
+        function* () {
+          return yield* Frond.Failure.classify(
+            Effect.fail(new Offline({ region: "eu" })).pipe(Effect.retry({ times: 1 })),
+            { Offline: { recovery: "terminal", report: "expected" } }
+          );
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      // A catch that fails again with the error it caught rebuilds the cause, as a retry does.
+      caught: Frond.Operation(
+        function* () {
+          return yield* Frond.Failure.classify(Effect.fail(new Offline({ region: "eu" })), {
+            Offline: { recovery: "terminal", report: "expected" },
+          }).pipe(Effect.catchTag("Offline", (error) => Effect.fail(error)));
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      aroundCatch: Frond.Operation(
+        function* () {
+          return yield* Frond.Failure.classify(
+            Effect.fail(new Offline({ region: "eu" })).pipe(
+              Effect.catchTag("Offline", (error) => Effect.fail(error))
+            ),
+            { Offline: { recovery: "terminal", report: "expected" } }
+          );
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      // One error object, failed with under a wrap and then without one.
+      reusedQuiet: Frond.Operation(
+        function* () {
+          return yield* Frond.Failure.classify(Effect.fail(reused), {
+            Offline: { recovery: "none", report: "silent" },
+          });
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      reusedPlain: Frond.Operation(
+        function* () {
+          return yield* Effect.fail(reused);
+        },
+        { admission: "queue", timeout: "unbounded" }
+      ),
+      // A string too.
+      aroundRetry: Frond.Operation(
+        function* () {
+          return yield* Frond.Failure.classify(
+            Effect.fail("offline").pipe(Effect.retry({ times: 1 })),
+            { default: { recovery: "retry", report: "silent" } }
+          );
         },
         { admission: "queue", timeout: "unbounded" }
       ),
@@ -296,16 +353,54 @@ describe("a failure's classification", () => {
     await run(runtime.stop);
   });
 
-  test("of a wrap holds for its failure retried outside it", async () => {
+  test("of a wrap around the complete retry holds for a string failure, which callers see as is", async () => {
+    const { runtime, failures } = host();
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    const answered = await errorOf(desk.operations.aroundRetry());
+    expect(answered).toEqual({ _tag: "Failed", failure: "offline" });
+    expect(Frond.Report.from(answered)).toBeUndefined();
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("of a wrap stays with its own occurrence: an error object failed with again reads its class", async () => {
+    const { runtime } = host();
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    expect(Frond.Report.from(await errorOf(desk.operations.reusedQuiet()))).toBeUndefined();
+    const plain = reportOf(await errorOf(desk.operations.reusedPlain()));
+    expect([plain.recovery, plain.report]).toEqual(["unknown", "report"]);
+    await run(runtime.stop);
+  });
+
+  test("of a wrap inside a retry is lost when the retry gives up, and holds around it", async () => {
     const { runtime } = host();
     const desk = runtime.handle(Desk);
     await run(desk.read);
     const retried = reportOf(await errorOf(desk.operations.retried()));
     expect([retried.code, retried.recovery, retried.report]).toEqual([
       "Offline",
+      "unknown",
+      "report",
+    ]);
+    const around = reportOf(await errorOf(desk.operations.objectAroundRetry()));
+    expect([around.code, around.recovery, around.report]).toEqual([
+      "Offline",
       "terminal",
       "expected",
     ]);
+    await run(runtime.stop);
+  });
+
+  test("of a wrap inside a catch that fails again is lost, and holds around it", async () => {
+    const { runtime } = host();
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    const caught = reportOf(await errorOf(desk.operations.caught()));
+    expect([caught.recovery, caught.report]).toEqual(["unknown", "report"]);
+    const around = reportOf(await errorOf(desk.operations.aroundCatch()));
+    expect([around.recovery, around.report]).toEqual(["terminal", "expected"]);
     await run(runtime.stop);
   });
 

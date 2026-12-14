@@ -17,8 +17,8 @@ import { deliver, deliverCall } from "./answer";
 import { interruptCall, startCall } from "./call";
 import { startAcquire, startClose, startLive, unlinkEnded } from "./incarnation";
 import { commitBoxes, type InstanceState, settled, stampLanding } from "./instanceState";
-import { land } from "./landing";
-import { settleCurrentMark } from "./validity";
+import { land, release } from "./landing";
+import { owedRefresh } from "./validity";
 
 /** The projection writes one job owes, each written in the job's one Sorus `Realm.update`. */
 export type Commits = Set<(write: Write) => undefined>;
@@ -45,6 +45,17 @@ export interface Jobs {
    * one that steps nothing writes nothing.
    */
   readonly postSteps: (label: string, steps: (commits: Commits) => void, done?: Output) => void;
+  /**
+   * Posts a read's, an unpinned call's or an unpinned refresh's job as `postBuilt` does, holding the
+   * instance from now until the job has built its intent, so the job acts on the instance the
+   * request was issued to; see `InstanceState.held`. A job that steps nothing checks whether the
+   * instance it no longer holds is destroyed now.
+   */
+  readonly postHeld: (
+    label: string,
+    build: (commits: Commits) => Intent | undefined,
+    done?: Output
+  ) => void;
   /** Steps the cell inside a job already running, owing its projection write to `commits`. */
   readonly apply: (intent: Intent, commits: Commits) => void;
   /** Owes the instance's projection write to `commits`, for a job that changed it but no cell. */
@@ -62,17 +73,24 @@ export interface Jobs {
  */
 export class InstanceJobs<A> implements Jobs {
   readonly #shared: InstanceState<A>;
-  // Tells the runtime, in the job that destroys the instance, with that job's writes.
-  readonly #destroyed: (commits: Commits) => void;
+  // Tells the runtime, in the job that destroys the instance, with that job's writes; none for an
+  // instance made without a runtime, which nothing destroys: its next read acquires again.
+  readonly #destroyed: ((commits: Commits) => void) | undefined;
   // The projection this instance's boxes hold is written from its fields as the job ends. It is
   // one function per instance, so a job that steps the instance twice still writes it once.
   readonly #commit: (write: Write) => undefined;
 
-  constructor(shared: InstanceState<A>, destroyed: (commits: Commits) => void) {
+  constructor(shared: InstanceState<A>, destroyed: ((commits: Commits) => void) | undefined) {
     this.#shared = shared;
     this.#destroyed = destroyed;
     this.#commit = (write) => {
       commitBoxes(shared, write);
+      // A job that leaves a watched value stale, not held, with no refresh in flight starts its
+      // refresh, whatever the job did: this runs once per job, after all its steps, and the
+      // refresh's job is posted after the answers its orders posted.
+      if (shared.watching) {
+        owedRefresh(shared, this)?.();
+      }
     };
   }
 
@@ -80,31 +98,31 @@ export class InstanceJobs<A> implements Jobs {
   // dependent the same way, inside the job, so the whole cascade commits in the job's one write.
   // A refresh that lands other params restarts the live body with them, once the orders are
   // carried.
-  // An evict marks the instance evicted until its next acquire, whatever phase it meets. A step
-  // that then leaves it `Empty`, with nothing waiting, destroys it: the runtime is told once its
-  // orders are carried, in the same job, so it forgets the instance before any later job could
-  // reach it by its key. A withdrawn acquire leaves it `Empty` too, and destroys nothing until an
-  // evict.
+  // An evict marks the instance evicted until a value lands again, whatever phase it meets. A step
+  // that then leaves it `Empty`, with nothing waiting and no request held on it, destroys it: the
+  // runtime is told once its orders are carried, in the same job, so it forgets the instance before
+  // any later job could reach it by its key. So an acquire a request began after the evict, then
+  // withdrew, destroys it as its close ends; a withdrawn acquire with no evict before it leaves the
+  // instance `Empty`, and destroys nothing until an evict.
   apply(intent: Intent, commits: Commits): void {
     const shared = this.#shared;
     const before = shared.params;
-    // A call lands before its validity mark settles, so a stage that throws as it lands leaves
-    // the mark unapplied, as a body that failed does.
+    // A settled call lands or drops everything it holds before the step reads its settle: its
+    // stage, a refresh's params, and its body's validity word, which a stage that throws as it
+    // lands drops, as a body that failed does.
     const landed = land(shared, intent);
-    settleCurrentMark(shared, landed);
     const [next, orders] = step(shared.cell, landed);
-    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value.
+    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value. A value
+    // that lands ends the evict before it: the instance is in use again.
     if (shared.cell.phase._tag === "Acquiring" && hasValue(next.phase)) {
       stampLanding(shared);
       // Each incarnation's value lands current, a state of its own and no transition, so no
       // event: a mark of the incarnation before it was a mark of a value that is gone.
       shared.staleAt = undefined;
+      shared.evicted = false;
     }
     if (intent._tag === "Evict") {
       shared.evicted = true;
-    }
-    if (next.phase._tag === "Acquiring") {
-      shared.evicted = false;
     }
     shared.cell = next;
     for (const order of orders) {
@@ -114,13 +132,21 @@ export class InstanceJobs<A> implements Jobs {
       startLive(shared);
     }
     commits.add(this.#commit);
+    this.#destroyIfDone(commits);
+  }
+
+  // Destroys the instance once an evict has left it `Empty` and no request holds it; see `apply`.
+  #destroyIfDone(commits: Commits): void {
+    const shared = this.#shared;
     if (
-      shared.onward !== undefined &&
+      this.#destroyed !== undefined &&
       !shared.gone &&
       shared.evicted &&
+      shared.held === 0 &&
       shared.cell.phase._tag === "Empty"
     ) {
       shared.gone = true;
+      commits.add(this.#commit);
       this.#destroyed(commits);
     }
   }
@@ -182,6 +208,26 @@ export class InstanceJobs<A> implements Jobs {
     );
   }
 
+  // The hold ends once `build` has run, so a cascade `build` steps, such as a refresh's retry,
+  // destroys nothing the request still acts on.
+  postHeld(label: string, build: (commits: Commits) => Intent | undefined, done?: Output): void {
+    const shared = this.#shared;
+    shared.held += 1;
+    this.postSteps(
+      label,
+      (commits) => {
+        const intent = build(commits);
+        shared.held -= 1;
+        if (intent === undefined) {
+          this.#destroyIfDone(commits);
+        } else {
+          this.apply(intent, commits);
+        }
+      },
+      done
+    );
+  }
+
   stepped(intent: Intent): Effect.Effect<void> {
     return Effect.callback<void>((resume) => {
       this.post(intent, () => resume(Effect.void));
@@ -234,6 +280,9 @@ export class InstanceJobs<A> implements Jobs {
         return;
       case "AnswerCaller":
         shared.scheduler.post("Answer", () => deliverCall(shared, order.to, order.answer));
+        return;
+      case "Released":
+        release(shared, order.job);
         return;
     }
   }

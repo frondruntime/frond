@@ -204,7 +204,7 @@ describe("the hub's reads, through a follower of it", () => {
         {
           node: "Booking",
           instance: 1,
-          identity: "",
+          keyText: "",
           incarnation: 1,
           state: "Ready",
           busy: false,
@@ -215,7 +215,7 @@ describe("the hub's reads, through a follower of it", () => {
         {
           node: "Desk",
           instance: 2,
-          identity: "",
+          keyText: "",
           incarnation: 1,
           state: "Ready",
           busy: false,

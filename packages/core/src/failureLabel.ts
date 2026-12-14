@@ -32,24 +32,10 @@ export const entriesOf = (label: Labeled | undefined, failure: unknown): LabelSh
   return fallback === undefined ? undefined : { default: fallback };
 };
 
-// The entries a wrap gave each failure object it met. Effect's `retry` fails again with a fresh
-// cause once it gives up, which holds no label, so the failure itself still finds its wrap's.
-const byFailure = new WeakMap<object, LabelShape>();
-
-/** Keeps `entries` for `failure`, read when a cause that holds it lost its label. */
-export const keepFor = (failure: unknown, entries: LabelShape): void => {
-  if (typeof failure === "object" && failure !== null) {
-    byFailure.set(failure, entries);
-  }
-};
-
-/** The entries a failure object kept from the last wrap it passed, if any. */
-export const keptFor = (failure: unknown): LabelShape | undefined =>
-  typeof failure === "object" && failure !== null ? byFailure.get(failure) : undefined;
-
 /**
- * The entries `failure` takes from a wrap: the label on the reason of `cause` that holds it, else
- * what the failure object kept.
+ * The entries `failure` takes from a wrap: the label on the reason of `cause` that holds it. A
+ * cause rebuilt after the wrap, as `Effect.retry` or a `catch` fails again, holds none, so a
+ * wrap meant to hold across a retry goes around the whole retry.
  */
 export const labelOf = (cause: Cause.Cause<unknown>, failure: unknown): LabelShape | undefined => {
   for (const reason of cause.reasons) {
@@ -60,5 +46,5 @@ export const labelOf = (cause: Cause.Cause<unknown>, failure: unknown): LabelSha
       }
     }
   }
-  return keptFor(failure);
+  return undefined;
 };

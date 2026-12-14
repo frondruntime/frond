@@ -37,13 +37,15 @@ import { noValue } from "../key";
 import { construct, NodeBase } from "../nodeBase";
 import { fileAlso } from "../report";
 import { TimedOut } from "../timeout";
-import { toJobExit, workEndOf } from "./answer";
+import { type Linked, type ReadError, toJobExit, workEndOf } from "./answer";
 import { bodyContext, type Running, updateOf } from "./call";
 import type { Owner } from "./channels";
+import type { Instance } from "./instance";
 import { fork, type InstanceState, paramsOf, reportDefect } from "./instanceState";
 import type { Commits, Jobs } from "./job";
 import { takingParams } from "./refreshRouting";
 import type { Occurrence } from "./reports";
+import { requestOn } from "./request";
 import { noSpans, noteSpan } from "./spans";
 import { takingInput } from "./takingPlain";
 
@@ -404,6 +406,28 @@ const closeWithin = <A>(
     return "Defect";
   });
 
+// A dependency read's answer, and the instance it was issued to.
+interface ReadFrom {
+  readonly linked: Linked<unknown>;
+  readonly instance: Instance<unknown>;
+}
+
+// Reads the dependency's instance that `instance` resolves as the read registers, linked to `self`,
+// and answers with the instance too, so the view it makes reaches the one the read was issued to.
+// A runtime that stopped resolves none, which interrupts the acquire.
+const readFrom = (
+  instance: () => Instance<unknown> | undefined,
+  self: Link
+): Effect.Effect<ReadFrom, ReadError> =>
+  requestOn<ReadFrom>(
+    instance,
+    (each) => (resume) =>
+      each.readRequest(self)((answer) =>
+        resume(Effect.map(answer, (linked) => ({ linked, instance: each })))
+      ),
+    Effect.interrupt
+  );
+
 // Reads every dependency at once, each read linked to `self`. A dependency that failed or died
 // fails the acquire with `DependencyFailed`, holding its failure or its defect; one interrupted
 // interrupts it.
@@ -420,7 +444,7 @@ const views = <A>(
       Effect.forEach(
         resolved,
         ({ declaredAs, name, instance, operations: names, refreshes, declaresParams }) =>
-          Effect.matchEffect(instance.readLinked(self), {
+          Effect.matchEffect(readFrom(instance, self), {
             onFailure: (error) => {
               // The dependent met the dependency's occurrence, so it is answered with its report.
               const failed = (failure: unknown) => {
@@ -438,10 +462,8 @@ const views = <A>(
                   return Effect.interrupt;
               }
             },
-            // A read that went on from a destroyed dependency names the instance that answered,
-            // and the view's pinned work goes there.
-            onSuccess: ({ value, incarnation, at }) => {
-              const target = at ?? instance;
+            // The view's pinned work goes to the instance the read was issued to.
+            onSuccess: ({ linked: { value, incarnation }, instance: target }) => {
               // The value an incarnation holds is its node instance, which holds its result.
               const view: ErasedView = {
                 result: (value as NodeBase).result,
