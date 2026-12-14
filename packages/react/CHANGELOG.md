@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0-alpha.2](https://github.com/frondruntime/frond/compare/react-v1.0.0-alpha.1...react-v1.0.0-alpha.2) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** `Frond.Key.structure` takes no projection, and a key with fields beyond its key type no longer compiles; events and inspect entries carry `keyText` for `identity`; a classify wrap inside a retry or a catch that fails again is lost; an operation body's invalidate lands with its call.
+
+### Features
+
+* **core:** exact structure keys without projections, keyText, and optimistic operations ([#45](https://github.com/frondruntime/frond/issues/45)) ([1fa1259](https://github.com/frondruntime/frond/commit/1fa1259e9a8067c30777a00b5fd0ac4ad043a051))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-alpha.2
+  * peerDependencies
+    * @frondruntime/core bumped from 1.0.0-alpha.1 to 1.0.0-alpha.2
+
 ## [1.0.0-alpha.1](https://github.com/frondruntime/frond/compare/react-v1.0.0-alpha.0...react-v1.0.0-alpha.1) (2026-12-09)
 
 
