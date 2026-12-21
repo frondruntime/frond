@@ -2083,6 +2083,13 @@ describe("a runtime started with replace", () => {
     }
   ) {}
 
+  test("its replacement carries a symbol an app's production bundle can show", () => {
+    const replacement = Frond.Runtime.replace(Catalog, OfflineCatalog);
+    expect(Object.getOwnPropertySymbols(replacement).map((symbol) => symbol.description)).toEqual([
+      "frond/replacement",
+    ]);
+  });
+
   const readCatalog = (replace?: ReadonlyArray<Frond.Replacement>) =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -119,7 +119,7 @@ export interface ReadyContext<K, P> {
  * it made, and its refresh, when the original has one, changes nothing. A `make` that throws is a
  * defect of the acquire. It
  * constructs the original's class, whose `this.dependencies` holds no view: a class whose body
- * reads one fails with `NodeConstructionFailed`, and is faked with `replace` instead.
+ * reads one fails with `NodeConstructionFailed`, and takes no `ready` fake.
  */
 export const ready = <A, E, Ops, K, P, R>(
   node: NodeClass<A, E, Ops, K, P, R>,

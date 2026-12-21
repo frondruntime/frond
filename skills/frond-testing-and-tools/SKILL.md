@@ -80,6 +80,9 @@ while writing code.
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
+- `replace` refuses, at the type check, an original that declares
+  dependencies, since its handle types a view for each: replace the nodes it
+  depends on that declare none, or provide the service its body reads.
 - `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
   or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
   values, the same function as `Testing.replace`.
@@ -120,26 +123,25 @@ test("a ready Room keeps its join operation", async () => {
 });
 ```
 
-`Testing.replace` runs a fake class in `Transport`'s place, so `Session` is never read. The event for the acquire carries the original name.
+`Testing.replace` runs a fake class in `Session`'s place, so the name store is never read. The event for the acquire carries the original name.
 
 ```ts
 import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Effect } from "effect";
-import { type Socket, Transport } from "./cleanup";
+import { Session } from "./session";
 
-class FakeTransport extends Frond.Node(
+class SignedIn extends Frond.Node(
   {
-    name: "FakeTransport",
+    name: "SignedIn",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<Socket>(),
+    result: Frond.Result.type<{ token: Frond.Sensitive<string> }>(),
   },
   {
     acquire: Frond.Acquire(
       function* () {
-        const socket: Socket = { rooms: () => ["general"], close: () => {} };
-        return yield* Effect.succeed(socket);
+        return yield* Effect.succeed({ token: Frond.Sensitive.seal("token-test") });
       },
       { timeout: "unbounded" }
     ),
@@ -148,14 +150,14 @@ class FakeTransport extends Frond.Node(
 
 test("a replacement runs under the original's name", async () => {
   await using runtime = await Effect.runPromise(
-    Testing.start({ replace: [Testing.replace(Transport, FakeTransport)] })
+    Testing.start({ replace: [Testing.replace(Session, SignedIn)] })
   );
   const ended = Effect.runPromise(
-    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Transport")
+    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Session")
   );
 
-  const { result } = await Effect.runPromise(runtime.handle(Transport).read);
-  expect(result.rooms()).toEqual(["general"]);
+  const { result } = await Effect.runPromise(runtime.handle(Session).read);
+  expect(Frond.Sensitive.unseal(result.token)).toBe("token-test");
   expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
 });
 ```

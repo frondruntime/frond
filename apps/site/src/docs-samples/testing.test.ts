@@ -4,7 +4,7 @@ import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
-import { type Socket, Transport } from "./cleanup";
+import { Session } from "./session";
 import { Room } from "./start";
 
 // #region ready
@@ -28,17 +28,16 @@ test("a ready Room keeps its join operation", async () => {
 // #endregion
 
 // #region replace
-class FakeTransport extends Frond.Node(
+class SignedIn extends Frond.Node(
   {
-    name: "FakeTransport",
+    name: "SignedIn",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<Socket>(),
+    result: Frond.Result.type<{ token: Frond.Sensitive<string> }>(),
   },
   {
     acquire: Frond.Acquire(
       function* () {
-        const socket: Socket = { rooms: () => ["general"], close: () => {} };
-        return yield* Effect.succeed(socket);
+        return yield* Effect.succeed({ token: Frond.Sensitive.seal("token-test") });
       },
       { timeout: "unbounded" }
     ),
@@ -47,14 +46,14 @@ class FakeTransport extends Frond.Node(
 
 test("a replacement runs under the original's name", async () => {
   await using runtime = await Effect.runPromise(
-    Testing.start({ replace: [Testing.replace(Transport, FakeTransport)] })
+    Testing.start({ replace: [Testing.replace(Session, SignedIn)] })
   );
   const ended = Effect.runPromise(
-    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Transport")
+    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Session")
   );
 
-  const { result } = await Effect.runPromise(runtime.handle(Transport).read);
-  expect(result.rooms()).toEqual(["general"]);
+  const { result } = await Effect.runPromise(runtime.handle(Session).read);
+  expect(Frond.Sensitive.unseal(result.token)).toBe("token-test");
   expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
 });
 // #endregion

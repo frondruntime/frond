@@ -277,7 +277,7 @@ export interface Runtime {
   readonly [nodeAtKey]: (name: string) => unknown;
 }
 
-export const replacementKey: unique symbol = Symbol("frond/test-replacement");
+export const replacementKey: unique symbol = Symbol("frond/replacement");
 
 /**
  * A fake class standing in for an original, made by `Frond.Runtime.replace`, or for a test by

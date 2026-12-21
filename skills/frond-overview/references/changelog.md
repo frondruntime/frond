@@ -13,7 +13,13 @@ pages it links show the current API, with no migration guide.
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
   node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
   makes a `Frond.Replacement` from the main entry, and `Testing.replace` is the same function.
-  [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
+  `Frond.Replaceable` and `Frond.ReplacementFits` name its constraint, for a function that wraps
+  it. [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
+- **Breaking.** `Testing.replace` no longer type-checks for an original that declares
+  dependencies: a fake takes none, so a read of `dependencies` through the original's handle found
+  nothing where the type promised a view. Replace the nodes it depends on that declare none, or
+  provide the service its body reads; in a test, `Testing.ready` still takes it. A union of fakes,
+  or of originals, now type-checks only when every member fits. [Testing](https://frondruntime.dev/docs/tools/testing)
 
 ## 1.0.0-beta.0
 

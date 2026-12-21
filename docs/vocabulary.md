@@ -208,6 +208,7 @@ Base path: `packages/core/src/testing/`.
 | --- | --- | --- | --- |
 | `Testing.start` | `testing.ts` | Starts a runtime for one test in the caller's context: its realm throws what it reports, its stop dies with the scheduler's defects, and its events are collected. | harness |
 | `Testing.replace`, `Frond.Runtime.replace` | `../replacement.ts` | Runs a fake class of the same shape in an original's place for one runtime started with it in `replace`; the fake declares no dependencies. One function under both names. | mock, override |
+| `Frond.Replaceable`, `Frond.ReplacementFits` | `../replacement.ts` | The constraint `replace` puts on an original and its fake, for a function that wraps it. | |
 | `Testing.ready` | `testing.ts` | A fake made from a value: ready with what its `make` answers once per incarnation, the original's operations kept, no dependencies read and no live body run. | readySpec, stub |
 | `collected` | `testing.ts` | A test runtime's events in order, as the sink it starts with has read them. | history, log |
 | `reported` | `testing.ts` | A test runtime's delivered failure reports in order, as the reporter it starts with has read them. | |

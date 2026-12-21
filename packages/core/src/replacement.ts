@@ -1,7 +1,8 @@
 // A replacement runs a fake class's bodies for an original class, for a test or for an app's demo
 // or offline mode. The original stays the instance's identity: its handle, its dependents and its
 // `DependencyFailed` name the original, and the fake keeps the original's name and key text. A fake
-// declares no dependencies of its own.
+// declares no dependencies of its own, so the type check refuses it for an original whose instance
+// exposes some: a read of them through the original's handle would find nothing there.
 import { type Definition, definitionKey, type NodeClass } from "./node";
 import type { NodeBase } from "./nodeBase";
 import type { Operation, Shaped } from "./operation";
@@ -33,6 +34,7 @@ type OperationShapes<Ops> = {
 };
 
 type InstanceOf<Node> = Node extends new () => infer I ? I : never;
+type DependenciesOf<Node> = InstanceOf<Node> extends { readonly dependencies: infer D } ? D : never;
 
 // The members a node class declares beyond its base's, which a fake's class must declare too.
 type Members<I> = Omit<I, keyof NodeBase>;
@@ -42,14 +44,9 @@ interface Misfit<Reason extends string> {
   readonly "frond: the fake does not fit the original": Reason;
 }
 
-/**
- * `unknown` when the fake fits: the same result, key and params, the same operations with the same
- * inputs and outputs, a refresh exactly when the original has one, and a handle that serves
- * wherever the original's does, so its failures are the same or narrower and it can be marked
- * stale wherever the original can. Its class declares every member the original's declares, since
- * a handle of the original answers the fake's instance.
- */
-export type Fits<Original, Fake> =
+// Why one original does not take one fake, or `never` when it does. A union of classes distributes,
+// so each pair of members is checked.
+type Misfits<Original, Fake> =
   Original extends NodeClass<infer A, infer E, infer Ops, infer K, infer P, infer R, infer V>
     ? Fake extends NodeClass<
         infer FakeA,
@@ -77,11 +74,26 @@ export type Fits<Original, Fake> =
                       Handle<A, E, Ops, P, R, V>,
                     ]
                   ? [InstanceOf<Fake>] extends [Members<InstanceOf<Original>>]
-                    ? unknown
+                    ? [DependenciesOf<Fake>] extends [DependenciesOf<Original>]
+                      ? never
+                      : Misfit<"it takes no dependencies and the original's class exposes some">
                     : Misfit<"its class lacks a member the original's declares">
                   : Misfit<"its handle does not serve where the original's does">
       : Misfit<"it is not a node class">
     : Misfit<"the original is not a node class">;
+
+/**
+ * `unknown` when the fake fits: the same result, key and params, the same operations with the same
+ * inputs and outputs, a refresh exactly when the original has one, and a handle that serves
+ * wherever the original's does, so its failures are the same or narrower and it can be marked
+ * stale wherever the original can. Its class declares every member the original's declares, since
+ * a handle of the original answers the fake's instance. That instance's `dependencies` must hold
+ * what the original's type says they do, and a fake takes none, so an original that declares
+ * dependencies takes no fake. A union fits only when every member does.
+ */
+export type Fits<Original, Fake> = [Misfits<Original, Fake>] extends [never]
+  ? unknown
+  : Misfits<Original, Fake>;
 
 /**
  * The definition a replaced class runs: the fake's bodies under the original's name and key text,

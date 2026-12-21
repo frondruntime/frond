@@ -971,7 +971,75 @@ export const fits = () => {
   }
   const fullMembers = Testing.replace(Booth, FullBooth);
 
+  class SureQuote extends Frond.Node(
+    {
+      name: "SureQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<number>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<number, never>(1);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  class OfflineQuote extends Frond.Node(
+    {
+      name: "OfflineQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<number>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<number, "offline">(1);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  class TextQuote extends Frond.Node(
+    {
+      name: "TextQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<string, never>("1");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  const everyMember = (fake: typeof SureQuote | typeof OfflineQuote) =>
+    Testing.replace(Quote, fake);
+  const oneMember = (fake: typeof SureQuote | typeof TextQuote) =>
+    // @ts-expect-error every member of a union of fakes fits the original
+    Testing.replace(Quote, fake);
+  const oneOriginal = (original: typeof Quote | typeof TextQuote) =>
+    // @ts-expect-error the fake fits every member of a union of originals
+    Testing.replace(original, SureQuote);
+  // @ts-expect-error a fake takes no dependencies, so it cannot serve a class that exposes some
+  const dependencies = Testing.replace(Desk, TextQuote);
+  const wrapped = <O extends Frond.Replaceable, F extends Frond.Replaceable>(
+    original: O,
+    fake: F & Frond.ReplacementFits<O, F>
+  ) => Frond.Runtime.replace<O, F>(original, fake);
+  // @ts-expect-error a wrapper states the same constraint, so it refuses what replace refuses
+  const refused = wrapped(Quote, TextQuote);
+
   return [
+    wrapped(Quote, SureQuote),
+    refused,
+    everyMember(SureQuote),
+    oneMember(SureQuote),
+    oneOriginal(Quote),
+    dependencies,
     members,
     fullMembers,
     narrower,
