@@ -16,6 +16,7 @@ import {
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { makeRuntime } from "../../src/runtime/runtime";
+import { type Replacement, Testing } from "../../src/testing";
 import { readyResult } from "../readyResult";
 import { host, run, turns } from "./runtimeTestFixtures";
 
@@ -2048,3 +2049,67 @@ export const contracts = (): unknown => {
   );
   return [scopedValue, failing, keyed];
 };
+
+describe("a runtime started with replace", () => {
+  class Catalog extends Frond.Node(
+    {
+      name: "Catalog",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed("online");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  class OfflineCatalog extends Frond.Node(
+    {
+      name: "OfflineCatalog",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed("offline");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  const readCatalog = (replace?: ReadonlyArray<Replacement>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realm = yield* Realm.scoped();
+        const runtime = yield* Frond.Runtime.start({
+          realm,
+          closeTimeout: "5 seconds",
+          ...(replace === undefined ? {} : { replace }),
+        });
+        yield* Effect.addFinalizer(() => runtime.stop);
+        return (yield* runtime.handle(Catalog).read).result;
+      })
+    );
+
+  test("without it, the original node runs", async () => {
+    expect(await run(readCatalog())).toBe("online");
+  });
+
+  test("the fake runs under the original class's handle", async () => {
+    expect(await run(readCatalog([Testing.replace(Catalog, OfflineCatalog)]))).toBe("offline");
+  });
+
+  test("a node replaced twice dies with a TypeError", async () => {
+    const replacement = Testing.replace(Catalog, OfflineCatalog);
+    const exit = await Effect.runPromiseExit(readCatalog([replacement, replacement]));
+    const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+    expect(died).toBeInstanceOf(TypeError);
+    expect((died as TypeError).message).toBe("frond: node Catalog is replaced more than once");
+  });
+});

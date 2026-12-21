@@ -31,7 +31,15 @@ import { type Definition, definitionKey, type NodeClass } from "../node";
 import type { NodeBase } from "../nodeBase";
 import type { Operation, Shaped } from "../operation";
 import type { Report, Reporter } from "../report";
-import { type Handle, makeRuntime, nodeAtKey, type Runtime } from "../runtime/runtime";
+import {
+  type Handle,
+  makeRuntime,
+  nodeAtKey,
+  type Replacement,
+  type Runtime,
+  replacementKey,
+  replacementsOf,
+} from "../runtime/runtime";
 import type { Timeout } from "../timeout";
 
 /** A class as the harness reads it: its definition, whatever it declared. */
@@ -39,15 +47,7 @@ export interface Defined {
   readonly [definitionKey]: Definition<unknown, unknown>;
 }
 
-export const replacementKey: unique symbol = Symbol("frond/test-replacement");
-
-/** A fake class standing in for an original, made by `Testing.replace`. */
-export interface Replacement {
-  readonly [replacementKey]: {
-    readonly node: object;
-    readonly definition: Definition<unknown, unknown>;
-  };
-}
+export type { Replacement };
 
 export interface TestingOptions {
   /** The classes the runtime replaces, each at most once. */
@@ -210,8 +210,8 @@ export const replacing = (node: Defined, fake: Defined): Definition<unknown, unk
 };
 
 /**
- * Replaces a node class with a fake of the same shape for one test runtime. Throws a `TypeError`
- * when the fake declares dependencies.
+ * Replaces a node class with a fake of the same shape for one runtime started with it in
+ * `replace`. Throws a `TypeError` when the fake declares dependencies.
  */
 export const replace = <Original extends Defined, Fake extends Defined>(
   node: Original,
@@ -259,16 +259,7 @@ export const ready = <A, E, Ops, K, P, R>(
  */
 export const start = (options: TestingOptions = {}): Effect.Effect<TestRuntime> =>
   Effect.gen(function* () {
-    const replacements = new Map<object, Definition<unknown, unknown>>();
-    for (const replacement of options.replace ?? []) {
-      const { node, definition } = replacement[replacementKey];
-      if (replacements.has(node)) {
-        return yield* Effect.die(
-          new TypeError(`frond: node ${definition.name} is replaced more than once`)
-        );
-      }
-      replacements.set(node, definition);
-    }
+    const replacements = yield* replacementsOf(options.replace ?? []);
     const realm = Realm.make({
       onError: (error) => {
         throw error;

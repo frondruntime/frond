@@ -13,7 +13,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | Term | Meaning | Owner |
 | --- | --- | --- |
 | `Frond` | The namespace `@frondruntime/core` exports. | [Start](start.md) |
-| runtime, `Frond.Runtime.start`, `RuntimeOptions` | The graph of one host: `start` makes it from a realm, a `closeTimeout`, and optional sinks and reporters, in the Effect context it started in. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
+| runtime, `Frond.Runtime.start`, `RuntimeOptions` | The graph of one host: `start` makes it from a realm, a `closeTimeout`, and optional sinks, reporters and replacements, in the Effect context it started in. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
 | stop, `runtime.stop` | Ends every node and answers once every close has ended or run past its limit. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
 | node, node class, `Frond.Node`, `NodeClass` | A class made by `Frond.Node`. It declares a `name`, a `key`, a `result`, and an `acquire`, and optionally dependencies, params, operations, a live body, and a validity policy. | [Nodes and handles](https://frondruntime.dev/docs/nodes/nodes) |
 | instance | One node class at one key in one runtime. A node with a singleton key has one instance. | [Nodes and handles](https://frondruntime.dev/docs/nodes/nodes) |

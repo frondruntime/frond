@@ -97,7 +97,7 @@ Base path: `packages/core/src/runtime/`.
 | `WorkflowTrace` | `events.ts` | What the runtime's workflow runs call to emit `WorkflowStarted` and `WorkflowEnded`, each only while someone reads the events. | |
 | `Runtime`, `makeRuntime` | `runtime.ts` | One realm, one scheduler, and one record per node class and key for the runtime's whole life, made on first use, whose instance only a read, a call or a refresh acquires; and the Effect that makes one on a scheduler the caller made, capturing the caller's context. | |
 | `start` | `runtime.ts` | The Effect that makes a scheduler and runtime in the caller's context; the public `Frond.Runtime.start`. | |
-| `RuntimeOptions`, `RuntimeHost` | `runtime.ts` | What `start` takes, the host's realm, and what `makeRuntime` takes, the realm and a scheduler. | |
+| `RuntimeOptions`, `RuntimeHost` | `runtime.ts` | What `start` takes, the host's realm among it, and what `makeRuntime` takes, the realm, a scheduler and `replacements`. | |
 | `Calls` | `runtime.ts` | A node's operations as a consumer calls them, on its handle's `operations`: each takes its input and answers an Effect of its output. | |
 | `Handle`, `handle` | `runtime.ts` | One node instance in one runtime as a consumer holds it, its `state`, `read`, `evict`, `retry`, `operations`, `params`, `refreshState`, `busy`, `landedAt`, `validity`, and `refresh` when its node declares one; and the runtime method that answers the same handle for a class and key on every call. | |
 | `busy` | `runtime.ts`, `job.ts` | Whether work is in flight on a node: an acquire, a call or a refresh from its admission to its settle, a call an evict ended until it has released, or a read, call, refresh or retry waiting through a close for the acquire after it. Derived from the cell by each job, never stored. | loading, pending, `isFetching` |
@@ -207,7 +207,7 @@ Base path: `packages/core/src/testing/`.
 | Name | Defined in | Means | Rejected |
 | --- | --- | --- | --- |
 | `Testing.start` | `testing.ts` | Starts a runtime for one test in the caller's context: its realm throws what it reports, its stop dies with the scheduler's defects, and its events are collected. | harness |
-| `Testing.replace` | `testing.ts` | Runs a fake class of the same shape in an original's place for one test runtime; the fake declares no dependencies. | mock, override |
+| `Testing.replace` | `testing.ts` | Runs a fake class of the same shape in an original's place for one runtime started with it in `replace`; the fake declares no dependencies. | mock, override |
 | `Testing.ready` | `testing.ts` | A fake made from a value: ready with what its `make` answers once per incarnation, the original's operations kept, no dependencies read and no live body run. | readySpec, stub |
 | `collected` | `testing.ts` | A test runtime's events in order, as the sink it starts with has read them. | history, log |
 | `reported` | `testing.ts` | A test runtime's delivered failure reports in order, as the reporter it starts with has read them. | |

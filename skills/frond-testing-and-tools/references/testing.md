@@ -3,6 +3,8 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/tools/testing.md.
 
+Sections: Example, Rules, Answers, See also.
+
 ## Example
 
 `Testing.start` makes a runtime for one test. `Testing.ready` replaces `Room` with a value the test makes; `join` still runs against it.
@@ -79,6 +81,7 @@ test("a replacement runs under the original's name", async () => {
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that starts the runtime, and move time with `TestClock.adjust`: work waiting on that clock holds `Testing.settle` until time moves.
+- `Frond.Runtime.start` takes `replace` too, so an app can run a fake in a node's place for a demo or offline mode, with a `Replacement` made here and imported from `@frondruntime/core/testing` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)).
 - Pass a `TestRuntime` to `FrondProvider` ([React](https://frondruntime.dev/docs/react/react)) to render against it. The test still disposes the runtime, after unmounting the tree.
 
 ## Answers

@@ -3,10 +3,16 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/changelog.md.
 
-Sections: 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
+Sections: 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
 
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## 1.0.0-beta.1
+
+- `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
+  node's place for a demo or offline mode. A `Replacement` is made by `Testing.replace` or
+  `Testing.ready` from `@frondruntime/core/testing`. [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
 
 ## 1.0.0-beta.0
 
