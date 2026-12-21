@@ -116,14 +116,60 @@ export function DirectoryScreen() {
 
 A refresh of a `Model.Schema` result from `@frondruntime/sorus-effect` decodes the answer outside `context.update` and restores it inside the recipe. The result stays the instance the acquire made, and the restore lands or is dropped with the refresh's other writes.
 
+`FloorPlan` holds one floor of rooms as a model. Its acquire decodes the first answer, and its refresh decodes the next one and restores it into the floor the acquire made.
+
 ```ts
-const next = Model.decode(context.realm, Root, services)(answer);
-context.update((_read, write) => {
-  write.restore(context.result, next);
-});
+import { Frond } from "@frondruntime/core";
+import { Model } from "@frondruntime/sorus-effect";
+import { Effect, Schema } from "effect";
+
+class Room extends Model.Schema<Room>("Room")({
+  id: Schema.String,
+  $title: Model.boxField(Schema.String),
+}) {}
+
+class Floor extends Model.Schema<Floor>("Floor")({
+  id: Schema.String,
+  $rooms: Model.collectionField(Room, { keyOf: (room) => room.id }),
+}) {}
+
+// Stands for the request: the answer is wire data, not yet a `Floor`.
+const fetchFloor = (filter: string) =>
+  Effect.succeed({
+    id: "ground",
+    rooms: [{ id: "lobby", title: filter === "all" ? "Lobby" : "Main lobby" }],
+  });
+
+class FloorPlan extends Frond.Node(
+  {
+    name: "FloorPlan",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<Floor>(),
+    params: Frond.Params(() => ({ filter: "all" })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        return Model.decode(context.realm, Floor)(answer);
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        const next = Model.decode(context.realm, Floor)(answer);
+        context.update((_read, write) => {
+          write.restore(context.result, next);
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+  }
+) {}
 ```
 
-`Root` is the class of the result, `answer` the fetched data, and `services` the `Context.Context` the schema's decoding needs; a schema that needs none takes no third argument. `Model.restore` inside the recipe throws `sorus/made-in-recipe`, and the refresh ends in `Defect`: the call decodes, which makes boxes, and a recipe runs again when the refresh lands.
+A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two. `Model.restore` inside the recipe throws `sorus/made-in-recipe`, and the refresh ends in `Defect`: the call decodes, which makes boxes, and a recipe runs again when the refresh lands. `write.restore` throws `sorus/restore-plain-field` when a plain field, one without `$`, differs between the decoded instance and the held one, such as `Floor`'s `id`; thrown inside the recipe, it also ends the refresh in `Defect`.
 
 ## Rules
 
