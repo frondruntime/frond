@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.0-beta.0](https://github.com/frondruntime/frond/compare/devtools-v1.0.0-alpha.2...devtools-v1.0.0-beta.0) (2026-12-21)
+
+
+### Features
+
+* move to Sorus 1.0.0-beta.0 and the 1.0 beta line ([113d394](https://github.com/frondruntime/frond/commit/113d3942e69e33120c0def9229edd0faaaeb9cc4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-beta.0
+  * peerDependencies
+    * @frondruntime/core bumped from 1.0.0-alpha.2 to 1.0.0-beta.0
+
 ## [1.0.0-alpha.2](https://github.com/frondruntime/frond/compare/devtools-v1.0.0-alpha.1...devtools-v1.0.0-alpha.2) (2026-12-14)
 
 
