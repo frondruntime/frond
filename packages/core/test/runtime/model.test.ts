@@ -72,10 +72,9 @@ import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { type Definition, refreshName } from "../../src/node";
-import { replacing } from "../../src/replacement";
 import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
-import { makeRuntime } from "../../src/runtime/runtime";
+import { makeRuntime, replacementKey } from "../../src/runtime/runtime";
 import { Testing } from "../../src/testing";
 import { random } from "../randomTestFixtures";
 import { host, open, release, run, turns } from "./runtimeTestFixtures";
@@ -1055,17 +1054,22 @@ const runModel = async (seed: number): Promise<void> => {
         key: Frond.Key.structure<Shard>(),
         result: Frond.Result.type<number>(),
         params: Frond.Params((): Page => ({ page: 0 })),
-        dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
-          const entries: Array<[string, AnyKeyed]> = [];
-          for (const [earlier, offset] of dependsOn[index] ?? []) {
-            const node = declared[earlier];
-            if (node !== undefined) {
-              const shard = (key.shard + offset) % shardCount;
-              entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
-            }
-          }
-          return Object.fromEntries(entries);
-        }),
+        // A fake declares no dependencies.
+        ...(fake
+          ? {}
+          : {
+              dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
+                const entries: Array<[string, AnyKeyed]> = [];
+                for (const [earlier, offset] of dependsOn[index] ?? []) {
+                  const node = declared[earlier];
+                  if (node !== undefined) {
+                    const shard = (key.shard + offset) % shardCount;
+                    entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
+                  }
+                }
+                return Object.fromEntries(entries);
+              }),
+            }),
       },
       {
         acquire: Frond.Acquire(
@@ -1075,7 +1079,8 @@ const runModel = async (seed: number): Promise<void> => {
             }
             return yield* acquireOf(
               instanceOf(index, ctx.key),
-              Object.values(ctx.dependencies).map((view) => view.result),
+              // A fake is handed the record that refuses to be listed.
+              fake ? [] : Object.values(ctx.dependencies).map((view) => view.result),
               ctx.subscribe(counts)
             );
           },
@@ -1245,7 +1250,10 @@ const runModel = async (seed: number): Promise<void> => {
       if (next() < 0.5) {
         const node = nodes[index] as Node;
         replaced[index] = true;
-        replacements.set(node, replacing(node, nodeOf(index, true)));
+        // The runtime makes nothing under a replaced class.
+        dependsOn[index] = [];
+        const { definition } = Testing.replace(node, nodeOf(index, true))[replacementKey];
+        replacements.set(node, definition);
       }
     }
   }

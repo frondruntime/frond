@@ -491,8 +491,7 @@ const views = <A>(
 ): Effect.Effect<ErasedViews, DependencyFailed> => {
   const resolve = shared.options.dependencies;
   if (resolve === undefined) {
-    const refused = shared.options.withoutDependencies;
-    return refused === undefined ? Effect.succeed(noDependencies) : Effect.sync(refused);
+    return Effect.succeed(shared.options.withoutDependencies ?? noDependencies);
   }
   return Effect.flatMap(resolve(), (resolved) =>
     Effect.map(

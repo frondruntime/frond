@@ -110,8 +110,8 @@ export interface InstanceOptions<A, E> {
    * absent. It dies on a cycle, and is interrupted once the runtime stops.
    */
   readonly dependencies?: () => Effect.Effect<ReadonlyArray<ResolvedDependency>>;
-  /** Makes the views a replaced node holds when it resolves no dependencies; see `Definition`. */
-  readonly withoutDependencies?: () => ErasedViews;
+  /** The views a replaced node holds when it resolves no dependencies; see `Definition`. */
+  readonly withoutDependencies?: ErasedViews;
   /** The runtime's channels; an instance made without them has channels of its own. */
   readonly channels?: Channels;
   /** Where the instance's work emits its events; an instance made without one emits none. */

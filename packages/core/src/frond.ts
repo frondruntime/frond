@@ -69,7 +69,7 @@ export type { ResultType } from "./result";
 export type { ReadError } from "./runtime/answer";
 export type { Inspected, Inspection } from "./runtime/inspection";
 export type { Projection as State } from "./runtime/projection";
-export type { Handle, Replacement, RuntimeOptions } from "./runtime/runtime";
+export type { Handle, RuntimeOptions } from "./runtime/runtime";
 export type { Bound, Timeout } from "./timeout";
 export { TimedOut, timeout } from "./timeout";
 export type {

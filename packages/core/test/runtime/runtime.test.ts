@@ -2090,7 +2090,7 @@ describe("a runtime started with replace", () => {
     ]);
   });
 
-  const readCatalog = (replace?: ReadonlyArray<Frond.Replacement>) =>
+  const readCatalog = (replace?: Frond.RuntimeOptions["replace"]) =>
     Effect.scoped(
       Effect.gen(function* () {
         const realm = yield* Realm.scoped();

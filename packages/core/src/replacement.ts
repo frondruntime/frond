@@ -96,32 +96,43 @@ export type Fits<Original, Fake> = [Misfits<Original, Fake>] extends [never]
 
 /**
  * What a replaced node's definition adds for an original that declares dependencies: the record its
- * instance holds in their place. Each declared name is a getter that throws, and none is enumerable,
- * so what prints, compares or encodes the instance reads none of them.
+ * instance holds in their place. The original's declaration never runs for a replaced node, so the
+ * record knows no names: it refuses every string key, and refuses to be listed, so no copy of it
+ * comes out empty. Symbol keys read as an empty object's, for what formats or compares it.
  */
 export const refusingDependencies = (
   original: Definition<unknown, unknown>,
   fake: string
 ): Pick<Definition<unknown, unknown>, "withoutDependencies"> => {
-  const declare = original.dependencies;
-  if (declare === undefined) {
+  if (original.dependencies === undefined) {
     return {};
   }
-  const refuse = (name: string): PropertyDescriptor => ({
-    get: () => {
-      throw new TypeError(
-        `frond: ${original.name} was replaced by ${fake}; a fake has no dependencies, so ${name} cannot be read`
-      );
-    },
-  });
+  const refuse = (what: string): never => {
+    throw new TypeError(
+      `frond: ${original.name} was replaced by ${fake}; a fake has no dependencies, so ${what}`
+    );
+  };
+  const allow = (key: string | symbol): void => {
+    if (typeof key === "string") {
+      refuse(`${key} cannot be read`);
+    }
+  };
   return {
-    withoutDependencies: (key) =>
-      Object.freeze(
-        Object.defineProperties(
-          {},
-          Object.fromEntries(Object.keys(declare(key)).map((name) => [name, refuse(name)]))
-        )
-      ) as ErasedViews,
+    withoutDependencies: new Proxy(Object.freeze({}), {
+      get: (target, key, receiver) => {
+        allow(key);
+        return Reflect.get(target, key, receiver);
+      },
+      has: (target, key) => {
+        allow(key);
+        return Reflect.has(target, key);
+      },
+      getOwnPropertyDescriptor: (target, key) => {
+        allow(key);
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      ownKeys: () => refuse("they cannot be listed"),
+    }) as ErasedViews,
   };
 };
 

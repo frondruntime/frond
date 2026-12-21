@@ -290,11 +290,17 @@ export interface Replacement {
   };
 }
 
-/** Each replaced class's definition, by class. Dies with a `TypeError` when one is named twice. */
+/**
+ * Each replaced class's definition, by class; none when nothing is replaced, so a runtime without
+ * replacements looks none up. Dies with a `TypeError` when one class is named twice.
+ */
 export const replacementsOf = (
   replace: ReadonlyArray<Replacement>
-): Effect.Effect<ReadonlyMap<object, Definition<unknown, unknown>>> =>
+): Effect.Effect<ReadonlyMap<object, Definition<unknown, unknown>> | undefined> =>
   Effect.suspend(() => {
+    if (replace.length === 0) {
+      return Effect.succeed(undefined);
+    }
     const replacements = new Map<object, Definition<unknown, unknown>>();
     for (const replacement of replace) {
       const { node, definition } = replacement[replacementKey];
@@ -357,7 +363,7 @@ export interface RuntimeHost extends Omit<RuntimeOptions, "replace"> {
    * The definition each replaced class runs instead of its own, read on every look at a class's
    * definition. The class stays the instance's identity: its handle and its dependents name it.
    */
-  readonly replacements?: ReadonlyMap<object, Definition<unknown, unknown>>;
+  readonly replacements?: ReadonlyMap<object, Definition<unknown, unknown>> | undefined;
 }
 
 // A close limit as an instance takes it: absent for none.
@@ -642,9 +648,7 @@ export const makeRuntime = ({
             ...(dependencies === undefined
               ? {}
               : { dependencies: () => resolveDependencies(named) }),
-            ...(withoutDependencies === undefined
-              ? {}
-              : { withoutDependencies: () => withoutDependencies(named.key) }),
+            ...(withoutDependencies === undefined ? {} : { withoutDependencies }),
           },
           context
         );
