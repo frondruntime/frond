@@ -245,6 +245,37 @@ console.log("runtime ok");
 }
 `;
 
+/** Text only the testing entry ships, which a bundler keeps as it is. */
+const harnessText = "settle takes a runtime";
+
+/** Bundles a file that imports one entry and keeps all it exports, as an app's build resolves it. */
+const bundleOf = (project: string, entry: string, name: string): string => {
+  writeFileSync(
+    join(project, "bundled.ts"),
+    `import { ${name} } from "${entry}";\nconsole.log(${name});\n`
+  );
+  run(
+    `bundle ${entry}`,
+    ["bun", "build", "bundled.ts", "--outfile=bundled.js", "--target=browser"],
+    project
+  );
+  return readFileSync(join(project, "bundled.js"), "utf8");
+};
+
+/**
+ * An app that runs on fakes imports only the main entry, so its bundle must hold no test harness.
+ * The testing entry's bundle must hold the text looked for, or its absence would prove nothing.
+ */
+const assertMainEntryLeavesOutTheHarness = (project: string): void => {
+  if (!bundleOf(project, "@frondruntime/core/testing", "Testing").includes(harnessText)) {
+    throw new Error(`the testing entry's bundle no longer holds "${harnessText}"`);
+  }
+  if (bundleOf(project, "@frondruntime/core", "Frond").includes(harnessText)) {
+    throw new Error("the main entry's bundle holds the test harness");
+  }
+  console.log("harness left out ok");
+};
+
 const installed = (project: string, shipped: ShippedPackage, ...rest: Array<string>): string =>
   join(project, "node_modules", shipped.name, ...rest);
 
@@ -385,6 +416,7 @@ export const packAndSmoke = async (work: string): Promise<Tarballs> => {
   assertPackedFiles(project);
   assertNoInternalReferences(project);
   assertSingleCopies(project);
+  assertMainEntryLeavesOutTheHarness(project);
   run("typecheck", ["bunx", "tsc", "-p", "tsconfig.json"], project);
   console.log(run("run", ["bun", "index.tsx"], project).trimEnd());
   await assertHubBin(project);
