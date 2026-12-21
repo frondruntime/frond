@@ -10,12 +10,16 @@ pages it links show the current API, with no migration guide.
 
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
   node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
-  makes a `Frond.Replacement` from the main entry, and `Testing.replace` is the same function.
+  makes an entry from the main entry, and `Testing.replace` is the same function.
   A fake takes no dependencies and stands in for everything under the original.
   [Lifetime and cleanup](../failures/lifetime.md)
-- Reading a dependency of a replaced node, which found nothing there, now throws a `TypeError`
-  naming the replacement. [Testing](../tools/testing.md)
-- A union of fakes, or of originals, now type-checks in `replace` only when every member fits.
+- **Breaking.** On a replaced node whose original declares dependencies, `dependencies` now throws a
+  `TypeError` naming the replacement when a name is read or when it is listed or copied, under
+  `Testing.replace` and `Testing.ready`. It was an empty object, so code that spread it, took its
+  keys, serialized the instance with `JSON.stringify`, or compared it by value got nothing and ran
+  on. [Testing](../tools/testing.md)
+- **Breaking.** A union of fakes, or of originals, now type-checks in `replace` only when every
+  member fits.
   [Testing](../tools/testing.md)
 
 ## 1.0.0-beta.0

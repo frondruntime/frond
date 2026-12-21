@@ -39,8 +39,8 @@ on the node classes the app offered at attach, and which records the owner's ses
 (`packages/core/src/testing.ts`, `packages/core/src/testing/`), whose replacements
 `Frond.Runtime.start` takes too, and `Frond.Runtime.replace`, the same function as
 `Testing.replace` (`packages/core/src/replacement.ts`). A
-fake declares no dependencies, so the runtime makes none of the original's, and reading one from
-the replaced instance throws a `TypeError`.
+fake declares no dependencies, so the runtime makes none of the original's, and reading or listing
+them on the replaced instance throws a `TypeError`.
 
 ## One change at a time
 
