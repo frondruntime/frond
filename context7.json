@@ -1,4 +1,16 @@
 {
+  "$schema": "https://context7.com/schema/context7.json",
   "url": "https://context7.com/frondruntime/frond",
-  "public_key": "pk_YnJUgMU7CjMfMiBrsBcgZ"
+  "public_key": "pk_YnJUgMU7CjMfMiBrsBcgZ",
+  "projectTitle": "Frond",
+  "description": "A runtime of nodes for TypeScript apps, built on Effect and Sorus: nodes load, hold, refresh and change state, with operations, workflows, live data and React hooks.",
+  "folders": ["docs/public", "skills", "packages", "examples"],
+  "excludeFolders": ["skills/**/references", "test", "src"],
+  "excludeFiles": ["CHANGELOG.md", "changelog.md", "AGENTS.md", "CLAUDE.md", "LICENSE.md"],
+  "rules": [
+    "Start one runtime per host with Frond.Runtime.start({ realm, closeTimeout }), passing the host's Sorus realm.",
+    "Give every acquire, refresh and operation its own timeout, a duration or \"unbounded\"; bound steps in live bodies and workflows with Frond.timeout, not Effect.timeout.",
+    "Write a node result's boxes with context.update; the writes land together only when the body succeeds.",
+    "Import the core namespace as import { Frond } from \"@frondruntime/core\"; test runtimes come from @frondruntime/core/testing and hooks from @frondruntime/react."
+  ]
 }
