@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Box, type Computed, Model, Realm } from "@frondruntime/sorus-effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import { Frond } from "../../src/index";
 import { readyResult } from "../readyResult";
 import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
@@ -1636,3 +1636,110 @@ export const contracts = () => {
   );
   return [handles];
 };
+
+class CatalogRow extends Model.Schema<CatalogRow>("CatalogRow")({
+  id: Schema.String,
+  $title: Model.boxField(Schema.String),
+}) {}
+
+class CatalogModel extends Model.Schema<CatalogModel>("Catalog")({
+  $total: Model.boxField(Schema.Number),
+  $rows: Model.collectionField(CatalogRow, { keyOf: (row) => row.id }),
+}) {}
+
+/**
+ * A catalog held as one model. Its refresh decodes the answer outside the recipe, restores it
+ * inside `context.update`, and fails after that for the filter `broken`.
+ */
+class Catalog extends Frond.Node(
+  {
+    name: "Catalog",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<CatalogModel>(),
+    params: Frond.Params(() => ({ filter: "all" })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        yield* Effect.void;
+        return Model.decode(
+          context.realm,
+          CatalogModel
+        )({ total: 1, rows: [{ id: "a", title: "Lamp" }] });
+      },
+      { timeout: "unbounded" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const next = Model.decode(
+          context.realm,
+          CatalogModel
+        )({
+          total: 2,
+          rows: [
+            { id: "a", title: "Desk lamp" },
+            { id: "b", title: "Chair" },
+          ],
+        });
+        context.update((_read, write) => {
+          write.restore(context.result, next);
+        });
+        if (context.params.filter === "broken") {
+          return yield* Effect.fail("broken" as const);
+        }
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+const catalogOf = (realm: Realm, model: CatalogModel) =>
+  Realm.untracked(realm, (read) => {
+    const rows = read(model.$rows.keys).map((id) => read.row(model.$rows, id));
+    return {
+      total: read(model.$total),
+      titles: rows.map((row) => (row === undefined ? undefined : read(row.$title))),
+      rows,
+    };
+  });
+
+describe("a model restored inside a refresh", () => {
+  test("lands into the held instance, its rows under held keys kept, when the refresh succeeds", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(Catalog);
+    const held = (await run(catalog.read)).result;
+    const lamp = catalogOf(realm, held).rows[0];
+
+    await run(catalog.refresh({ filter: "lamps" }));
+
+    const after = catalogOf(realm, held);
+    expect((await run(catalog.read)).result).toBe(held);
+    expect(after.total).toBe(2);
+    expect(after.titles).toEqual(["Desk lamp", "Chair"]);
+    expect(after.rows[0]).toBe(lamp);
+    expect(peek(realm, catalog.params)).toEqual({ filter: "lamps" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("is rolled back when the refresh fails after it", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(Catalog);
+    const held = (await run(catalog.read)).result;
+    const before = catalogOf(realm, held);
+
+    expect(await errorOf(catalog.refresh({ filter: "broken" }))).toMatchObject({
+      _tag: "Failed",
+      failure: "broken",
+    });
+
+    const after = catalogOf(realm, held);
+    expect(after.total).toBe(1);
+    expect(after.titles).toEqual(["Lamp"]);
+    expect(after.rows).toHaveLength(1);
+    expect(after.rows[0]).toBe(before.rows[0]);
+    expect(peek(realm, catalog.params)).toEqual({ filter: "all" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+});
