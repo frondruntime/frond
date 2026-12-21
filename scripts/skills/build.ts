@@ -170,7 +170,13 @@ function carriedText(reference: Reference): string {
  * the reference file of this skill that carries it, or else the page on
  * the site. An anchor no heading of the page has fails the build.
  */
-function linkTarget(skill: Skill, from: string, target: string, anchor: string): string {
+function linkTarget(
+  skill: Skill,
+  from: string,
+  target: string,
+  anchor: string,
+  localPrefix = ""
+): string {
   if (
     anchor !== "" &&
     !anchorsOf(
@@ -189,24 +195,24 @@ function linkTarget(skill: Skill, from: string, target: string, anchor: string):
         : anchorsOf(carriedText(reference)).has(anchor))
   );
   const suffix = anchor === "" ? "" : `#${anchor}`;
-  if (local !== undefined) return `${local.file}${suffix}`;
+  if (local !== undefined) return `${localPrefix}${local.file}${suffix}`;
   // The site serves a page at its path without `.md`, and a group's index page at the group's path.
   return `${site}/${target.slice(0, -3).replace(/\/index$/, "")}${suffix}`;
 }
 
 /** Points every relative and in-page link at a reference file of this skill or at the site. */
-function rewriteLinks(skill: Skill, page: string, text: string): string {
+function rewriteLinks(skill: Skill, page: string, text: string, localPrefix = ""): string {
   return text
     .replace(/\]\((\.{1,2}\/[^)\s#]+?\.md)(?:#([\w-]+))?\)/g, (_, target: string, anchor = "") => {
       const resolved = posix.normalize(posix.join(posix.dirname(page), target));
       if (!existsSync(join(docsDir, resolved))) {
         fail(`docs/public/${page} links to ${target}, which does not exist`);
       }
-      return `](${linkTarget(skill, page, resolved, anchor)})`;
+      return `](${linkTarget(skill, page, resolved, anchor, localPrefix)})`;
     })
     .replace(
       /\]\(#([\w-]+)\)/g,
-      (_, anchor: string) => `](${linkTarget(skill, page, page, anchor)})`
+      (_, anchor: string) => `](${linkTarget(skill, page, page, anchor, localPrefix)})`
     );
 }
 
@@ -242,6 +248,23 @@ function referenceText(skill: Skill, reference: Reference): string {
     lines.push("", `Sections: ${headings.join(", ")}.`);
   }
   return `${[...lines, "", linked].join("\n")}\n`;
+}
+
+/**
+ * The `## Example` section of each page the skill shows in `SKILL.md`, its samples expanded, so
+ * the body an agent reads first holds compiled code, not only rules.
+ */
+function examplesText(skill: Skill): ReadonlyArray<string> {
+  if (skill.examples.length === 0) return [];
+  const shown = skill.examples.map((path) => {
+    const page = pageOf(path);
+    const section = page.sections.find((candidate) => candidate.heading === "Example");
+    if (section === undefined) fail(`docs/public/${path} has no section "## Example"`);
+    const body = section.text.replace(/^## Example\n+/, "");
+    const expanded = inlineRegions(`docs/public/${path}`, body, samplesDir).text;
+    return `### ${page.title}\n\n${rewriteLinks(skill, path, expanded, "references/")}`;
+  });
+  return ["## Examples", "", shown.join("\n\n"), ""];
 }
 
 function whenOf(reference: Reference): string {
@@ -309,6 +332,7 @@ function skillText(hub: Hub, skill: Skill, covered: Set<Block>): string {
     "",
     rulesText(hub, skill.hub, covered),
     "",
+    ...examplesText(skill),
     ...references,
     ...neighbors,
     "",

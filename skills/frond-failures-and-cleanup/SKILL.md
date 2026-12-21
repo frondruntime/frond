@@ -34,7 +34,7 @@ while writing code.
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -91,6 +91,88 @@ fails with a `ReadError` on the Effect face: `Failed` with the declared
   class and key again.
 - `TypeError` from `runtime.handle`: a key that is not plain data.
 - `Frond.Outcome.getOrThrow` throws a `FrondError` carrying the outcome.
+
+## Examples
+
+### Failures
+
+`Session` ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)) fails `SignedOut` while no name is kept, a failure the app expects. The screen reads it with `useNodeRead` and shows the sign-in form, which runs the `SignIn` workflow ([Workflows](https://frondruntime.dev/docs/work/workflows)).
+
+```tsx
+import { Frond } from "@frondruntime/core";
+import { useNodeRead, useRuntime } from "@frondruntime/react";
+import { useState } from "react";
+import { Session } from "./session";
+import { SignIn } from "./workflows";
+
+// `SignedOut` is a state of the screen, not an error: the form shows until a sign-in lands.
+export function Account({ children }: { readonly children: React.ReactNode }) {
+  const session = useNodeRead(Session);
+  switch (session._tag) {
+    case "Idle":
+    case "Pending":
+      return <p>Signing in</p>;
+    case "Ready":
+      return children;
+    case "Failed":
+      return session.failure._tag === "SignedOut" ? <SignInForm /> : <p>Could not sign in</p>;
+    case "Defect":
+      return <p>Could not sign in</p>;
+  }
+}
+
+function SignInForm() {
+  const runtime = useRuntime();
+  const [name, setName] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void Frond.runEffect(runtime.workflow(SignIn, name));
+      }}
+    >
+      <input aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} />
+      <button type="submit" disabled={name.trim() === ""}>
+        Sign in
+      </button>
+    </form>
+  );
+}
+```
+
+`Outbox.send` fails with `Undelivered`, whose class classifies it.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+
+// The class classifies its failure: a send may succeed later, and the app expects it.
+class Undelivered extends Frond.Failure.Tagged("Undelivered")<{
+  readonly roomId: string;
+  readonly detail: string;
+}>({ recovery: "retry", report: "expected", fields: ["roomId"] }) {}
+
+class Outbox extends Frond.Node(
+  {
+    name: "Outbox",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<void>(),
+  },
+  {
+    acquire: Frond.Acquire(function* () {}, { timeout: "5 seconds" }),
+    operations: {
+      send: Frond.Operation(
+        function* (context) {
+          return yield* Effect.fail(
+            new Undelivered({ roomId: context.key.roomId, detail: "socket closed" })
+          );
+        },
+        { admission: "queue", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+```
 
 ## References
 

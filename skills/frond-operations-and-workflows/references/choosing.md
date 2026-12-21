@@ -1,0 +1,79 @@
+# Choosing the body
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/choosing.md.
+
+## Example
+
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
+one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`setDraft` ([Operations](operations.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Context, type Effect } from "effect";
+
+/** The server refused the name: another person shows it. */
+class NicknameTaken extends Frond.Failure.Tagged("NicknameTaken")<{ readonly name: string }>({
+  recovery: "none",
+  report: "expected",
+}) {}
+
+// How the app reaches the account server. The host and each test provide it.
+interface Accounts {
+  readonly nickname: () => Effect.Effect<string>;
+  readonly rename: (name: string) => Effect.Effect<string, NicknameTaken>;
+}
+
+const Accounts = Context.Reference<Accounts>("app/Accounts", {
+  defaultValue: () => {
+    throw new Error("app/Accounts is not provided: provide it around Frond.Runtime.start");
+  },
+});
+
+class Nickname extends Frond.Node(
+  {
+    name: "Nickname",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $name: Box<string>; $draft: Box<string> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const name = yield* (yield* Accounts).nickname();
+        return { $name: Box.make(context.realm, name), $draft: Box.make(context.realm, name) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    operations: {
+      // One server call that changes one node: an operation, not a workflow.
+      rename: Frond.Operation(
+        function* (context, name: string) {
+          const saved = yield* (yield* Accounts).rename(name);
+          context.update((_read, write) => write(context.result.$name, saved));
+          return saved;
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {
+  /** What the person is typing: UI state, shown at once, outside any operation. */
+  setDraft(text: string): void {
+    Realm.update(this.realm, (_read, write) => write(this.result.$draft, text));
+  }
+}
+```
+
+## Rules
+
+- Write every change to one node's state as its operation, one server call included, because only an operation lands its writes together, lands none on failure, and runs under its admission and timeout.
+- Use a workflow ([Workflows](workflows.md)) only for ordered steps over several nodes whose landed steps `recover` must put right, because a runtime runs one workflow at a time, so a workflow per change holds the rest.
+- Load a held value again with a `refresh` ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)) and its validity ([Validity](validity.md)), never an operation that loads again, because only a refresh lands new params and a stale read starts only a refresh.
+- Keep a poll, a socket, or a feed in the live body ([Live work and channels](live.md)), never in an operation that loops, because a node runs one call at a time and the loop holds every other call.
+
+## See also
+
+- [Workflows](workflows.md): steps over several nodes, and `recover`
+- [Live work and channels](live.md): work that runs while a node is ready

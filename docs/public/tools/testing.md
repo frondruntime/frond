@@ -17,7 +17,7 @@ description: "Read when writing a test for nodes: starting a test runtime, stand
 
 - Hold the runtime with `await using`, so `stop` runs even when an assertion throws. `stop` dies with an `AggregateError` when the scheduler reported defects.
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
-- `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`.
+- `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that starts the runtime, and move time with `TestClock.adjust`: work waiting on that clock holds `Testing.settle` until time moves.
 - Pass a `TestRuntime` to `FrondProvider` ([React](../react/react.md)) to render against it. The test still disposes the runtime, after unmounting the tree.
 

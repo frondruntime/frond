@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 // Backs the sign-out and sign-in workflows in docs/public/work/workflows.md.
 import { expect, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Effect } from "effect";
 import { memoryNames, Names, Session } from "./session";
@@ -58,4 +59,22 @@ test("signing in keeps the name and retries the session, which then reads the ac
 
   expect(await signOut(runtime)).toMatchObject({ _tag: "Success" });
   expect(names.load()).toBeUndefined();
+});
+
+test("a step bounded with Frond.timeout fails the run as Failed with TimedOut", async () => {
+  const Slow = Frond.Workflow.define({
+    name: "Slow",
+    program: () =>
+      Frond.timeout(Effect.never, "10 millis").pipe(
+        // A program fails only with a ReadError, so its own failure is written as `Failed`.
+        Effect.catchTag("TimedOut", (failure) =>
+          Effect.fail<Frond.ReadError<Frond.TimedOut>>({ _tag: "Failed", failure })
+        )
+      ),
+    recover: () => Effect.void,
+  });
+  await using runtime = await startWith();
+
+  const outcome = await Frond.runEffect(runtime.workflow(Slow));
+  expect(outcome).toMatchObject({ _tag: "Failure", error: { _tag: "TimedOut" } });
 });

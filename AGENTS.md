@@ -55,6 +55,11 @@ settled.
 - `.agents/skills/` (also `.claude/skills/`): the rules by area. Load `frond-kernel` for
   `packages/core/src/kernel/` or `packages/core/src/runtime/`, `frond-effect` for Effect code in
   `packages/core/src/`, and `frond-testing` for `packages/core/test/`.
+- `skills/frond-*`: the agent skills for applications on Frond, written by `bun run skills` from
+  `packages/core/AGENTS.md`, `docs/public`, and `scripts/skills/manifest.ts`; never hand-edited.
+  `.agents/skills/` links each one, so an agent writing app code here (`apps/playground`,
+  `apps/site/src/docs-samples`) loads `frond-overview` first, then the task's skill. A change of
+  the public API changes the hub or a page in the same commit, then `bun run skills`.
 - `.agents/skills/sorus-*`: Sorus's own skills, installed from Sorus's repository and recorded in
   `skills-lock.json`. Load `sorus-overview` first for any code that uses Sorus, then the task's
   skill (`sorus-state`, `sorus-with-effect`, `sorus-react-components`,
