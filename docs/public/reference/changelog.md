@@ -16,7 +16,7 @@ pages it links show the current API, with no migration guide.
 - **Breaking.** `Testing.replace` no longer type-checks for an original that declares
   dependencies: a fake takes none, so a read of `dependencies` through the original's handle found
   nothing where the type promised a view. Replace the nodes it depends on that declare none, or
-  provide the service its body reads; in a test, `Testing.ready` still takes it. A union of fakes,
+  provide the service its body reads; in a test, `Testing.ready` still takes it, though its instance holds no view in `dependencies`. A union of fakes,
   or of originals, now type-checks only when every member fits. [Testing](../tools/testing.md)
 
 ## 1.0.0-beta.0
