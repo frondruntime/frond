@@ -1,6 +1,6 @@
 ---
 name: frond-testing-and-tools
-description: "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events and runtime.inspect, devtools, the hub, and the agent skills. For the failures a report describes use frond-failures-and-cleanup."
+description: "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect, devtools, and the frond-hub MCP tools an agent reads a running app with. For failures use frond-failures-and-cleanup."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -34,7 +34,7 @@ while writing code.
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -67,6 +67,10 @@ while writing code.
       values encode as `"<redacted>"`.
     - Actions run only on node classes passed in `actions.nodes`; without
       it every action is refused. Create the tap before the runtime.
+    - An agent reads a running app through the hub's tools: `list_runtimes`
+      for the `runtimeId`, `read_state` for each `node` and `keyText`, then
+      `read_node`, `read_events`, or `search_log`; `call_operation`,
+      `refresh`, `invalidate`, `retry`, and `evict` act on it.
 
 ### In a test
 
@@ -74,11 +78,136 @@ while writing code.
   `await using`, so `stop` runs even when an assertion throws.
 - `Testing.ready(Original, make)` fakes a node ready with the value `make`
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
-  shape. A fake reads no dependencies and runs no live body.
+  shape. A fake declares no dependencies; a `ready` fake runs no live
+  body, and a `replace` fake runs the live body it declares.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.
 - Assert on `_tag` and on the outcome, not on a message.
+
+## Examples
+
+### Testing
+
+`Testing.start` makes a runtime for one test. `Testing.ready` replaces `Room` with a value the test makes; `join` still runs against it.
+
+```ts
+import { expect, test } from "bun:test";
+import { Testing } from "@frondruntime/core/testing";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { Room } from "./start";
+
+test("a ready Room keeps its join operation", async () => {
+  await using runtime = await Effect.runPromise(
+    Testing.start({
+      replace: [
+        Testing.ready(Room, ({ key, realm }) => ({
+          title: `Test ${key.roomId}`,
+          $joined: Box.make(realm, false),
+          $viewers: Box.make(realm, 0),
+        })),
+      ],
+    })
+  );
+  const room = runtime.handle(Room, { roomId: "general" });
+  const { result } = await Effect.runPromise(room.read);
+  await Effect.runPromise(room.operations.join());
+  expect(Realm.untracked(runtime.realm, (read) => read(result.$viewers))).toBe(1);
+});
+```
+
+`Testing.replace` runs a fake class in `Transport`'s place, so `Session` is never read. The event for the acquire carries the original name.
+
+```ts
+import { expect, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
+import { Testing } from "@frondruntime/core/testing";
+import { Effect } from "effect";
+import { type Socket, Transport } from "./cleanup";
+
+class FakeTransport extends Frond.Node(
+  {
+    name: "FakeTransport",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<Socket>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        const socket: Socket = { rooms: () => ["general"], close: () => {} };
+        return yield* Effect.succeed(socket);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+test("a replacement runs under the original's name", async () => {
+  await using runtime = await Effect.runPromise(
+    Testing.start({ replace: [Testing.replace(Transport, FakeTransport)] })
+  );
+  const ended = Effect.runPromise(
+    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Transport")
+  );
+
+  const { result } = await Effect.runPromise(runtime.handle(Transport).read);
+  expect(result.rooms()).toEqual(["general"]);
+  expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
+});
+```
+
+### Devtools
+
+The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes`.
+
+```json
+{ "mcpServers": { "frond": { "command": "frond-hub" } } }
+```
+
+```ts
+import {
+  type AnyNodeClass,
+  ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+  type AttachOptions,
+  Protocol,
+} from "@frondruntime/devtools";
+
+export function attachLocalChat(
+  runtime: Parameters<typeof ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED>[0],
+  realm: NonNullable<AttachOptions["realm"]>,
+  nodes: ReadonlyArray<AnyNodeClass> = []
+) {
+  return ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
+    url: Protocol.defaultAttachUrl,
+    name: "chat",
+    realm,
+    actions: { nodes },
+  });
+}
+```
+
+A tap collects failure reports and log lines made before the attachment connects.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import {
+  type AttachOptions,
+  DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
+} from "@frondruntime/devtools";
+import { Effect, Logger } from "effect";
+
+export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
+  const tap = DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED();
+  // The tap's reporter takes failure reports; its logger takes log lines.
+  const start = Frond.Runtime.start({
+    realm,
+    reporters: [tap.reporter],
+    closeTimeout: "5 seconds",
+  }).pipe(Effect.provide(Logger.layer([tap.logger], { mergeWithExisting: true })));
+  return { tap, start };
+}
+```
 
 ## References
 

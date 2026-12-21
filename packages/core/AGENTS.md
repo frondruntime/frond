@@ -67,6 +67,28 @@ devtools or the hub; there is no other entry. Pages are under
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
 | Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
 
+## Which body does the work
+
+Pick the body by what the work is before writing it. A change written as a
+workflow holds every other workflow of the runtime, has no timeout of its
+own, and lands its writes one by one with nothing to take them back.
+
+| The work | Write it as | Never as |
+| --- | --- | --- |
+| Load a node's value | its `acquire` | an operation called after the first read |
+| Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
+| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
+| Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
+
+- An operation that needs another node's value reads it through a
+  dependency; it stays an operation.
+- A workflow's steps are `handle.operations` calls, evicts, and retries,
+  so each change lands in its node's lane under that node's timeout.
+
 ## The rules
 
 1. **Start one runtime per host, with the host's Sorus realm.**
@@ -81,7 +103,7 @@ devtools or the hub; there is no other entry. Pages are under
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -133,6 +155,14 @@ devtools or the hub; there is no other entry. Pages are under
    and `"latest"` supersedes the calls before it.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
+   - A call ends and writes nothing once its last caller leaves, such as
+     by an aborted `signal`: a save that must finish takes no signal tied
+     to a closing screen.
+   - `optimistic: true` shows the body's `context.update` writes while it
+     runs and takes them back, with no event, if the call does not land.
+     Write the guess before the first request; a queued call shows nothing
+     until its body runs. Leave it off an operation whose recipe guards on
+     another node's value.
    - A write through `Realm.update` outside `context.update` shows at once
      and stays after a failed call. Use it for progress a reader should
      see, and for UI state such as a draft, from a method of the node
@@ -147,7 +177,9 @@ devtools or the hub; there is no other entry. Pages are under
      never delays it. A refresh that lands other params restarts it.
    - It yields only Effects that cannot fail, so it handles each failure
      itself. A defect is reported and ends the run until a refresh lands
-     or the next incarnation.
+     other params, or the next incarnation.
+   - Its `context.update` writes at once, as `Realm.update` does: a live
+     body has no call to land with.
    - It runs until the incarnation ends; a poll that should pause while
      unwatched wraps itself in Sorus's `Program.whileObserved`.
    - A channel is the object `Frond.Channel.define` answers; two channels
@@ -167,6 +199,10 @@ devtools or the hub; there is no other entry. Pages are under
       A run of the same definition and an equal input joins one in flight
       or queued; any other queues. Define a workflow once at module level:
       each `Frond.Workflow.define` makes a new definition.
+    - A program fails only with a `ReadError`. Make each step a call on a
+      handle, which its body's timeout bounds. Fail with the program's own
+      failure, `TimedOut` from `Frond.timeout` included, as
+      `Effect.fail<Frond.ReadError<E>>({ _tag: "Failed", failure })`.
     - The runtime owns the run: a caller that stops waiting leaves it
       running.
     - `recover` runs after the program fails or dies, before the next run,
@@ -229,6 +265,10 @@ devtools or the hub; there is no other entry. Pages are under
       values encode as `"<redacted>"`.
     - Actions run only on node classes passed in `actions.nodes`; without
       it every action is refused. Create the tap before the runtime.
+    - An agent reads a running app through the hub's tools: `list_runtimes`
+      for the `runtimeId`, `read_state` for each `node` and `keyText`, then
+      `read_node`, `read_events`, or `search_log`; `call_operation`,
+      `refresh`, `invalidate`, `retry`, and `evict` act on it.
 
 ## In a component
 
@@ -252,7 +292,8 @@ devtools or the hub; there is no other entry. Pages are under
   `await using`, so `stop` runs even when an assertion throws.
 - `Testing.ready(Original, make)` fakes a node ready with the value `make`
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
-  shape. A fake reads no dependencies and runs no live body.
+  shape. A fake declares no dependencies; a `ready` fake runs no live
+  body, and a `replace` fake runs the live body it declares.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.

@@ -36,7 +36,7 @@ while writing code.
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -95,6 +95,93 @@ devtools or the hub; there is no other entry. Pages are under
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
 | Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
+
+### Which body does the work
+
+Pick the body by what the work is before writing it. A change written as a
+workflow holds every other workflow of the runtime, has no timeout of its
+own, and lands its writes one by one with nothing to take them back.
+
+| The work | Write it as | Never as |
+| --- | --- | --- |
+| Load a node's value | its `acquire` | an operation called after the first read |
+| Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
+| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
+| Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
+
+- An operation that needs another node's value reads it through a
+  dependency; it stays an operation.
+- A workflow's steps are `handle.operations` calls, evicts, and retries,
+  so each change lands in its node's lane under that node's timeout.
+
+## Examples
+
+### Choosing the body
+
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
+one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`setDraft` ([Operations](https://frondruntime.dev/docs/work/operations)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Context, type Effect } from "effect";
+
+/** The server refused the name: another person shows it. */
+class NicknameTaken extends Frond.Failure.Tagged("NicknameTaken")<{ readonly name: string }>({
+  recovery: "none",
+  report: "expected",
+}) {}
+
+// How the app reaches the account server. The host and each test provide it.
+interface Accounts {
+  readonly nickname: () => Effect.Effect<string>;
+  readonly rename: (name: string) => Effect.Effect<string, NicknameTaken>;
+}
+
+const Accounts = Context.Reference<Accounts>("app/Accounts", {
+  defaultValue: () => {
+    throw new Error("app/Accounts is not provided: provide it around Frond.Runtime.start");
+  },
+});
+
+class Nickname extends Frond.Node(
+  {
+    name: "Nickname",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $name: Box<string>; $draft: Box<string> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const name = yield* (yield* Accounts).nickname();
+        return { $name: Box.make(context.realm, name), $draft: Box.make(context.realm, name) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    operations: {
+      // One server call that changes one node: an operation, not a workflow.
+      rename: Frond.Operation(
+        function* (context, name: string) {
+          const saved = yield* (yield* Accounts).rename(name);
+          context.update((_read, write) => write(context.result.$name, saved));
+          return saved;
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {
+  /** What the person is typing: UI state, shown at once, outside any operation. */
+  setDraft(text: string): void {
+    Realm.update(this.realm, (_read, write) => write(this.result.$draft, text));
+  }
+}
+```
 
 ## References
 

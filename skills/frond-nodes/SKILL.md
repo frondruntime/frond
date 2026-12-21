@@ -34,7 +34,7 @@ while writing code.
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -86,6 +86,96 @@ while writing code.
      superseded drops the writes and leaves the landed params.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
+
+## Examples
+
+### Nodes and handles
+
+`Profile` is a user in the chat app, keyed by `userId`. `Frond.Node` makes its base class: `key`
+declares one instance per user, and `acquire` loads the profile and retries the load twice inside
+the acquire body.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+
+interface UserProfile {
+  readonly id: string;
+  readonly name: string;
+}
+
+class Profile extends Frond.Node(
+  {
+    name: "Profile",
+    key: Frond.Key.structure<{ readonly userId: string }>(),
+    result: Frond.Result.type<UserProfile>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const load = Frond.fromPromise("ProfileUnavailable", async (signal) => {
+          const response = await fetch(`/api/users/${context.key.userId}`, { signal });
+          if (!response.ok) throw new Error(`Profile request failed with ${response.status}`);
+          return (await response.json()) as UserProfile;
+        });
+        // The wrap goes around the whole retry, so it classifies what the retry gives up with.
+        return yield* Frond.Failure.classify(load.pipe(Effect.retry({ times: 2 })), {
+          ProfileUnavailable: { recovery: "retry", report: "report" },
+        });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+```
+
+The test reads one handle through `Idle`, `Ready`, an evict, and a second read.
+
+```ts
+import { expect, test } from "bun:test";
+import { Testing } from "@frondruntime/core/testing";
+import { Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { Profile } from "./nodes";
+
+test("an evict ends the incarnation and the next read starts a new one", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const runtime = yield* Testing.start();
+      const original = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("offline");
+        }
+        return Response.json({ id: String(input).split("/").pop(), name: `Ada ${calls}` });
+      }) as unknown as typeof fetch;
+
+      try {
+        const profile = runtime.handle(Profile, { userId: "ada" });
+        const tagOf = () => Realm.untracked(runtime.realm, (read) => read(profile.state))._tag;
+
+        expect(tagOf()).toBe("Idle");
+        const first = yield* profile.read;
+        expect(tagOf()).toBe("Ready");
+        expect(calls).toBe(2);
+
+        yield* profile.evict;
+        expect(tagOf()).toBe("Idle");
+
+        const second = yield* profile.read;
+        expect(second).not.toBe(first);
+        expect(second.result.id).toBe("ada");
+        expect(calls).toBe(3);
+        expect(runtime.handle(Profile, { userId: "ada" })).toBe(profile);
+      } finally {
+        globalThis.fetch = original;
+        yield* runtime.stop;
+      }
+    })
+  ));
+```
 
 ## References
 

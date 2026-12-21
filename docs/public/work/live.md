@@ -16,7 +16,7 @@ A channel carries values from the host to a live body. `Unread` counts each valu
 ## Rules
 
 - A live body starts once per incarnation after the acquire lands `Ready`, and never delays it. A refresh that lands other params closes the run and starts it again with them.
-- A live body yields only Effects that cannot fail, so it handles each failure itself: a poll catches its own, a dropped stream retries with `Effect.retry`. A defect ends the run until a refresh lands or the next incarnation.
+- A live body yields only Effects that cannot fail, so it handles each failure itself: a poll catches its own, a dropped stream retries with `Effect.retry`. A defect ends the run until a refresh lands other params, or the next incarnation.
 - A live body writes with `context.update` outside the lane and sets its own demand: it runs until the incarnation ends, and a poll that should pause while unwatched wraps itself in Sorus's `Program.whileObserved` ([Sorus](https://sorus.frondruntime.dev/docs/)).
 - A channel is the object `Frond.Channel.define` answers. Two channels with one name are distinct, so share the object, not the name.
 - A `subscribe` call receives from the moment it is made, so a publish before it is lost. Each holds a sliding queue that drops its oldest value when full.

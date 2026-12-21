@@ -81,6 +81,7 @@ export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
 | `frond-hub --record <file>` | The owner writes its session to the file as JSON Lines, mode 0600; a follower writes nothing. The file holds the app's values with only `Frond.Sensitive` redacted, so keep it out of version control. |
 | `frond-hub --replay <file>` | Serves a recording's tools on stdio and binds no port. Reads answer as the owner did when it ended, every runtime detached; reads that ask a runtime and actions answer `RuntimeDetached`. |
 | `follow(readUrl)` | An Effect answering the `HubReads` of the hub whose read routes start at `readUrl`. It never fails: a hub it cannot reach or read shows in each read. |
+| `HubReads` | The hub's tools as Effects, for a script or a test: `listRuntimes`, `readState`, `readNode`, `readEvents`, `searchLog`, `readSorus`, and `act`, which runs an action. |
 
 ## See also
 

@@ -1,6 +1,6 @@
 ---
 name: frond-operations-and-workflows
-description: "Use when a Frond node changes state or keeps working: operations and admission, context.update, live bodies and channels, validity and stale values, and workflows over several nodes with recover. For declaring the node itself use frond-nodes; for failures frond-failures-and-cleanup."
+description: "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, context.update, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -34,7 +34,7 @@ while writing code.
 2. **Every acquire, refresh, and operation names its own `timeout`.** A
    positive finite duration or `"unbounded"`; none is inherited, and a
    missing one does not compile. A live body and a workflow name none:
-   bound each of their steps with `Frond.timeout(effect, duration)`, never
+   bound a step with `Frond.timeout(effect, duration)`, never
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
@@ -53,6 +53,14 @@ while writing code.
    and `"latest"` supersedes the calls before it.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
+   - A call ends and writes nothing once its last caller leaves, such as
+     by an aborted `signal`: a save that must finish takes no signal tied
+     to a closing screen.
+   - `optimistic: true` shows the body's `context.update` writes while it
+     runs and takes them back, with no event, if the call does not land.
+     Write the guess before the first request; a queued call shows nothing
+     until its body runs. Leave it off an operation whose recipe guards on
+     another node's value.
    - A write through `Realm.update` outside `context.update` shows at once
      and stays after a failed call. Use it for progress a reader should
      see, and for UI state such as a draft, from a method of the node
@@ -68,7 +76,9 @@ while writing code.
      never delays it. A refresh that lands other params restarts it.
    - It yields only Effects that cannot fail, so it handles each failure
      itself. A defect is reported and ends the run until a refresh lands
-     or the next incarnation.
+     other params, or the next incarnation.
+   - Its `context.update` writes at once, as `Realm.update` does: a live
+     body has no call to land with.
    - It runs until the incarnation ends; a poll that should pause while
      unwatched wraps itself in Sorus's `Program.whileObserved`.
    - A channel is the object `Frond.Channel.define` answers; two channels
@@ -90,11 +100,285 @@ while writing code.
       A run of the same definition and an equal input joins one in flight
       or queued; any other queues. Define a workflow once at module level:
       each `Frond.Workflow.define` makes a new definition.
+    - A program fails only with a `ReadError`. Make each step a call on a
+      handle, which its body's timeout bounds. Fail with the program's own
+      failure, `TimedOut` from `Frond.timeout` included, as
+      `Effect.fail<Frond.ReadError<E>>({ _tag: "Failed", failure })`.
     - The runtime owns the run: a caller that stops waiting leaves it
       running.
     - `recover` runs after the program fails or dies, before the next run,
       and puts right the steps that landed. Callers get the program's
       failure.
+
+### Which body does the work
+
+Pick the body by what the work is before writing it. A change written as a
+workflow holds every other workflow of the runtime, has no timeout of its
+own, and lands its writes one by one with nothing to take them back.
+
+| The work | Write it as | Never as |
+| --- | --- | --- |
+| Load a node's value | its `acquire` | an operation called after the first read |
+| Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
+| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
+| Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
+
+- An operation that needs another node's value reads it through a
+  dependency; it stays an operation.
+- A workflow's steps are `handle.operations` calls, evicts, and retries,
+  so each change lands in its node's lane under that node's timeout.
+
+## Examples
+
+### Choosing the body
+
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
+one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`setDraft` ([Operations](references/operations.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Context, type Effect } from "effect";
+
+/** The server refused the name: another person shows it. */
+class NicknameTaken extends Frond.Failure.Tagged("NicknameTaken")<{ readonly name: string }>({
+  recovery: "none",
+  report: "expected",
+}) {}
+
+// How the app reaches the account server. The host and each test provide it.
+interface Accounts {
+  readonly nickname: () => Effect.Effect<string>;
+  readonly rename: (name: string) => Effect.Effect<string, NicknameTaken>;
+}
+
+const Accounts = Context.Reference<Accounts>("app/Accounts", {
+  defaultValue: () => {
+    throw new Error("app/Accounts is not provided: provide it around Frond.Runtime.start");
+  },
+});
+
+class Nickname extends Frond.Node(
+  {
+    name: "Nickname",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $name: Box<string>; $draft: Box<string> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const name = yield* (yield* Accounts).nickname();
+        return { $name: Box.make(context.realm, name), $draft: Box.make(context.realm, name) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    operations: {
+      // One server call that changes one node: an operation, not a workflow.
+      rename: Frond.Operation(
+        function* (context, name: string) {
+          const saved = yield* (yield* Accounts).rename(name);
+          context.update((_read, write) => write(context.result.$name, saved));
+          return saved;
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {
+  /** What the person is typing: UI state, shown at once, outside any operation. */
+  setDraft(text: string): void {
+    Realm.update(this.realm, (_read, write) => write(this.result.$draft, text));
+  }
+}
+```
+
+### Optimistic operations
+
+`Likes` holds a message's like count. Its `like` operation is declared `optimistic: true`: the
+count goes up as the body writes its guess, and the server's count replaces it when the call
+lands. The operation opens a visible Sorus stage
+([Stages](https://sorus.frondruntime.dev/docs/state/stages)) in place of the hidden one.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Context, Effect } from "effect";
+
+/** The server refused the like, such as for a deleted message. */
+class LikeRefused extends Frond.Failure.Tagged("LikeRefused")({
+  recovery: "none",
+  report: "expected",
+}) {}
+
+// How the app sends a like. The host and each test provide it; it answers the server's count.
+const SendLike = Context.Reference<(messageId: string) => Effect.Effect<number, LikeRefused>>(
+  "app/SendLike",
+  {
+    defaultValue: () => {
+      throw new Error("app/SendLike is not provided: provide it around Frond.Runtime.start");
+    },
+  }
+);
+
+class Likes extends Frond.Node(
+  {
+    name: "Likes",
+    key: Frond.Key.structure<{ readonly messageId: string }>(),
+    result: Frond.Result.type<{ $count: Box<number> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({ $count: Box.make(context.realm, 0) });
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      like: Frond.Operation(
+        function* (context) {
+          // The guess, written before the request: every reader sees it at once.
+          context.update((read, write) =>
+            write(context.result.$count, read(context.result.$count) + 1)
+          );
+          const count = yield* (yield* SendLike)(context.key.messageId);
+          // The server's count replaces the guess as the call lands.
+          context.update((_read, write) => write(context.result.$count, count));
+        },
+        { admission: "queue", timeout: "5 seconds", optimistic: true }
+      ),
+    },
+  }
+) {}
+```
+
+### Validity
+
+`Directory` is the room list the home screen shows, read over `Transport` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). Its policy is `manual`: after `Room`'s `join` ([Start](https://frondruntime.dev/docs/start)) the app marks the list stale, and the next read serves the held list while a refresh fetches the new one. Mark a value stale where the app learns it changed: in the operation that changed it, in a live body that hears of a change, or in a screen's effect cleanup when coming back to it should fetch again.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { Transport } from "./cleanup";
+
+class Directory extends Frond.Node(
+  {
+    name: "Directory",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $rooms: Box<readonly string[]> }>(),
+    resultValidity: { policy: "manual" },
+    dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { transport } = context.dependencies;
+        return yield* Effect.succeed({ $rooms: Box.make(context.realm, transport.result.rooms()) });
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const { transport } = context.dependencies;
+        context.update((_read, write) => {
+          write(context.result.$rooms, transport.result.rooms());
+        });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+```
+
+The test joins a room, marks `Directory` stale, reads, and waits for the refresh to land.
+
+```ts
+import { expect, test } from "bun:test";
+import { Testing } from "@frondruntime/core/testing";
+import { Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+import { OpenSocket } from "./cleanup";
+import { memoryNames, Names } from "./session";
+import { Room } from "./start";
+import { Directory } from "./validity";
+
+test("a stale read answers the held list, and the refresh lands the new one", async () => {
+  const rooms = ["general"];
+  const open = () => ({ rooms: () => rooms, close: () => {} });
+  await using runtime = await Effect.runPromise(
+    Testing.start().pipe(
+      Effect.provideService(OpenSocket, open),
+      Effect.provideService(Names, memoryNames("ada"))
+    )
+  );
+  const directory = runtime.handle(Directory);
+  const held = await Effect.runPromise(directory.read);
+
+  await Effect.runPromise(runtime.handle(Room, { roomId: "garden" }).operations.join());
+  rooms.push("garden");
+  await Effect.runPromise(directory.validity.invalidate);
+  const stale = Realm.untracked(runtime.realm, (read) => read(directory.validity.state));
+  expect(stale._tag).toBe("Stale");
+
+  expect(await Effect.runPromise(directory.read)).toBe(held);
+  await Effect.runPromise(Testing.settle(runtime));
+
+  const seen = Realm.untracked(runtime.realm, (read) => [
+    read(held.result.$rooms),
+    read(directory.validity.state),
+  ]);
+  expect(seen).toEqual([["general", "garden"], { _tag: "Current" }]);
+});
+```
+
+### Workflows
+
+`SignOut` is the chat app's sign-out: it clears the kept name, then evicts `Session` ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)), which closes `Transport` and every node that read either. `recover` evicts the session when the program failed before its evict landed.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+import { Names, Session } from "./session";
+
+const SignOut = Frond.Workflow.define({
+  name: "SignOut",
+  program: (runtime) =>
+    Effect.gen(function* () {
+      (yield* Names).clear();
+      yield* runtime.handle(Session).evict;
+    }),
+  // The name is gone either way; end the session even when the evict did not land.
+  recover: (_cause, runtime) => runtime.handle(Session).evict,
+});
+```
+
+`SignIn` takes the name as its input, keeps it, and retries `Session`. A host outside Effect runs it with `Frond.runEffect` ([Operations](references/operations.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+import { Names, Session } from "./session";
+
+// The name is the run's input: two sign-ins with the same name share one run.
+const SignIn = Frond.Workflow.define({
+  name: "SignIn",
+  program: (runtime, name: string) =>
+    Effect.gen(function* () {
+      (yield* Names).save(name.trim());
+      yield* runtime.handle(Session).retry;
+    }),
+  // A refused sign-in stays on the session as its failure, so nothing is put right.
+  recover: () => Effect.void,
+});
+
+const signIn = (runtime: Frond.Runtime, name: string) =>
+  Frond.runEffect(runtime.workflow(SignIn, name));
+```
 
 ## References
 
@@ -102,7 +386,9 @@ Open a file under `references/` when its condition holds.
 
 | File | Read when |
 | --- | --- |
+| [choosing.md](references/choosing.md) | Read before writing code that loads, changes, or keeps up a node's state, to pick between an operation, a refresh, a live body, and a workflow. |
 | [operations.md](references/operations.md) | Read when a node needs a change that does I/O, to write boxes so they land together and to choose what a second call does. |
+| [optimistic.md](references/optimistic.md) | Read when a change should show before the server confirms it, such as a like or a sent message, and go back if the server refuses. |
 | [live.md](references/live.md) | Read when a node keeps a poll, a socket, or a feed running while it is ready, or takes input the host publishes. |
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |

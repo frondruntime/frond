@@ -45,9 +45,9 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | call | One run of an operation. | [Operations](../work/operations.md) |
 | lane | A node's queue: it runs one call or refresh at a time and holds the others. | [Operations](../work/operations.md) |
 | admission, `Admission` | What a second call of the same operation does while one runs or waits: `queue`, `reject`, `join`, or `latest`. | [Operations](../work/operations.md) |
-| optimistic operation, `optimistic` | An operation whose `context.update` writes show while its body runs, landing or taken back as the call ends: an optimistic change. | [Operations](../work/operations.md) |
+| optimistic operation, `optimistic` | An operation whose `context.update` writes show while its body runs, landing or taken back as the call ends: an optimistic change. | [Optimistic operations](../work/optimistic.md) |
 | `context.self` | What an operation, refresh, or live body calls, with its class as the type argument, to reach its own instance's members. | [Operations](../work/operations.md) |
-| `context.update` | Stages writes to the result's boxes from an operation, refresh, or live body. In a call, the writes land together when it succeeds. | [Operations](../work/operations.md) |
+| `context.update` | Writes the result's boxes from an operation, refresh, or live body. In a call or a refresh the writes land together when it succeeds; in a live body they land at once. | [Operations](../work/operations.md) |
 | `handle.operations`, `handle.busy` | The functions that call a node's operations, and a Sorus computed that is true while work is in flight on the node. | [Operations](../work/operations.md) |
 | `Frond.runEffect` | Runs an Effect of a handle to a promise of its `Outcome`. The promise never rejects. | [Operations](../work/operations.md) |
 | live body, `live`, `LiveContext` | A generator that runs after the acquire lands `Ready`, for a poll or a socket, and ends with the incarnation. | [Live work and channels](../work/live.md) |

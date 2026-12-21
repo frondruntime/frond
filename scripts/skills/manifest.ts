@@ -1,7 +1,8 @@
 /**
  * The one hand-written source of `skills/frond-*`: for each skill its name,
  * its trigger description, the slices of the hub (`packages/core/AGENTS.md`)
- * it prints, the `docs/public` pages it carries, its neighbors, and the
+ * it prints, the `docs/public` pages whose examples it shows and those it carries, its neighbors,
+ * and the
  * prompts that must and must not load it. `build.ts` writes every file of
  * those folders from this list; a sentence a skill needs goes into the hub or
  * a page, never into this file.
@@ -40,6 +41,8 @@ export interface Skill {
   /** One sentence: what the skill is for. */
   readonly claim: string;
   readonly hub: ReadonlyArray<HubSlice>;
+  /** Pages, relative to `docs/public`, whose `## Example` section `SKILL.md` shows after the rules. */
+  readonly examples: ReadonlyArray<string>;
   readonly references: ReadonlyArray<Reference>;
   readonly neighbors: ReadonlyArray<{ readonly skill: string; readonly when: string }>;
   /** The most lines the body of `SKILL.md` may have. */
@@ -85,7 +88,14 @@ export const skills: ReadonlyArray<Skill> = [
       "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, writes through context.update), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react.",
     claim:
       "Maps the whole runtime: each module and what it hands out, the three rules every body follows, and the call and the skill for each kind of task.",
-    hub: [{ rule: 1 }, { rule: 2 }, { rule: 3 }, { section: "Where each call lives" }],
+    hub: [
+      { rule: 1 },
+      { rule: 2 },
+      { rule: 3 },
+      { section: "Where each call lives" },
+      { section: "Which body does the work" },
+    ],
+    examples: ["work/choosing.md"],
     references: [
       { file: "start.md", page: "start/index.md" },
       { file: "why.md", page: "start/why.md" },
@@ -94,7 +104,7 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "changelog.md", page: "reference/changelog.md" },
     ],
     neighbors: [neighbor.nodes, neighbor.work, neighbor.failures, neighbor.react, neighbor.tools],
-    budget: 120,
+    budget: 230,
     prompts: {
       loads: [
         "Add Frond to this app: start a runtime and show one node.",
@@ -130,6 +140,7 @@ export const skills: ReadonlyArray<Skill> = [
     claim:
       "Declares node classes: the key that names an instance, the acquire that loads it, the dependencies it reads, and the params a refresh loads again.",
     hub: [{ rule: 4 }, { rule: 5 }, { rule: 6 }],
+    examples: ["nodes/nodes.md"],
     references: [
       { file: "nodes.md", page: "nodes/nodes.md" },
       { file: "dependencies.md", page: "nodes/dependencies.md" },
@@ -142,7 +153,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.react,
       neighbor.tools,
     ],
-    budget: 105,
+    budget: 220,
     prompts: {
       loads: [
         "Declare a Frond node for a user profile keyed by userId.",
@@ -177,12 +188,21 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-operations-and-workflows",
     title: "Frond operations, live work, validity, and workflows",
     description:
-      "Use when a Frond node changes state or keeps working: operations and admission, context.update, live bodies and channels, validity and stale values, and workflows over several nodes with recover. For declaring the node itself use frond-nodes; for failures frond-failures-and-cleanup.",
+      "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, context.update, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes.",
     claim:
       "Changes and keeps a node's state: operations and what a second call does, live work and channels, validity, and workflows that put right the steps that landed.",
-    hub: [{ rule: 7 }, { rule: 8 }, { rule: 9 }, { rule: 10 }],
+    hub: [
+      { rule: 7 },
+      { rule: 8 },
+      { rule: 9 },
+      { rule: 10 },
+      { section: "Which body does the work" },
+    ],
+    examples: ["work/choosing.md", "work/optimistic.md", "work/validity.md", "work/workflows.md"],
     references: [
+      { file: "choosing.md", page: "work/choosing.md" },
       { file: "operations.md", page: "work/operations.md" },
+      { file: "optimistic.md", page: "work/optimistic.md" },
       { file: "live.md", page: "work/live.md" },
       { file: "validity.md", page: "work/validity.md" },
       { file: "workflows.md", page: "work/workflows.md" },
@@ -194,7 +214,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.react,
       neighbor.tools,
     ],
-    budget: 115,
+    budget: 420,
     prompts: {
       loads: [
         "Add a send operation to the Chat node.",
@@ -203,6 +223,9 @@ export const skills: ReadonlyArray<Skill> = [
         "Publish typing events from the host into the Room node over a channel.",
         "Mark the lobby list stale after an hour and refresh it on the next read.",
         "Write a sign-out workflow that revokes the session and then evicts it.",
+        "Add the mutation that saves an edited profile to the server.",
+        "Submit the settings form and store what the server answers.",
+        "Show the new message at once and take it back if the post fails.",
       ],
       skips: [
         {
@@ -233,13 +256,14 @@ export const skills: ReadonlyArray<Skill> = [
     claim:
       "Handles what goes wrong and what must end: a failure as a typed value, retries, timeouts, every tag and reason, and the scopes that close what work opened.",
     hub: [{ rule: 11 }, { rule: 12 }, { section: "When it throws" }],
+    examples: ["failures/failures.md"],
     references: [
       { file: "failures.md", page: "failures/failures.md" },
       { file: "lifetime.md", page: "failures/lifetime.md" },
       { file: "errors.md", page: "reference/errors.md" },
     ],
     neighbors: [neighbor.overview, neighbor.nodes, neighbor.work, neighbor.react, neighbor.tools],
-    budget: 110,
+    budget: 220,
     prompts: {
       loads: [
         "What does DependencyFailed mean and how do I recover?",
@@ -275,6 +299,7 @@ export const skills: ReadonlyArray<Skill> = [
     claim:
       "Shows nodes in React: the provider the host hands its runtime to, the hooks that read and act on nodes, and the boundaries the app owns.",
     hub: [{ rule: 13 }, { section: "In a component" }],
+    examples: ["react/react.md"],
     references: [
       { file: "react.md", page: "react/react.md" },
       { file: "forms.md", page: "react/forms.md" },
@@ -286,7 +311,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.failures,
       neighbor.tools,
     ],
-    budget: 100,
+    budget: 230,
     prompts: {
       loads: [
         "Show the Room node in a component with Suspense.",
@@ -322,10 +347,11 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-testing-and-tools",
     title: "Frond testing, reports, and devtools",
     description:
-      "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events and runtime.inspect, devtools, the hub, and the agent skills. For the failures a report describes use frond-failures-and-cleanup.",
+      "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect, devtools, and the frond-hub MCP tools an agent reads a running app with. For failures use frond-failures-and-cleanup.",
     claim:
       "Tests and observes a runtime: test runtimes with fakes and a test clock, reports and events, and the devtools an agent attaches in development.",
     hub: [{ rule: 14 }, { rule: 15 }, { section: "In a test" }],
+    examples: ["tools/testing.md", "tools/devtools.md"],
     references: [
       { file: "testing.md", page: "tools/testing.md" },
       { file: "observability.md", page: "tools/observability.md" },
@@ -338,7 +364,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.failures,
       neighbor.react,
     ],
-    budget: 100,
+    budget: 260,
     prompts: {
       loads: [
         "Write a test that fakes the Session node.",
@@ -346,6 +372,7 @@ export const skills: ReadonlyArray<Skill> = [
         "Move the test clock past the acquire's timeout.",
         "Send every Frond report to Sentry through a reporter.",
         "Attach Frond devtools so an agent can inspect the running graph.",
+        "Read why the Room node failed in the running app through the hub.",
         "Install the Frond agent skills for Claude Code.",
       ],
       skips: [

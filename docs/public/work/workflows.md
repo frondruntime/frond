@@ -18,7 +18,8 @@ description: Read when work spans several nodes in steps, such as sign-out, or w
 - A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.
 - The runtime owns the run, so a caller that stops waiting, such as an unmounted component, leaves it running. `runtime.stop` interrupts every run without `recover`; callers answer `Interrupted` with reason `Stopped`.
 - Each step lands on its own and nothing undoes it. `recover` runs after the program fails or dies, before the next run, and puts right the steps that landed. Its answer is dropped; callers get the program's failure.
-- A workflow has no timeout, and a program that never ends holds every later run. Bound each step with `Frond.timeout` ([Failures](../failures/failures.md)).
+- A workflow has no timeout, and a program that never ends holds every later run. Make each step a call on a handle, whose body declares its timeout, and bound any other step with `Frond.timeout` ([Failures](../failures/failures.md)).
+- A program fails only with a `ReadError`, so fail with a failure of its own, `TimedOut` from `Frond.timeout` included, as `Effect.fail<Frond.ReadError<E>>({ _tag: "Failed", failure })`, typed so callers read `E`.
 
 ## Answers
 
@@ -30,5 +31,6 @@ description: Read when work spans several nodes in steps, such as sign-out, or w
 ## See also
 
 - [Operations](./operations.md): the steps a program calls
+- [Choosing the body](./choosing.md): when a change is an operation instead
 - [Failures](../failures/failures.md): timeouts and typed failures
 - [Observability](../tools/observability.md): `WorkflowEnded` and its `recover` end
