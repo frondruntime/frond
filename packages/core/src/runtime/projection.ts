@@ -21,7 +21,7 @@ const pending: Projection<never> = { _tag: "Pending" };
 /**
  * Projects a phase. `asValue` reads the cell's `unknown` value as the instance's own, since the
  * kernel never sees a type. `Closing` and `Disposed` project `Idle`: neither holds a value nor runs
- * an attempt of its own, and a withdrawn attempt reads `Idle` from the step that withdrew it.
+ * an attempt of its own.
  */
 export const project = <A>(phase: Phase, asValue: (value: unknown) => A): Projection<A> => {
   switch (phase._tag) {

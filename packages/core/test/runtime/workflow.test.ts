@@ -396,6 +396,73 @@ describe("a workflow", () => {
     expect(failures).toEqual([]);
   });
 
+  test("a caller stop answers reads a node after it, which starts no acquire stop leaves held", async () => {
+    const { runtime } = host();
+    const log: Array<string> = [];
+    class Resource extends Frond.Node(
+      { name: "Resource", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            log.push("acquired");
+            yield* Effect.addFinalizer(() => Effect.sync(() => log.push("released")));
+            return 1;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const inside = open();
+    const Wait = Frond.Workflow.define({
+      name: "Wait",
+      program: () => Effect.andThen(Deferred.succeed(inside, undefined), Effect.never),
+      recover: () => Effect.void,
+    });
+    const caller = Effect.runFork(
+      Effect.gen(function* () {
+        yield* Effect.exit(runtime.workflow(Wait));
+        const read = yield* Effect.exit(runtime.handle(Resource).read);
+        log.push(Exit.isSuccess(read) ? "read" : "refused");
+      })
+    );
+    await run(Deferred.await(inside));
+    await run(runtime.stop);
+    await run(Fiber.await(caller));
+    await run(turns);
+    expect(log).toEqual(["refused"]);
+  });
+
+  test("a caller stop answers starts a workflow after it, whose program never runs", async () => {
+    const { runtime } = host();
+    let ran = false;
+    const inside = open();
+    const Wait = Frond.Workflow.define({
+      name: "Wait",
+      program: () => Effect.andThen(Deferred.succeed(inside, undefined), Effect.never),
+      recover: () => Effect.void,
+    });
+    const Next = Frond.Workflow.define({
+      name: "Next",
+      program: () =>
+        Effect.sync(() => {
+          ran = true;
+        }),
+      recover: () => Effect.void,
+    });
+    const caller = Effect.runFork(
+      Effect.gen(function* () {
+        yield* Effect.exit(runtime.workflow(Wait));
+        return yield* Effect.exit(runtime.workflow(Next));
+      })
+    );
+    await run(Deferred.await(inside));
+    await run(runtime.stop);
+    expect<unknown>(await run(Fiber.join(caller))).toEqual(
+      Exit.fail({ _tag: "Interrupted", reason: "Stopped" })
+    );
+    expect(ran).toBe(false);
+  });
+
   test("a run started after stop began answers Stopped, and its program never runs", async () => {
     const { runtime, failures } = host();
     let ran = false;

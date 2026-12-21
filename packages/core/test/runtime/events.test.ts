@@ -25,16 +25,16 @@ const pairKey = (event: RuntimeEvent): string | undefined => {
   switch (event._tag) {
     case "AcquireStarted":
     case "AcquireEnded":
-      return `acquire ${event.instance} ${event.job}`;
+      return `acquire ${event.node} ${event.keyText} ${event.job}`;
     case "CallStarted":
     case "CallEnded":
-      return `call ${event.instance} ${event.job}`;
+      return `call ${event.node} ${event.keyText} ${event.job}`;
     case "CloseStarted":
     case "CloseEnded":
-      return `close ${event.instance} ${event.job}`;
+      return `close ${event.node} ${event.keyText} ${event.job}`;
     case "LiveStarted":
     case "LiveEnded":
-      return `live ${event.instance} ${event.incarnation} ${event.run}`;
+      return `live ${event.node} ${event.keyText} ${event.incarnation} ${event.run}`;
     case "WorkflowStarted":
     case "WorkflowEnded":
       return `workflow ${event.run}`;
@@ -117,7 +117,7 @@ describe("the runtime's events", () => {
     ]);
     expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const event of events) {
-      expect(event).toMatchObject({ node: "Ledger", instance: 1, incarnation: 1 });
+      expect(event).toMatchObject({ node: "Ledger", keyText: "", incarnation: 1 });
     }
     expect(events).toMatchObject([
       { _tag: "AcquireStarted" },
@@ -287,9 +287,9 @@ describe("the runtime's events", () => {
     ]);
     // Each body's fiber was interrupted while it waited, so it ends interrupted once the wait is
     // over, and its settle is refused all the same.
-    // The first evict destroyed the instance, so the call ran on the key's next instance.
-    expect(events[3]).toMatchObject({ end: "Interrupted", instance: 1, incarnation: 1 });
-    expect(events[10]).toMatchObject({ end: "Interrupted", instance: 2, incarnation: 1 });
+    // The call ran on the key's next incarnation, named by the job that acquired it.
+    expect(events[3]).toMatchObject({ end: "Interrupted", incarnation: 1 });
+    expect(events[10]).toMatchObject({ end: "Interrupted", incarnation: 3 });
     expect(unpaired(events)).toEqual([]);
     expect(failures).toEqual([]);
   });
@@ -542,8 +542,8 @@ describe("the runtime's events", () => {
     await run(runtime.stop);
     const events = await run(Fiber.join(recording));
     expect(events.filter((event) => event._tag === "CloseEnded")).toMatchObject([
-      { instance: 1, incarnation: 1, end: "Defect" },
-      { instance: 2, incarnation: 1, end: "Success" },
+      { incarnation: 1, end: "Defect" },
+      { incarnation: 3, end: "Success" },
     ]);
     expect(JSON.stringify(events)).not.toContain("finalizer died");
     expect(unpaired(events)).toEqual([]);
@@ -809,6 +809,235 @@ describe("the runtime's events", () => {
         TestClock.layer()
       )
     ));
+  test("ends an evicted call once, though its body's close overran the close time limit", () =>
+    run(
+      Effect.provide(
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const started = yield* Deferred.make<void>();
+          class Upload extends Frond.Node(
+            { name: "Upload", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+            {
+              acquire: Frond.Acquire(
+                function* () {
+                  return yield* Effect.succeed(1);
+                },
+                { timeout: "5 seconds" }
+              ),
+              operations: {
+                // A body whose release waits on `gate`, past the runtime's close time limit.
+                send: Frond.Operation(
+                  function* () {
+                    yield* Effect.addFinalizer(() => Deferred.await(gate));
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Effect.never;
+                  },
+                  { admission: "queue", timeout: "unbounded" }
+                ),
+              },
+            }
+          ) {}
+          const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+          const recording = yield* Effect.forkChild(Stream.runCollect(runtime.events), {
+            startImmediately: true,
+          });
+          const upload = runtime.handle(Upload);
+          const sending = yield* Effect.forkChild(Effect.flip(upload.operations.send()));
+          yield* Deferred.await(started);
+          yield* upload.evict;
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          expect(yield* Fiber.join(sending)).toEqual({ _tag: "Interrupted", reason: "Evicted" });
+          yield* turns;
+          yield* Effect.exit(runtime.stop);
+          const events = yield* Fiber.join(recording);
+          yield* Deferred.succeed(gate, undefined);
+          yield* turns;
+          // The body had not ended when its close gave up on it, so its end is the interrupt's.
+          expect(
+            events.flatMap((event) => (event._tag === "CallEnded" ? [event.end] : []))
+          ).toEqual(["Interrupted"]);
+          expect(unpaired(events)).toEqual([]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  test("ends an acquire stop interrupted once, though its cleanup overran the close time limit", () =>
+    run(
+      Effect.provide(
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const started = yield* Deferred.make<void>();
+          class Feed extends Frond.Node(
+            { name: "Feed", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+            {
+              // An acquire whose cleanup waits on `gate`, past the runtime's close time limit.
+              acquire: Frond.Acquire(
+                function* () {
+                  yield* Deferred.succeed(started, undefined);
+                  return yield* Effect.ensuring(Effect.never, Deferred.await(gate));
+                },
+                { timeout: "unbounded" }
+              ),
+            }
+          ) {}
+          const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+          const recording = yield* Effect.forkChild(Stream.runCollect(runtime.events), {
+            startImmediately: true,
+          });
+          const reading = yield* Effect.forkChild(Effect.flip(runtime.handle(Feed).read));
+          yield* Deferred.await(started);
+          const stopping = yield* Effect.forkChild(Effect.exit(runtime.stop), {
+            startImmediately: true,
+          });
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(stopping);
+          expect(yield* Fiber.join(reading)).toEqual({ _tag: "Interrupted", reason: "Stopped" });
+          const events = yield* Fiber.join(recording);
+          yield* Deferred.succeed(gate, undefined);
+          yield* turns;
+          // The acquire had not ended when its close gave up on it, so its end is the interrupt's.
+          expect(
+            events.flatMap((event) => (event._tag === "AcquireEnded" ? [event.end] : []))
+          ).toEqual(["Interrupted"]);
+          expect(unpaired(events)).toEqual([]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  test("ends a live body stop interrupted once, though its cleanup overran the close time limit", () =>
+    run(
+      Effect.provide(
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const started = yield* Deferred.make<void>();
+          class Feed extends Frond.Node(
+            { name: "Feed", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+            {
+              acquire: Frond.Acquire(
+                function* () {
+                  return yield* Effect.succeed(1);
+                },
+                { timeout: "unbounded" }
+              ),
+              // A live body whose cleanup waits on `gate`, past the runtime's close time limit.
+              live: Frond.Live(function* () {
+                yield* Deferred.succeed(started, undefined);
+                yield* Effect.ensuring(Effect.never, Deferred.await(gate));
+              }),
+            }
+          ) {}
+          const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+          const recording = yield* Effect.forkChild(Stream.runCollect(runtime.events), {
+            startImmediately: true,
+          });
+          yield* runtime.handle(Feed).read;
+          yield* Deferred.await(started);
+          const stopping = yield* Effect.forkChild(Effect.exit(runtime.stop), {
+            startImmediately: true,
+          });
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(stopping);
+          const events = yield* Fiber.join(recording);
+          yield* Deferred.succeed(gate, undefined);
+          yield* turns;
+          expect(events.map((event) => event._tag)).toEqual([
+            "AcquireStarted",
+            "AcquireEnded",
+            "LiveStarted",
+            "IncarnationEnded",
+            "CloseStarted",
+            "LiveEnded",
+            "CloseEnded",
+          ]);
+          // The body had not ended when its close gave up on it, so its end is the interrupt's.
+          expect(
+            events.flatMap((event) => (event._tag === "LiveEnded" ? [event.end] : []))
+          ).toEqual(["Interrupted"]);
+        }),
+        TestClock.layer()
+      )
+    ));
+
+  // The first incarnation's call hangs in its cleanup past the close limit, so that close gives up
+  // and the second incarnation is acquired and starts its own live body. The stop that follows
+  // completes a stream in which both incarnations' live bodies started and ended.
+  const cleanups = [
+    { finishes: "finishes 1.5 seconds after the evict", cleanup: Effect.sleep("1500 millis") },
+    { finishes: "never finishes", cleanup: Effect.never },
+  ] as const;
+  for (const { finishes, cleanup } of cleanups) {
+    test(`ends every live body before the stream completes, after a close gave up on a call whose cleanup ${finishes}`, () =>
+      run(
+        Effect.provide(
+          Effect.gen(function* () {
+            const started = yield* Deferred.make<void>();
+            let incarnations = 0;
+            class Upload extends Frond.Node(
+              { name: "Upload", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+              {
+                acquire: Frond.Acquire(
+                  function* () {
+                    incarnations += 1;
+                    return yield* Effect.succeed(incarnations);
+                  },
+                  { timeout: "5 seconds" }
+                ),
+                live: Frond.Live(function* () {
+                  yield* Effect.never;
+                }),
+                operations: {
+                  send: Frond.Operation(
+                    function* () {
+                      yield* Effect.addFinalizer(() => cleanup);
+                      yield* Deferred.succeed(started, undefined);
+                      yield* Effect.never;
+                    },
+                    { admission: "queue", timeout: "unbounded" }
+                  ),
+                },
+              }
+            ) {}
+            const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+            const recording = yield* Effect.forkChild(Stream.runCollect(runtime.events), {
+              startImmediately: true,
+            });
+            const upload = runtime.handle(Upload);
+            const sending = yield* Effect.forkChild(Effect.flip(upload.operations.send()));
+            yield* Deferred.await(started);
+            yield* upload.evict;
+            const next = yield* Effect.forkChild(upload.read, { startImmediately: true });
+            yield* turns;
+            yield* TestClock.adjust("1 second");
+            // The close gave up at its limit: the caller is answered and the next incarnation is up.
+            expect(yield* Fiber.join(sending)).toEqual({ _tag: "Interrupted", reason: "Evicted" });
+            expect((yield* Fiber.join(next)).result).toBe(2);
+            yield* turns;
+            const stopping = yield* Effect.forkChild(Effect.exit(runtime.stop), {
+              startImmediately: true,
+            });
+            yield* turns;
+            yield* TestClock.adjust("1 second");
+            yield* turns;
+            yield* Fiber.join(stopping);
+            const events = yield* Fiber.join(recording);
+            expect(unpaired(events)).toEqual([]);
+            const startedOn = events.flatMap((event) =>
+              event._tag === "LiveStarted" ? [event.incarnation] : []
+            );
+            expect(new Set(startedOn).size).toBe(2);
+            expect(
+              events.flatMap((event) => (event._tag === "LiveEnded" ? [event.incarnation] : []))
+            ).toEqual(startedOn);
+          }),
+          TestClock.layer()
+        )
+      ));
+  }
 });
 
 // Type contracts: each refusal sits beside the code that compiles.
@@ -830,11 +1059,11 @@ export const contracts = (runtime: Frond.Runtime) => {
       }
       return [stamped, node] as const;
     }
-    const ids: readonly [number, number, string, number, number] = [
+    const ids: readonly [number, number, string, string, number] = [
       event.seq,
       event.at,
       event.node,
-      event.instance,
+      event.keyText,
       event.incarnation,
     ];
     // @ts-expect-error only a call's start names the call

@@ -1,25 +1,20 @@
 // What a reader or a caller posts: a read's demand and an operation's call, each posted with the
-// cleanup that withdraws it if the reader or caller is interrupted before its answer, and how a
-// request reaches the instance it names.
+// cleanup that runs if the reader or caller is interrupted before its answer, and how a request
+// reaches the instance it names.
 import { Effect, type Tracer } from "effect";
 import type { Canonical } from "../key";
 import type { NodeBase } from "../nodeBase";
 import type { Linked, ReadError } from "./answer";
 import { type Link, linkDependent } from "./incarnation";
 import type { Instance } from "./instance";
-import {
-  abortCaller,
-  addCall,
-  addWaiter,
-  type InstanceState,
-  withdrawWaiter,
-} from "./instanceState";
+import { addCall, addWaiter, type InstanceState, leaveCall } from "./instanceState";
 import type { Jobs } from "./job";
 import { noticeStale } from "./validity";
 
 /**
  * A request as it is issued: handed how its answer resumes the reader or caller, it registers on
- * its instance and posts its job in one synchronous step, and answers what withdraws it.
+ * its instance and posts its job in one synchronous step, and answers the cleanup that runs if the
+ * reader or caller leaves before its answer.
  */
 export type Request<X> = (
   resume: (answer: Effect.Effect<X, ReadError>) => void
@@ -28,8 +23,7 @@ export type Request<X> = (
 /**
  * Issues the request `request` makes on the instance `resolve` answers, or answers `none` when it
  * answers none. The instance is resolved in the step that registers the request, so no job runs
- * between them: an instance a request registers on is never one already destroyed, and holds the
- * request from then on.
+ * between them.
  */
 export const requestOn = <X>(
   resolve: () => Instance<unknown> | undefined,
@@ -48,14 +42,9 @@ export const requestOn = <X>(
 const unknownOperation = (name: string): Error =>
   new Error(`frond: a call named the operation ${name}, which its node does not declare`);
 
-// Whether a reader or a caller that left before its job meets an instance an evict emptied: its
-// job then starts nothing, so it keeps no evicted instance resident.
-const leftEvicted = <A>(shared: InstanceState<A>, waiting: boolean): boolean =>
-  !waiting && shared.evicted && shared.cell.phase._tag === "Empty";
-
-// The demand is posted and its withdraw installed in one step, so a reader interrupted at any
-// point after its `Demand` still withdraws it. An answered reader has left, so it withdraws
-// nothing. The demand holds the instance until its job runs.
+// The demand is posted and its cleanup installed in one step. A reader that leaves before its
+// demand's job runs starts nothing; one that leaves later is not answered, and the acquire it
+// started runs to its end, since the node owns it.
 // A linked read records its link in the demand's job, so a cascade that job's successors carry
 // reaches the dependent.
 // A read notices a stale value, and starts the refresh it owes once its job has run.
@@ -67,11 +56,12 @@ export const demand =
   <A>(shared: InstanceState<A>, jobs: Jobs, link?: Link): Request<Linked<NodeBase<A>>> =>
   (resume) => {
     const waiter = addWaiter(shared, resume);
+    let left = false;
     let starting: (() => void) | undefined;
-    jobs.postHeld(
+    jobs.postBuilt(
       "Demand",
       () => {
-        if (leftEvicted(shared, shared.waiting?.has(waiter) === true)) {
+        if (left) {
           return undefined;
         }
         // A link leaves the dependents once its incarnation has ended and closed, so a demand
@@ -86,12 +76,18 @@ export const demand =
         starting?.();
       }
     );
-    return Effect.sync(() => withdrawWaiter(shared, jobs, waiter));
+    return Effect.sync(() => {
+      left = true;
+      shared.waiting?.delete(waiter);
+    });
   };
 
-// A call is placed and its abort installed in one step, as a read's demand is. An unpinned call
-// holds the instance until its job runs, as a read does; a pinned one holds nothing, since its
-// incarnation answers it where it is.
+// A call is placed and its abort installed in one step, as a read's demand is. Every caller's leave
+// reaches the kernel: a call whose caller left before its job ran arrives marked so, and the kernel
+// lets it only join the running call, so a caller that leaves before its job runs starts nothing;
+// one that leaves later leaves the call, which ends once its last caller has left. A reader's leave
+// never reaches the kernel: a demand whose reader left before its job ran is dropped here.
+
 /**
  * Calls the operation `name` with `input` in its canonical form, pinned to `incarnation` when one
  * is given; its body's span hangs off `parent`, the span current where the call was made.
@@ -120,12 +116,10 @@ export const place =
       operation.admission,
       incarnation
     );
-    if (incarnation === undefined) {
-      jobs.postHeld("Call", () =>
-        leftEvicted(shared, shared.calling?.has(placed.call.id) === true) ? undefined : placed
-      );
-    } else {
-      jobs.post(placed);
-    }
-    return Effect.sync(() => abortCaller(shared, jobs, placed.call.id));
+    let left = false;
+    jobs.postBuilt("Call", () => (left ? { ...placed, left: true } : placed));
+    return Effect.sync(() => {
+      left = true;
+      leaveCall(shared, jobs, placed.call.id);
+    });
   };

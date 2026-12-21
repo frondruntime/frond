@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
 import { Testing, type TestRuntime } from "../../src/testing";
 import { readyResult } from "../readyResult";
-import { turns } from "./runtimeTestFixtures";
+import { host, open, run, turns } from "./runtimeTestFixtures";
 
 const peek = <V>(realm: Realm, value: Computed<V>): V =>
   Realm.untracked(realm, (read) => read(value));
@@ -424,6 +424,53 @@ describe("timeout", () => {
       ).toThrow(RangeError);
     }
   });
+  // The real clock: the work spends real time on the CPU, which a test clock does not see.
+  test("an operation whose body yields as it works fails with TimedOut at its timeout, as Frond.timeout does", async () => {
+    const work = Effect.gen(function* () {
+      const start = performance.now();
+      do {
+        const chunk = performance.now();
+        while (performance.now() - chunk < 0.3) {
+          // A chunk of work that holds the CPU for 0.3 milliseconds before it yields.
+        }
+        yield* Effect.yieldNow;
+      } while (performance.now() - start < 60);
+      return Math.floor(performance.now() - start);
+    });
+    class FileIndex extends Frond.Node(
+      { name: "FileIndex", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "1 second" }
+        ),
+        operations: {
+          scan: Frond.Operation(
+            function* () {
+              return yield* work;
+            },
+            { admission: "queue", timeout: "10 millis" }
+          ),
+        },
+      }
+    ) {}
+    const runtime = await Effect.runPromise(
+      Frond.Runtime.start({ realm: Realm.make(), closeTimeout: "1 second" })
+    );
+    try {
+      const file = runtime.handle(FileIndex);
+      await Effect.runPromise(file.read);
+      const direct = await Effect.runPromise(Effect.flip(Frond.timeout(work, "10 millis")));
+      expect(direct._tag).toBe("TimedOut");
+      expect(await Effect.runPromise(Effect.exit(file.operations.scan()))).toEqual(
+        failedWithTimeout("10 millis")
+      );
+    } finally {
+      await Effect.runPromise(runtime.stop);
+    }
+  });
 });
 
 /** Runs a test body on a test runtime with `closeTimeout`, under the test clock, and answers how its stop ended. */
@@ -632,6 +679,49 @@ describe("close time limit", () => {
     expect(closeTimedOut(stopped)).toBe(true);
   });
 
+  test("a call whose finalizer outlives the limit at stop has its caller answered before stop answers", async () => {
+    const { runtime } = host();
+    const log: Array<string> = [];
+    const started = open();
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded", closeTimeout: "20 millis" }
+        ),
+        operations: {
+          send: Frond.Operation(
+            function* () {
+              yield* Effect.addFinalizer(() => Effect.never);
+              yield* Deferred.succeed(started, undefined);
+              yield* Effect.never;
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    const sending = Effect.runFork(
+      Effect.tap(Effect.flip(desk.operations.send()), (error) =>
+        Effect.sync(() => log.push(error._tag === "Interrupted" ? error.reason : error._tag))
+      )
+    );
+    await run(Deferred.await(started));
+    await run(
+      Effect.andThen(
+        runtime.stop,
+        Effect.sync(() => log.push("stopped"))
+      )
+    );
+    await run(Fiber.await(sending));
+    expect(log).toEqual(["Stopped", "stopped"]);
+  });
+
   test("a dependent stuck closing releases its dependency at its limit, and the dependency and its other dependents read again", async () => {
     class Session extends Frond.Node(
       {
@@ -706,6 +796,270 @@ describe("close time limit", () => {
       })
     );
     expect(closeTimedOut(stopped)).toBe(true);
+  });
+
+  // The first incarnation's call hangs in its cleanup past the limit, so that close gives up and
+  // the second incarnation is acquired while the first one's cleanup still runs. A later close of
+  // the second incarnation, by an evict or by stop, ends that incarnation alone: it never waits on
+  // the first one's cleanup, releases the second scope within its own limit, and is never
+  // reported as an overrun. The control runs a call on the second incarnation before stopping.
+  for (const later of ["evict", "stop", "stop after a call on the next incarnation"] as const) {
+    test(`a close by ${later} after a close gave up at its limit waits on none of the earlier incarnation's cleanup`, async () => {
+      const released: Array<number> = [];
+      let incarnations = 0;
+      let readings: { readonly before: ReadonlyArray<number>; readonly overruns: unknown } = {
+        before: [],
+        overruns: [],
+      };
+      await closing("1 second", (runtime) =>
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const gate = yield* Deferred.make<void>();
+          class Session extends Frond.Node(
+            { name: "Session", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+            {
+              acquire: Frond.Acquire(
+                function* () {
+                  incarnations += 1;
+                  const mine = incarnations;
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      released.push(mine);
+                    })
+                  );
+                  return mine;
+                },
+                { timeout: "5 seconds" }
+              ),
+              operations: {
+                ping: Frond.Operation(
+                  function* () {
+                    yield* Effect.void;
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+                send: Frond.Operation(
+                  function* () {
+                    // Its cleanup waits on the gate, which opens only after every reading.
+                    yield* Effect.addFinalizer(() => Deferred.await(gate));
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Effect.never;
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+              },
+            }
+          ) {}
+          const session = runtime.handle(Session);
+          const sending = yield* Effect.forkChild(Effect.flip(session.operations.send()));
+          yield* Deferred.await(started);
+          yield* session.evict;
+          const next = yield* Effect.forkChild(session.read, { startImmediately: true });
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(sending);
+          expect((yield* Fiber.join(next)).result).toBe(2);
+          if (later === "stop after a call on the next incarnation") {
+            yield* session.operations.ping();
+          }
+          yield* Effect.forkChild(Effect.exit(later === "evict" ? session.evict : runtime.stop));
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* turns;
+          readings = {
+            before: released.slice(),
+            overruns: runtime.reported.map((report) => [
+              report.work.kind,
+              report.node?.incarnation,
+            ]),
+          };
+          yield* Deferred.succeed(gate, undefined);
+          yield* turns;
+        })
+      );
+      // The second scope was released before the first one's gate opened, and only the first
+      // incarnation's close overran its limit.
+      expect(readings).toEqual({ before: [2], overruns: [["close", 1]] });
+    });
+  }
+
+  // The first incarnation's call hangs in its cleanup past the limit, and that cleanup finishes
+  // while a call runs on the second incarnation. The late cleanup touches nothing of the second
+  // incarnation: its box and its busy state stay the second call's, that call lands or is
+  // interrupted as it would be alone, each scope is released once, and each call ends once.
+  for (const second of ["ends", "is interrupted"] as const) {
+    test(`a cleanup that finishes late, while the next incarnation's call runs and then ${second}, leaves that incarnation alone`, async () => {
+      const released: Array<number> = [];
+      let incarnations = 0;
+      const stopped = await closing("1 second", (runtime) =>
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const gate = yield* Deferred.make<void>();
+          const saveStarted = yield* Deferred.make<void>();
+          const finish = yield* Deferred.make<void>();
+          class Session extends Frond.Node(
+            {
+              name: "Session",
+              key: Frond.Key.singleton(),
+              result: Frond.Result.type<{ readonly price: Box<number> }>(),
+            },
+            {
+              acquire: Frond.Acquire(
+                function* (ctx) {
+                  incarnations += 1;
+                  const mine = incarnations;
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      released.push(mine);
+                    })
+                  );
+                  return { price: Box.make(ctx.realm, mine) };
+                },
+                { timeout: "5 seconds" }
+              ),
+              operations: {
+                save: Frond.Operation(
+                  function* (ctx) {
+                    ctx.update((_read, write) => {
+                      write(ctx.result.price, 20);
+                    });
+                    yield* Deferred.succeed(saveStarted, undefined);
+                    yield* Deferred.await(finish);
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+                send: Frond.Operation(
+                  function* (ctx) {
+                    ctx.update((_read, write) => {
+                      write(ctx.result.price, 10);
+                    });
+                    yield* Effect.addFinalizer(() => Deferred.await(gate));
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Effect.never;
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+              },
+            }
+          ) {}
+          const session = runtime.handle(Session);
+          const sending = yield* Effect.forkChild(Effect.flip(session.operations.send()));
+          yield* Deferred.await(started);
+          yield* session.evict;
+          const next = yield* Effect.forkChild(session.read, { startImmediately: true });
+          yield* turns;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(sending);
+          const { price } = (yield* Fiber.join(next)).result;
+          const saving = yield* Effect.forkChild(Effect.exit(session.operations.save()));
+          yield* Deferred.await(saveStarted);
+          yield* Deferred.succeed(gate, undefined);
+          yield* turns;
+          const during = Realm.untracked(runtime.realm, (read) => [
+            read(price),
+            read(session.busy),
+          ]);
+          if (second === "ends") {
+            yield* Deferred.succeed(finish, undefined);
+          } else {
+            yield* Fiber.interrupt(saving);
+          }
+          yield* Fiber.await(saving);
+          yield* Testing.settle(runtime);
+          const after = Realm.untracked(runtime.realm, (read) => [read(price), read(session.busy)]);
+          expect({ during, after }).toEqual({
+            during: [2, true],
+            after: [second === "ends" ? 20 : 2, false],
+          });
+          const [hung = 0, later = 0] = runtime.collected.flatMap((event) =>
+            event._tag === "CallStarted" ? [event.incarnation] : []
+          );
+          expect(later).not.toBe(hung);
+          expect(
+            runtime.collected.flatMap((event) =>
+              event._tag === "CallEnded" ? [[event.incarnation, event.end]] : []
+            )
+          ).toEqual([
+            [hung, "Interrupted"],
+            [later, second === "ends" ? "Success" : "Interrupted"],
+          ]);
+          expect(
+            runtime.reported.map((report) => [report.work.kind, report.node?.incarnation])
+          ).toEqual([["close", hung]]);
+        })
+      );
+      expect(closeTimedOut(stopped)).toBe(true);
+      expect(released).toEqual([1, 2]);
+    });
+  }
+
+  // The first incarnation's call hangs in its cleanup past the limit, so that close gives up and
+  // the second incarnation is acquired while the first one's cleanup still runs. The live body
+  // records its incarnation every 100 ms: once the close starts, the first incarnation's live body
+  // records nothing more, and after the give-up only the second incarnation's live body records.
+  test("the live body of an incarnation stops when its close starts, though its call's cleanup hangs past the limit", async () => {
+    const ticks: Array<number> = [];
+    let incarnations = 0;
+    let readings: {
+      readonly whileClosing: ReadonlyArray<number>;
+      readonly afterGiveUp: ReadonlyArray<number>;
+    } = { whileClosing: [], afterGiveUp: [] };
+    await closing("1 second", (runtime) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        class Session extends Frond.Node(
+          { name: "Session", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+          {
+            acquire: Frond.Acquire(
+              function* () {
+                incarnations += 1;
+                return yield* Effect.succeed(incarnations);
+              },
+              { timeout: "5 seconds" }
+            ),
+            live: Frond.Live(function* (ctx) {
+              while (true) {
+                yield* Effect.sleep("100 millis");
+                ticks.push(ctx.result);
+              }
+            }),
+            operations: {
+              send: Frond.Operation(
+                function* () {
+                  // Its cleanup waits on the gate, which opens only after every reading.
+                  yield* Effect.addFinalizer(() => Deferred.await(gate));
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Effect.never;
+                },
+                { timeout: "unbounded", admission: "queue" }
+              ),
+            },
+          }
+        ) {}
+        const session = runtime.handle(Session);
+        const sending = yield* Effect.forkChild(Effect.flip(session.operations.send()));
+        yield* Deferred.await(started);
+        yield* session.evict;
+        const next = yield* Effect.forkChild(session.read, { startImmediately: true });
+        yield* turns;
+        const atEvict = ticks.length;
+        yield* TestClock.adjust("300 millis");
+        yield* turns;
+        const whileClosing = ticks.slice(atEvict);
+        yield* TestClock.adjust("700 millis");
+        yield* Fiber.join(sending);
+        expect((yield* Fiber.join(next)).result).toBe(2);
+        yield* turns;
+        const atGiveUp = ticks.length;
+        yield* TestClock.adjust("300 millis");
+        yield* turns;
+        readings = { whileClosing, afterGiveUp: ticks.slice(atGiveUp) };
+        yield* Deferred.succeed(gate, undefined);
+        yield* turns;
+      })
+    );
+    expect(readings).toEqual({ whileClosing: [], afterGiveUp: [2, 2, 2] });
   });
 
   test("refuses a runtime that declares no close limit, and a close limit that is not a positive finite duration", async () => {

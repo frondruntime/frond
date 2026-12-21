@@ -112,7 +112,7 @@ describe("DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
     expect(report).toMatchObject({
       _tag: "Reported",
       dropped: 0,
-      report: { code: "frond/defect", runtime: runtime.id, node: { name: "Till", instance: 1 } },
+      report: { code: "frond/defect", runtime: runtime.id, node: { name: "Till", incarnation: 1 } },
     });
     expect(line).toMatchObject({
       _tag: "Logged",

@@ -359,7 +359,7 @@ describe("a refresh on a node with no incarnation", () => {
     expect(failures).toEqual([]);
   });
 
-  test("interrupted while its acquire runs keeps its params for the next acquire", async () => {
+  test("interrupted while its acquire runs leaves the acquire running with its params", async () => {
     const { realm, runtime, failures } = host();
     const log: Array<string> = [];
     const gate = open();
@@ -368,11 +368,12 @@ describe("a refresh on a node with no incarnation", () => {
     await run(turns);
     await run(Fiber.interrupt(fiber));
     await run(turns);
-    // A withdrawn acquire destroys nothing: only an evict does.
-    expect(readyResult(peek(realm, orders.state))._tag).toBe("Idle");
+    // The acquire is the node's: its caller leaving does not end it.
+    expect(readyResult(peek(realm, orders.state))._tag).toBe("Pending");
     expect(peek(realm, orders.params)).toEqual({ filter: "all", page: 2 });
-    await run(orders.read);
-    expect(log).toEqual(["acquire all:2", "acquire all:2"]);
+    release(gate);
+    expect(peek(realm, (await run(orders.read)).result.items)).toBe("all:2");
+    expect(log).toEqual(["acquire all:2"]);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -471,7 +472,7 @@ describe("a refresh on a Ready node", () => {
     expect(failures).toEqual([]);
   });
 
-  test("one every caller left shows no refresh in flight while its body still ends", async () => {
+  test("one every caller left runs to its end and lands its params", async () => {
     const { realm, runtime, failures } = host();
     const gate = open();
     class Stock extends Frond.Node(
@@ -503,11 +504,12 @@ describe("a refresh on a Ready node", () => {
     expect(peek(realm, stock.refreshState)).toEqual({ _tag: "Running" });
     await run(Fiber.interrupt(left));
     await run(turns);
-    expect(peek(realm, stock.refreshState)).toEqual({ _tag: "Settled" });
+    // The refresh is the node's: its caller leaving does not end it.
+    expect(peek(realm, stock.refreshState)).toEqual({ _tag: "Running" });
     release(gate);
     await run(turns);
     expect(peek(realm, stock.refreshState)).toEqual({ _tag: "Settled" });
-    expect(peek(realm, stock.params)).toEqual({ page: 1 });
+    expect(peek(realm, stock.params)).toEqual({ page: 2 });
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -527,6 +529,21 @@ describe("a refresh on a Ready node", () => {
     await run(orders.refresh({ page: 2, filter: "all" }));
     expect(peek(realm, orders.refreshState)).toEqual({ _tag: "Settled" });
     expect(peek(realm, orders.params)).toEqual({ filter: "all", page: 2 });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("a failed refresh's state is Settled again once its incarnation ends", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const orders = runtime.handle(ordersOf(log), { shopId: "a" });
+    await run(orders.read);
+    await errorOf(orders.refresh({ page: 1, filter: "broken" }));
+    expect(peek(realm, orders.refreshState)).toEqual({ _tag: "Failed", failure: "broken" });
+    await run(orders.evict);
+    expect(peek(realm, orders.refreshState)).toEqual({ _tag: "Settled" });
+    await run(orders.read);
+    expect(peek(realm, orders.refreshState)).toEqual({ _tag: "Settled" });
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -1257,8 +1274,8 @@ describe("a dependency's refresh", () => {
       _tag: "Interrupted",
       reason: "Evicted",
     });
-    // The evict destroyed the instance its pinned refresh named, so the key reads its first
-    // params again.
+    // The evict brought the instance its pinned refresh named to rest, so the key reads its
+    // first params again.
     await run(turns);
     expect(peek(realm, runtime.handle(Orders, { shopId: "a" }).params)).toEqual({
       filter: "all",

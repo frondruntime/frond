@@ -4,9 +4,10 @@
 // instance of any other class is refused. The params and the input come from the hub as JSON,
 // and the runtime checks them as it checks any caller's.
 //
-// An instance is found by its ordinal in `runtime.inspect()`, its class by identity through
-// `nodeAt`, as the runtime keys instances, and its handle by that class and its key, so the action
-// reaches the instance the hub read even when two classes declare one name. An action answers
+// An instance is found by its node's name and its key text in `runtime.inspect()`, its class
+// through `nodeAt`, which answers the one class the runtime claimed that name for, and its handle
+// by that class and its key, so the action reaches the instance the hub read even when the app
+// offered another class that declares the same name. An action answers
 // once it ended: an evict, a retry and a mark once stepped, a call and a refresh once settled. A
 // failure or a defect answers with what it was, encoded, and the id of the report the runtime
 // filed for it, when there is one.
@@ -84,22 +85,25 @@ export const makeActions = (
           )
         );
       }
-      const entry = runtime.inspect().find((each) => each.instance === action.instance);
+      const entry = runtime
+        .inspect()
+        .find((each) => each.node === action.node && each.keyText === action.keyText);
       if (entry === undefined) {
         return Effect.succeed(
           refused(
             "InstanceNotFound",
-            `The runtime has no instance with ordinal ${action.instance}: read the state again.`
+            `The runtime has no instance of node ${action.node} with key text ` +
+              `${JSON.stringify(action.keyText)}: read the state again.`
           )
         );
       }
-      const node = nodeAt(runtime, action.instance);
+      const node = nodeAt(runtime, entry.node);
       if (node === undefined || !offered.has(node)) {
         return Effect.succeed(
           refused(
             "NodeNotOffered",
-            `The app did not offer instance ${action.instance}'s class, node ${entry.node}, at ` +
-              `attach; it offered ${names.join(", ")}.`
+            `The app did not offer the class of node ${entry.node} at attach; it offered ` +
+              `${names.join(", ")}.`
           )
         );
       }

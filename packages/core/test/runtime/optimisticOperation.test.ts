@@ -273,7 +273,7 @@ describe("an optimistic operation", () => {
     });
   });
 
-  test("shows to reads at rest, while a recipe reads the values the realm holds", async () => {
+  test("shows to reads at rest while a refresh recipe reads confirmed values", async () => {
     const { realm, runtime } = host();
     const gate = open();
     const shelfClass = shelfOf(realm, [gate]);

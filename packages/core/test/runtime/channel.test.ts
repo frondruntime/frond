@@ -244,6 +244,45 @@ describe("a channel", () => {
     expect(failures).toEqual([]);
   });
 
+  // Stop clears the registry as it begins, in the same synchronous step that marks the runtime
+  // stopping, and a subscription made after that attaches no queue: a publish then has none to
+  // reach, whether or not it reads the phase itself.
+  test("from the moment stop begins, a new subscription is empty, so a publish then reaches no queue", async () => {
+    const { runtime, failures } = host();
+    const duringStop: Array<ReadonlyArray<number>> = [];
+    class Closer extends Frond.Node(
+      {
+        name: "Closer",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            // Runs as the runtime's stop closes the incarnation, while the runtime is stopping.
+            yield* Effect.addFinalizer(() =>
+              Effect.gen(function* () {
+                runtime.publish(numbers, 2);
+                duringStop.push(yield* Stream.runCollect(runtime.subscribe(numbers)));
+              })
+            );
+            return "open";
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Closer).read);
+    const fromHost = await run(
+      Effect.forkDetach(Stream.runCollect(runtime.subscribe(numbers)), { startImmediately: true })
+    );
+    runtime.publish(numbers, 1);
+    await run(runtime.stop);
+    expect(await run(Fiber.await(fromHost))).toEqual(Exit.succeed([1]));
+    expect(duringStop).toEqual([[]]);
+    expect(failures).toEqual([]);
+  });
+
   test("drops its oldest value once a subscription holds its capacity", async () => {
     const { runtime, failures } = host();
     class Holder extends Frond.Node(

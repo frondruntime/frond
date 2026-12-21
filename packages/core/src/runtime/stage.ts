@@ -4,7 +4,7 @@
 // that fails, times out, is interrupted, or is superseded drops it, leaving every box as it was.
 // The stage is opened at the body's first `ctx.update`, so a body that writes none holds none.
 //
-// Sorus's stage API changes again with its core rewrite, so the runtime calls these four functions
+// Sorus's stage API changes again with its core rewrite, so the runtime calls these functions
 // and nothing else of it; a rename there is an edit here alone. A recipe runs once when written and
 // once more when the stage lands, over the realm's values at that moment, so it must be a function
 // of its `read`: Sorus refuses to make a box inside one.
@@ -23,6 +23,12 @@ export const openStage = (realm: Realm, name: string, visible: boolean): CallSta
 /** Runs `recipe` against the stage at once and keeps it for the landing. No box changes. */
 export const writeStage = (stage: CallStage, recipe: UpdateRecipe): void => {
   Stage.update(stage, recipe);
+};
+
+/** A visible stage stopped by a replay. The recipe can even throw `undefined`. */
+export const stoppedStage = (stage: CallStage): { readonly failure: unknown } | undefined => {
+  const state = Stage.inspect(stage);
+  return state.status === "open" && state.visible && !state.showing ? state : undefined;
 };
 
 /**

@@ -8,6 +8,7 @@ import {
   type Cell,
   emptyCell,
   type Intent,
+  type Mint,
   type Order,
   type Phase,
   type Releasing,
@@ -22,39 +23,54 @@ const call = (id: number, name = "a"): Call => ({
   text: `${id}`,
   input: undefined,
   admission: "queue",
-  callers: [id],
+  callers: waitersOf(id),
   superseded: false,
   kind: "operation",
 });
+// The step takes each job id from the runtime's counter. A test's counter starts past every id its
+// cell could have taken: each incarnation's acquire took one, and each job on the phase its own.
+const counting = (cell: Cell): Mint => {
+  const { phase } = cell;
+  const taken = [cell.incarnation];
+  if ("job" in phase) {
+    taken.push(phase.job);
+  }
+  if (phase._tag === "Failed" && phase.closing !== undefined) {
+    taken.push(phase.closing);
+  }
+  if ((phase._tag === "Closing" || phase._tag === "Disposed") && phase.releasing !== undefined) {
+    taken.push(phase.releasing.job, phase.releasing.close);
+  }
+  let last = Math.max(...taken);
+  return () => {
+    last += 1;
+    return last;
+  };
+};
 const at = <CellPhase extends Phase>(
   cell: Partial<Cell> & { readonly phase: CellPhase }
 ): Cell & { readonly phase: CellPhase } => ({ ...emptyCell, ...cell });
 const acquiring = at({
   phase: { _tag: "Acquiring", job: 1, waiters: noWaiters, inbox: [] },
   incarnation: 1,
-  jobs: 1,
 });
 const ready = at({
   phase: { _tag: "Ready", value: 1 },
   incarnation: 1,
-  jobs: 1,
 });
-const failed = at({ phase: { _tag: "Failed", failure: "boom" }, incarnation: 1, jobs: 1 });
+const failed = at({ phase: { _tag: "Failed", failure: "boom" }, incarnation: 1 });
 const running = at({
   phase: { _tag: "Running", value: 1, job: 2, call: call(7), inbox: [] },
   incarnation: 1,
-  jobs: 2,
 });
 const runningPhase = running.phase;
 const closing = at({
   phase: { _tag: "Closing", job: 2, waiters: noWaiters, inbox: [] },
   incarnation: 1,
-  jobs: 2,
 });
 const closingFailed = at({
   phase: { _tag: "Failed", failure: "boom", closing: 2 },
   incarnation: 1,
-  jobs: 2,
 });
 const disposed = at({ phase: { _tag: "Disposed" } });
 const releasingAt = (
@@ -62,12 +78,11 @@ const releasingAt = (
   callers: ReadonlyArray<number>,
   reason: InterruptReason,
   close: number
-): Releasing => ({ job, callers, reason, close });
+): Releasing => ({ job, callers: waitersOf(...callers), reason, close });
 // The running call 7, on job 2, evicted: its close is job 2 here, so a `Closed` of 2 is its own.
 const releasingClosing = at({
   phase: { ...closing.phase, releasing: releasingAt(2, [7], "Evicted", 2) },
   incarnation: 1,
-  jobs: 2,
 });
 const success = (value: unknown) => ({ _tag: "Success" as const, value, exit: value });
 // R32, R4f, R11: a failure is decided by the transition that answers it, not read when the waiter
@@ -89,18 +104,18 @@ const interrupted = (to: number, reason: InterruptReason): Order => ({
 });
 // A call's callers are answered apart from the waiters, so each hears only what it can take.
 const callFailure = (to: number, value: unknown = "boom"): Order => ({
-  _tag: "AnswerCaller",
-  to,
+  _tag: "AnswerCallers",
+  to: [to],
   answer: { _tag: "Failure", failure: value },
 });
 const callInterrupted = (to: number, reason: InterruptReason): Order => ({
-  _tag: "AnswerCaller",
-  to,
+  _tag: "AnswerCallers",
+  to: [to],
   answer: { _tag: "Interrupted", reason },
 });
 const callExit = (to: number, exit: unknown): Order => ({
-  _tag: "AnswerCaller",
-  to,
+  _tag: "AnswerCallers",
+  to: [to],
   answer: { _tag: "Exit", exit },
 });
 // The incarnation's end and a commit are orders, so the interpreter publishes them in the order the
@@ -167,21 +182,6 @@ const rows: ReadonlyArray<Row> = [
     {},
     [failure(1)],
   ],
-  ["R7 Withdraw of an answered waiter", ready, { _tag: "Withdraw", waiter: 1 }, ready, []],
-  [
-    "R8+R50 Acquiring + last withdraw → Closing, no cascade",
-    at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1) } }),
-    { _tag: "Withdraw", waiter: 1 },
-    { phase: { _tag: "Closing", job: 2, inbox: [], waiters: noWaiters } },
-    [interrupted(1, "Aborted"), ended("Withdrawn"), { _tag: "Close", job: 2 }],
-  ],
-  [
-    "R9 Acquiring + withdraw with demand left",
-    at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1, 2) } }),
-    { _tag: "Withdraw", waiter: 1 },
-    { phase: { ...acquiring.phase, waiters: waitersOf(2) } },
-    [interrupted(1, "Aborted")],
-  ],
   [
     "R10 Disposed + Call → Stopped",
     disposed,
@@ -239,7 +239,7 @@ const rows: ReadonlyArray<Row> = [
   ],
   [
     "R13 Running + Evict, every caller left → the call releasing with no one to answer",
-    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: [] } } }),
+    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: waitersOf() } } }),
     { _tag: "Evict", reason: "Evicted" },
     { phase: { ...closing.phase, job: 3, releasing: releasingAt(2, [], "Evicted", 3) } },
     [ended(), { _tag: "Close", job: 3 }, { _tag: "Cascade" }],
@@ -269,14 +269,14 @@ const rows: ReadonlyArray<Row> = [
     [{ _tag: "Released", job: 2 }, callInterrupted(7, "Stopped")],
   ],
   [
-    "R54 a releasing call's caller leaves → answered at once, the rest still wait",
+    "R47 a releasing call's caller leaves → nothing: its body is already being interrupted",
     at({
       ...releasingClosing,
       phase: { ...releasingClosing.phase, releasing: releasingAt(2, [7, 8], "Evicted", 2) },
     }),
     { _tag: "Abort", caller: 7 },
-    { phase: { ...releasingClosing.phase, releasing: releasingAt(2, [8], "Evicted", 2) } },
-    [callInterrupted(7, "Aborted")],
+    { phase: { ...releasingClosing.phase, releasing: releasingAt(2, [7, 8], "Evicted", 2) } },
+    [],
   ],
   [
     "R55 Closing + its close ended at its limit before the call → the callers answer now",
@@ -285,7 +285,7 @@ const rows: ReadonlyArray<Row> = [
       phase: { ...releasingClosing.phase, waiters: waitersOf(1) },
     }),
     { _tag: "Closed", job: 2 },
-    { phase: { _tag: "Acquiring", job: 3, inbox: [], waiters: waitersOf(1) }, incarnation: 2 },
+    { phase: { _tag: "Acquiring", job: 3, inbox: [], waiters: waitersOf(1) }, incarnation: 3 },
     [{ _tag: "Released", job: 2 }, callInterrupted(7, "Evicted"), { _tag: "Acquire", job: 3 }],
   ],
   [
@@ -334,18 +334,18 @@ const rows: ReadonlyArray<Row> = [
   [
     "R17 Failed + Retry → Acquiring, the Failed incarnation's dependents cascade first",
     failed,
-    { _tag: "Retry" },
+    { _tag: "Retry", waiter: 9 },
     { phase: { _tag: "Acquiring", job: 2, waiters: noWaiters, inbox: [] }, incarnation: 2 },
     [ended(), { _tag: "Cascade" }, { _tag: "Acquire", job: 2 }],
   ],
   [
-    "R18c Failed{closing} + Retry → Closing, the close in flight kept, as R14c",
+    "R18c Failed{closing} + Retry → Closing with the retry's demand, the close in flight kept",
     closingFailed,
-    { _tag: "Retry" },
-    { phase: { _tag: "Closing", job: 2, waiters: noWaiters, inbox: [] } },
+    { _tag: "Retry", waiter: 9 },
+    { phase: { _tag: "Closing", job: 2, waiters: waitersOf(9), inbox: [] } },
     [ended(), { _tag: "Cascade" }],
   ],
-  ["R18 Ready + Retry: nothing", ready, { _tag: "Retry" }, ready, []],
+  ["R18 Ready + Retry: nothing", ready, { _tag: "Retry", waiter: 9 }, ready, []],
   ["R19 Disposed + Dispose: nothing", disposed, { _tag: "Dispose" }, disposed, []],
   [
     "R20 Closing + Dispose → Disposed, the close in flight kept",
@@ -395,7 +395,6 @@ const rows: ReadonlyArray<Row> = [
     { _tag: "Settled", job: 1, exit: success(5) },
     {
       phase: { _tag: "Running", value: 5, job: 2, call: call(3), inbox: [] },
-      jobs: 2,
     },
     [committed, { _tag: "Run", job: 2, call: call(3) }],
   ],
@@ -403,7 +402,7 @@ const rows: ReadonlyArray<Row> = [
     "R32 Acquiring + Failure → Failed{closing}, the waiters and calls read it, the close ordered",
     at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1), inbox: [call(3)] } }),
     { _tag: "Settled", job: 1, exit: { _tag: "Failure", failure: "boom", exit: "boom" } },
-    { phase: { _tag: "Failed", failure: "boom", closing: 2 }, jobs: 2 },
+    { phase: { _tag: "Failed", failure: "boom", closing: 2 } },
     [failure(1), callFailure(3), { _tag: "Close", job: 2 }],
   ],
   [
@@ -412,7 +411,6 @@ const rows: ReadonlyArray<Row> = [
     { _tag: "Settled", job: 1, exit: { _tag: "Interrupted", exit: "x" } },
     {
       phase: { _tag: "Closing", job: 2, waiters: noWaiters, inbox: [] },
-      jobs: 2,
     },
     [
       interrupted(1, "AcquireInterrupted"),
@@ -474,7 +472,7 @@ const rows: ReadonlyArray<Row> = [
     "R39+P2 Closing ended with demand → acquire again",
     at({ ...closing, phase: { ...closing.phase, waiters: waitersOf(1) } }),
     { _tag: "Closed", job: 2 },
-    { phase: { _tag: "Acquiring", job: 3, inbox: [], waiters: waitersOf(1) }, incarnation: 2 },
+    { phase: { _tag: "Acquiring", job: 3, inbox: [], waiters: waitersOf(1) }, incarnation: 3 },
     [{ _tag: "Acquire", job: 3 }],
   ],
   [
@@ -526,18 +524,18 @@ const rows: ReadonlyArray<Row> = [
     [callInterrupted(7, "Superseded")],
   ],
   [
-    "R46 Running + its only caller aborts → answered now, the job interrupted",
+    "R46 Running + its only caller leaves → the job interrupted, no one answered",
     running,
     { _tag: "Abort", caller: 7 },
-    { phase: { ...runningPhase, call: { ...call(7), callers: [] } } },
-    [callInterrupted(7, "Aborted"), { _tag: "Interrupt", job: 2 }],
+    { phase: { ...runningPhase, call: { ...call(7), callers: waitersOf() } } },
+    [{ _tag: "Interrupt", job: 2 }],
   ],
   [
-    "R46 Running + a joiner aborts while its placer stays → the job runs on",
-    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: [7, 8] } } }),
+    "R46 Running + a joiner leaves while its placer stays → the job runs on",
+    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: waitersOf(7, 8) } } }),
     { _tag: "Abort", caller: 8 },
     { phase: { ...runningPhase, call: call(7) } },
-    [callInterrupted(8, "Aborted")],
+    [],
   ],
   [
     "R47 a caller already answered aborts → nothing",
@@ -547,25 +545,34 @@ const rows: ReadonlyArray<Row> = [
     [],
   ],
   [
-    "R48 a joiner leaves a queued call → answered, the call stays",
-    at({ ...acquiring, phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: [7, 8] }] } }),
+    "R48 a joiner leaves a queued call → the call stays",
+    at({
+      ...acquiring,
+      phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: waitersOf(7, 8) }] },
+    }),
     { _tag: "Abort", caller: 8 },
     { phase: { ...acquiring.phase, inbox: [call(7)] } },
-    [callInterrupted(8, "Aborted")],
+    [],
   ],
   [
-    "R48 the placer leaves a queued call while a joiner stays → answered now, the call stays",
-    at({ ...acquiring, phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: [7, 8] }] } }),
+    "R48 the placer leaves a queued call while a joiner stays → the call stays",
+    at({
+      ...acquiring,
+      phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: waitersOf(7, 8) }] },
+    }),
     { _tag: "Abort", caller: 7 },
-    { phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: [8] }] } },
-    [callInterrupted(7, "Aborted")],
+    { phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: waitersOf(8) }] } },
+    [],
   ],
   [
-    "R49 the last caller leaves a queued call → answered, the acquire withdrawn",
-    at({ ...acquiring, phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: [8] }] } }),
+    "R49 the last caller leaves a queued call → it goes, and the acquire goes on",
+    at({
+      ...acquiring,
+      phase: { ...acquiring.phase, inbox: [{ ...call(7), callers: waitersOf(8) }] },
+    }),
     { _tag: "Abort", caller: 8 },
-    { phase: { _tag: "Closing", job: 2, waiters: noWaiters, inbox: [] } },
-    [callInterrupted(8, "Aborted"), ended("Withdrawn"), { _tag: "Close", job: 2 }],
+    { phase: { ...acquiring.phase, inbox: [] } },
+    [],
   ],
   [
     "R13 Ready + Evict → Closing",
@@ -583,26 +590,11 @@ const rows: ReadonlyArray<Row> = [
     [],
   ],
   [
-    "R7 Withdraw of an answered waiter while a later attempt acquires",
-    at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(2) } }),
-    { _tag: "Withdraw", waiter: 1 },
-    { phase: { ...acquiring.phase, waiters: waitersOf(2) } },
-    [],
-  ],
-  [
-    "R7 Withdraw of an answered waiter on a Failed cell",
-    failed,
-    { _tag: "Withdraw", waiter: 1 },
-    failed,
-    [],
-  ],
-  [
     "R36+P1 Running + Failure with a queued call → Ready, then P1 runs the queued call",
     at({ ...running, phase: { ...running.phase, inbox: [call(8)] } }),
     { _tag: "Settled", job: 2, exit: { _tag: "Failure", failure: "f", exit: "f" } },
     {
       phase: { _tag: "Running", value: 1, job: 3, call: call(8), inbox: [] },
-      jobs: 3,
     },
     [callExit(7, "f"), { _tag: "Run", job: 3, call: call(8) }],
   ],
@@ -677,11 +669,93 @@ const rows: ReadonlyArray<Row> = [
     [],
   ],
   [
-    "R49 Running + the only caller of a queued call aborts → it leaves the inbox, the running call stays",
+    "R57 Running + a call whose caller left that only joins the running one → it joins, nothing ordered",
+    running,
+    { _tag: "Call", call: { ...call(8), text: "7", admission: "join" }, left: true },
+    { phase: { ...runningPhase, call: { ...call(7), callers: waitersOf(7, 8) } } },
+    [],
+  ],
+  [
+    "R57 Running + a latest call whose caller left that only joins the running one → it joins",
+    running,
+    { _tag: "Call", call: { ...call(8), text: "7", admission: "latest" }, left: true },
+    { phase: { ...runningPhase, call: { ...call(7), callers: waitersOf(7, 8) } } },
+    [],
+  ],
+  [
+    "R57 Running + a call whose caller left that would queue → nothing",
+    running,
+    { _tag: "Call", call: call(8), left: true },
+    { phase: runningPhase },
+    [],
+  ],
+  [
+    "R57 Running + a latest call whose caller left that would supersede → nothing",
+    running,
+    { _tag: "Call", call: { ...call(8), admission: "latest" }, left: true },
+    { phase: runningPhase },
+    [],
+  ],
+  [
+    "R57 Running every caller left + a join whose caller left → nothing, it never queues",
+    at({ ...running, phase: { ...runningPhase, call: { ...call(7), callers: waitersOf() } } }),
+    { _tag: "Call", call: { ...call(8), text: "7", admission: "join" }, left: true },
+    { phase: { ...runningPhase, call: { ...call(7), callers: waitersOf() } } },
+    [],
+  ],
+  [
+    "R57 Ready + a call whose caller left → nothing runs",
+    ready,
+    { _tag: "Call", call: call(3), left: true },
+    { phase: ready.phase },
+    [],
+  ],
+  [
+    "R57 Empty + a call whose caller left → nothing acquires",
+    emptyCell,
+    { _tag: "Call", call: call(3), left: true },
+    { phase: emptyCell.phase },
+    [],
+  ],
+  [
+    "R57 Disposed + a call whose caller left → no answer",
+    disposed,
+    { _tag: "Call", call: call(3), left: true },
+    { phase: disposed.phase },
+    [],
+  ],
+  [
+    "R57 Failed + a call whose caller left → no answer",
+    failed,
+    { _tag: "Call", call: call(3), left: true },
+    { phase: failed.phase },
+    [],
+  ],
+  [
+    "R57 Ready + a pinned call of an ended incarnation whose caller left → no answer",
+    at({ ...ready, incarnation: 2 }),
+    { _tag: "Call", call: call(3), incarnation: 1, left: true },
+    { phase: ready.phase, incarnation: 2 },
+    [],
+  ],
+  [
+    "R57 Running on incarnation 2 + a left call pinned to incarnation 1 that would join → nothing",
+    at({ ...running, incarnation: 2 }),
+    {
+      _tag: "Call",
+      call: { ...call(8), text: "7", admission: "join" },
+      incarnation: 1,
+      left: true,
+    },
+    { phase: runningPhase, incarnation: 2 },
+    [],
+  ],
+  [
+    "R49 Running + the only caller of a queued call leaves → it leaves the inbox, the running call stays",
     at({ ...running, phase: { ...running.phase, inbox: [call(8)] } }),
     { _tag: "Abort", caller: 8 },
     { phase: { ...runningPhase, inbox: [] } },
-    [callInterrupted(8, "Aborted")],
+    [],
   ],
 ];
 
@@ -693,7 +767,7 @@ describe("the cell step", () => {
     expected,
     orders,
   ]) => {
-    const [next, emitted] = step(cell, intent);
+    const [next, emitted] = step(cell, intent, counting(cell));
     expect(next).toMatchObject(expected as Record<string, unknown>);
     expect(emitted).toEqual(orders as Array<Order>);
     expect(next).not.toHaveProperty("waiters");
@@ -722,87 +796,88 @@ describe("the cell step", () => {
   // A list a demand copies would make n demands during one acquire cost O(n^2): seconds at 100k.
   test("a demand during an acquire costs the same however many already wait, and every waiter reads", () => {
     const count = 100_000;
+    const mint = counting(acquiring);
     let cell: Cell = acquiring;
     for (let waiter = 1; waiter <= count; waiter += 1) {
-      cell = step(cell, { _tag: "Demand", waiter })[0];
+      cell = step(cell, { _tag: "Demand", waiter }, mint)[0];
     }
     expect(demandOf(cell)).toBe(count);
     expect(demandOf(acquiring)).toBe(0);
-    const [, orders] = step(cell, { _tag: "Settled", job: 1, exit: success(1) });
+    const [, orders] = step(cell, { _tag: "Settled", job: 1, exit: success(1) }, mint);
     const answered = orders.flatMap((order) => (order._tag === "AnswerWaiter" ? [order.to] : []));
     expect(answered).toEqual(Array.from({ length: count }, (_, index) => index + 1));
   });
 
-  test("one reader of a million leaving an acquire withdraws, and the rest still wait", () => {
-    const count = 1_000_000;
-    let cell: Cell = emptyCell;
-    for (let waiter = 1; waiter <= count; waiter += 1) {
-      cell = step(cell, { _tag: "Demand", waiter })[0];
-    }
-    const [next, orders] = step(cell, { _tag: "Withdraw", waiter: 1 });
-    expect(orders).toEqual([
-      { _tag: "AnswerWaiter", to: 1, answer: { _tag: "Interrupted", reason: "Aborted" } },
-    ]);
-    expect(demandOf(next)).toBe(count - 1);
-  });
-
   test("a failed acquire answers before its close ends, and is Failed once the close ends", () => {
+    const mint = counting(acquiring);
     const [closingCell, first] = step(
       at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1) } }),
       {
         _tag: "Settled",
         job: 1,
         exit: { _tag: "Failure", failure: "boom", exit: "boom" },
-      }
+      },
+      mint
     );
     expect(first).toEqual([failure(1), { _tag: "Close", job: 2 }]);
-    const [after, second] = step(closingCell, { _tag: "Closed", job: 2 });
+    const [after, second] = step(closingCell, { _tag: "Closed", job: 2 }, mint);
     expect(after.phase).toEqual({ _tag: "Failed", failure: "boom" });
     expect(second).toEqual([]);
   });
 
   test("a socket closes before the next acquire: Ready + Evict + Demand acquires only after the close", () => {
-    const [closingCell, first] = step(ready, { _tag: "Evict", reason: "Evicted" });
-    const [waiting, second] = step(closingCell, { _tag: "Demand", waiter: 1 });
+    const mint = counting(ready);
+    const [closingCell, first] = step(ready, { _tag: "Evict", reason: "Evicted" }, mint);
+    const [waiting, second] = step(closingCell, { _tag: "Demand", waiter: 1 }, mint);
     expect(first.filter((order) => order._tag === "Acquire")).toEqual([]);
     expect(second).toEqual([]);
-    const [, third] = step(waiting, { _tag: "Closed", job: 2 });
+    const [, third] = step(waiting, { _tag: "Closed", job: 2 }, mint);
     expect(third).toEqual([{ _tag: "Acquire", job: 3 }]);
   });
 
-  test("a placer that aborts its running call is answered once, not again when the call settles", () => {
+  test("a placer that leaves its running call is not answered, neither as it leaves nor when the call settles", () => {
     const joined = at({
       ...running,
-      phase: { ...runningPhase, call: { ...call(7), callers: [7, 8] } },
+      phase: { ...runningPhase, call: { ...call(7), callers: waitersOf(7, 8) } },
     });
-    const [left, first] = step(joined, { _tag: "Abort", caller: 7 });
-    expect(first).toEqual([callInterrupted(7, "Aborted")]);
-    const [, settled] = step(left, {
-      _tag: "Settled",
-      job: 2,
-      exit: { _tag: "Failure", failure: "f", exit: "f" },
-    });
+    const mint = counting(joined);
+    const [left, first] = step(joined, { _tag: "Abort", caller: 7 }, mint);
+    expect(first).toEqual([]);
+    const [, settled] = step(
+      left,
+      {
+        _tag: "Settled",
+        job: 2,
+        exit: { _tag: "Failure", failure: "f", exit: "f" },
+      },
+      mint
+    );
     const callers = (orders: ReadonlyArray<Order>): ReadonlyArray<Order> =>
-      orders.filter((order) => order._tag === "AnswerCaller");
+      orders.filter((order) => order._tag === "AnswerCallers");
     expect(callers(settled)).toEqual([callExit(8, "f")]);
-    const [releasing, evicted] = step(left, { _tag: "Evict", reason: "Evicted" });
+    const [releasing, evicted] = step(left, { _tag: "Evict", reason: "Evicted" }, mint);
     expect(callers(evicted)).toEqual([]);
-    const [, released] = step(releasing, {
-      _tag: "Settled",
-      job: 2,
-      exit: { _tag: "Interrupted", exit: "x" },
-    });
+    const [, released] = step(
+      releasing,
+      {
+        _tag: "Settled",
+        job: 2,
+        exit: { _tag: "Interrupted", exit: "x" },
+      },
+      mint
+    );
     expect(callers(released)).toEqual([callInterrupted(8, "Evicted")]);
   });
 
   const deserted = at({
     ...running,
-    phase: { ...runningPhase, call: { ...call(7), callers: [] } },
+    phase: { ...runningPhase, call: { ...call(7), callers: waitersOf() } },
   });
 
   test("a join meets a running call every caller left: it queues, sharing no interruption", () => {
     const joiner: Call = { ...call(9), admission: "join" };
-    const [after, orders] = step(deserted, { _tag: "Call", call: joiner });
+    const mint = counting(deserted);
+    const [after, orders] = step(deserted, { _tag: "Call", call: joiner }, mint);
     expect(orders).toEqual([]);
     expect(after.phase._tag === "Running" ? after.phase.inbox : undefined).toEqual([joiner]);
     expect(after.phase).toEqual({ ...deserted.phase, inbox: [joiner] });
@@ -818,62 +893,75 @@ describe("the cell step", () => {
         inbox: [latest],
       },
     });
-    const [after, orders] = step(superseded, {
-      _tag: "Call",
-      call: { ...call(9), text: "x", admission: "join" },
-    });
+    const mint = counting(superseded);
+    const [after, orders] = step(
+      superseded,
+      {
+        _tag: "Call",
+        call: { ...call(9), text: "x", admission: "join" },
+      },
+      mint
+    );
     expect(orders).toEqual([]);
     expect(after.phase._tag === "Running" ? after.phase.inbox : undefined).toEqual([
-      { ...latest, callers: [8, 9] },
+      { ...latest, callers: waitersOf(8, 9) },
     ]);
   });
 
   test("latest meets a running call every caller left: superseded, with no second interrupt", () => {
     const latest: Call = { ...call(9), admission: "latest" };
-    const [after, orders] = step(deserted, { _tag: "Call", call: latest });
+    const mint = counting(deserted);
+    const [after, orders] = step(deserted, { _tag: "Call", call: latest }, mint);
     expect(orders).toEqual([]);
     expect(after.phase._tag === "Running" ? after.phase.inbox : undefined).toEqual([latest]);
     expect(after.phase).toEqual({
       ...runningPhase,
-      call: { ...call(7), callers: [], superseded: true },
+      call: { ...call(7), callers: waitersOf(), superseded: true },
       inbox: [latest],
     });
-    const [, settled] = step(after, {
-      _tag: "Settled",
-      job: 2,
-      exit: { _tag: "Success", value: 5, exit: "ok" },
-    });
+    const [, settled] = step(
+      after,
+      {
+        _tag: "Settled",
+        job: 2,
+        exit: { _tag: "Success", value: 5, exit: "ok" },
+      },
+      mint
+    );
     expect(settled.filter((order) => order._tag === "Committed")).toEqual([]);
   });
 
   test("latest made with the input of a running call every caller left supersedes it, never joins", () => {
     const abandoned = at({
       ...running,
-      phase: { ...runningPhase, call: { ...call(7), text: "x", callers: [] } },
+      phase: { ...runningPhase, call: { ...call(7), text: "x", callers: waitersOf() } },
     });
     const latest: Call = { ...call(9), text: "x", admission: "latest" };
-    const [after, orders] = step(abandoned, { _tag: "Call", call: latest });
+    const mint = counting(abandoned);
+    const [after, orders] = step(abandoned, { _tag: "Call", call: latest }, mint);
     expect(orders).toEqual([]);
     expect(after.phase).toEqual({
       ...runningPhase,
-      call: { ...call(7), text: "x", callers: [], superseded: true },
+      call: { ...call(7), text: "x", callers: waitersOf(), superseded: true },
       inbox: [latest],
     });
   });
 
   test("an acquire that interrupts itself acquires again only after its own close", () => {
+    const mint = counting(acquiring);
     const [closingCell, first] = step(
       at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1) } }),
       {
         _tag: "Settled",
         job: 1,
         exit: { _tag: "Interrupted", exit: "x" },
-      }
+      },
+      mint
     );
-    const [waiting, second] = step(closingCell, { _tag: "Demand", waiter: 2 });
+    const [waiting, second] = step(closingCell, { _tag: "Demand", waiter: 2 }, mint);
     expect(first.filter((order) => order._tag === "Acquire")).toEqual([]);
     expect(second).toEqual([]);
-    const [, third] = step(waiting, { _tag: "Closed", job: 2 });
+    const [, third] = step(waiting, { _tag: "Closed", job: 2 }, mint);
     expect(third).toEqual([{ _tag: "Acquire", job: 3 }]);
   });
 });

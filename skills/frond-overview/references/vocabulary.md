@@ -71,7 +71,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `ReadError` | The error of a read, call, or refresh on the Effect face: `Failed`, `Defect`, or `Interrupted`. | [Failures](https://frondruntime.dev/docs/failures/failures) |
 | failure | A typed error the body declares. A read answers it as `Failed` and an outcome as `Failure`. | [Failures](https://frondruntime.dev/docs/failures/failures) |
 | defect | An error the body did not declare: the work died of it. | [Failures](https://frondruntime.dev/docs/failures/failures) |
-| interruption reason, `InterruptReason` | Why work ended with no value: `Evicted`, `Withdrawn`, `AcquireInterrupted`, `Superseded`, `Aborted`, `Rejected`, or `Stopped`. | [Error catalogue](errors.md#interruption-reasons) |
+| interruption reason, `InterruptReason` | Why work ended with no value: `Evicted`, `AcquireInterrupted`, `Superseded`, `Aborted`, `Rejected`, or `Stopped`. | [Error catalogue](errors.md#interruption-reasons) |
 | classification, `Frond.Failure` | How a failure is reported: `recovery` (`retry`, `terminal`, `none`, `unknown`) and `report` (`report`, `expected`, `silent`), given by its error class or a wrap around a call. | [Failures](https://frondruntime.dev/docs/failures/failures) |
 | retry, `handle.retry` | Starts a new attempt of a failed node. A failed acquire stands until one. | [Failures](https://frondruntime.dev/docs/failures/failures) |
 | timeout, `Timeout`, `Bound` | The duration a body's own run may last, or `"unbounded"`. Every acquire, refresh, and operation declares its own. | [Failures](https://frondruntime.dev/docs/failures/failures) |

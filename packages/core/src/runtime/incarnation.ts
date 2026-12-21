@@ -14,9 +14,10 @@
 // The close's job stops both receiving at once; its fiber ends their queues before anything else,
 // so each consumer drains what its queue accepted and completes. A run that stops ends its own.
 //
-// Each acquire, live run and close emits its start when it is forked and its end when its fiber
-// exits, refused settle or not, so every start has one end. A live run's end is the outcome its
-// body ended with, read before the handler that reports a defect makes the fiber succeed.
+// Each acquire and live run emits its start when it is forked and its end when its fiber exits,
+// refused settle or not, so every start has one end. A close emits its end in the job that steps
+// its `Closed`. A live run's end is the outcome its body ended with, read before the handler that
+// reports a defect makes the fiber succeed.
 import { RealmService } from "@frondruntime/sorus-effect";
 import {
   Cause,
@@ -32,16 +33,17 @@ import {
 } from "effect";
 import { DependencyFailed, type ErasedView, type ErasedViews } from "../dependency";
 import type { WorkEnd } from "../event";
+import type { InterruptReason } from "../interruption/interruptReason";
 import { hasValue } from "../kernel/value";
 import { noValue } from "../key";
 import { construct, NodeBase } from "../nodeBase";
 import { fileAlso } from "../report";
 import { TimedOut } from "../timeout";
-import { type Linked, type ReadError, toJobExit, workEndOf } from "./answer";
-import { bodyContext, type Running, updateOf } from "./call";
+import { type Linked, type ReadError, toJobExit, unheard, workEndOf } from "./answer";
+import { bodyContext, updateOf } from "./call";
 import type { Owner } from "./channels";
 import type { Instance } from "./instance";
-import { fork, type InstanceState, paramsOf, reportDefect } from "./instanceState";
+import { type CallRecord, fork, type InstanceState, paramsOf, reportDefect } from "./instanceState";
 import type { Commits, Jobs } from "./job";
 import { takingParams } from "./refreshRouting";
 import type { Occurrence } from "./reports";
@@ -74,6 +76,29 @@ export const unlinkEnded = (lifetime: Lifetime): void => {
   }
 };
 
+/** Forgets the current incarnation once it has both ended and closed. */
+const forgetEnded = <A>(shared: InstanceState<A>): void => {
+  const lifetime = shared.current?.lifetime;
+  if (lifetime?.ended === true && Deferred.isDoneUnsafe(lifetime.closed)) {
+    shared.current = undefined;
+  }
+};
+
+/**
+ * The current incarnation ends for `reason`: its links stop cascading, and its dependencies' closes
+ * still wait for its close. One that already ended ends no second time.
+ */
+export const endCurrent = <A>(shared: InstanceState<A>, reason: InterruptReason): void => {
+  const current = shared.current;
+  if (current === undefined || current.lifetime.ended) {
+    return;
+  }
+  current.lifetime.ended = true;
+  unlinkEnded(current.lifetime);
+  shared.trace.incarnationEnded(current.lifetime.number, reason);
+  forgetEnded(shared);
+};
+
 /** Links `link` to the dependents of `shared`, unless its incarnation has already closed. */
 export const linkDependent = <A>(shared: InstanceState<A>, link: Link): void => {
   if (Deferred.isDoneUnsafe(link.lifetime.closed)) {
@@ -102,6 +127,8 @@ export interface LiveRun {
   readonly scope: Scope.Closeable;
   readonly fiber: Fiber.Fiber<void>;
   readonly owner: Owner;
+  /** Starts still owed an end in this incarnation, including runs waiting on earlier cleanup. */
+  readonly pending: Set<number>;
 }
 
 /**
@@ -114,6 +141,8 @@ export interface Incarnation {
   readonly owner: Owner;
   /** The fiber running its acquire, let go once it ends, so an incarnation keeps no fiber done. */
   fiber: Fiber.Fiber<unknown, unknown> | undefined;
+  /** The job its acquire runs as. */
+  readonly job: number;
   readonly lifetime: Lifetime;
   bodyStarted: boolean;
   dependencies: ErasedViews;
@@ -123,19 +152,19 @@ export interface Incarnation {
 
 const noDependencies: ErasedViews = Object.freeze({});
 
-/** Forgets each dependent link whose incarnation has ended and closed. */
-export const pruneDependents = <A>(shared: InstanceState<A>): void => {
-  for (const link of shared.dependents ?? []) {
-    if (link.lifetime.ended && Deferred.isDoneUnsafe(link.lifetime.closed)) {
-      shared.dependents?.delete(link);
-    }
-  }
-};
-
 // A defect no call answers: logged through the scheduler's reporter, and filed as a report.
 const died = <A>(shared: InstanceState<A>, defect: unknown, at: Occurrence): void => {
   reportDefect(shared, defect, at.incarnation);
   shared.reports.died(defect, at);
+};
+
+// Work no call answers ended in `cause`: each defect in it dies, so two finalizers that die are
+// both told of. A cause with none, an interruption alone or a failure, dies as its squash.
+const diedOf = <A>(shared: InstanceState<A>, cause: Cause.Cause<unknown>, at: Occurrence): void => {
+  const defects = unheard(toJobExit(Exit.failCause(cause)), false);
+  for (const defect of defects.length > 0 ? defects : [Cause.squash(cause)]) {
+    died(shared, defect, at);
+  }
 };
 
 // Where a live run's defect or its finalizer's happened.
@@ -160,12 +189,12 @@ const trackClose = <A>(
   at: Occurrence
 ): void => {
   const fiber = fork(shared.context, effect);
-  shared.closes ??= new Set();
-  shared.closes.add(fiber);
+  const { closes } = shared.options;
+  closes.add(fiber);
   fiber.addObserver((exit) => {
-    shared.closes?.delete(fiber);
+    closes.delete(fiber);
     if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-      died(shared, Cause.squash(exit.cause), at);
+      diedOf(shared, exit.cause, at);
     }
   });
 };
@@ -186,7 +215,7 @@ const closeScope = <A>(
       if (Exit.isSuccess(closed)) {
         return "Success";
       }
-      died(shared, Cause.squash(closed.cause), at);
+      diedOf(shared, closed.cause, at);
       return "Defect";
     })
   );
@@ -229,6 +258,8 @@ export const startLive = <A>(shared: InstanceState<A>): void => {
   const run = incarnation.liveRuns;
   const number = incarnation.lifetime.number;
   trace.liveStarted(number, run);
+  const pending = previous?.pending ?? new Set<number>();
+  pending.add(run);
   // How the body ended, when it failed or was interrupted: the handler below makes the fiber
   // succeed either way.
   let ended: WorkEnd | undefined;
@@ -265,7 +296,7 @@ export const startLive = <A>(shared: InstanceState<A>): void => {
         ? Effect.void
         : Effect.andThen(
             Effect.sync(() => {
-              died(shared, Cause.squash(cause), at());
+              diedOf(shared, cause, at());
               channels.end(owner);
             }),
             closeScope(shared, scope, at())
@@ -290,11 +321,13 @@ export const startLive = <A>(shared: InstanceState<A>): void => {
     // cleanup that died under the interrupt ends the run as `Defect`, and its defect is reported
     // here, since the handler that reports the others never ran.
     if (ended === undefined && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-      died(shared, Cause.squash(exit.cause), at());
+      diedOf(shared, exit.cause, at());
     }
-    trace.liveEnded(number, run, ended ?? workEndOf(toJobExit(exit)));
+    if (pending.delete(run)) {
+      trace.liveEnded(number, run, ended ?? workEndOf(toJobExit(exit)));
+    }
   });
-  incarnation.live = { run, scope, owner, fiber };
+  incarnation.live = { run, scope, owner, fiber, pending };
 };
 
 // Ends an incarnation's lifetime: the closes of its dependencies stop waiting on it, and its links
@@ -315,16 +348,19 @@ interface CloseMarks {
 }
 
 // Ends an incarnation: ends its acquire's and its live run's subscriptions, interrupts its call's
-// body and its acquire, stops its live body, waits for every linked dependent's close, then closes
-// its scope. Every subscription ends before the close waits on anything, since an interrupted
-// body's cleanup may wait on a consumer that completes only once its queue ends. A finalizer that
+// body and its acquire, stops its live body, waits for the call's body to end, waits for every
+// linked dependent's close, then closes its scope. The live body stops before the wait for the
+// call's body, whose cleanup may outlast the close's limit, so a close given up on leaves no live
+// body running beside the next incarnation's. Every subscription ends before the close waits on
+// anything, since an interrupted body's cleanup may wait on a consumer that completes only once its
+// queue ends. A finalizer that
 // dies is reported through the scheduler, and the close still ends, so a defect in cleanup never
 // leaves the cell `Closing`; the close answers `Defect` when a finalizer of its live run or of
 // its scope died, and `Success` otherwise.
 const closeIncarnation = <A>(
   shared: InstanceState<A>,
   ending: Incarnation,
-  call: Running | undefined,
+  call: CallRecord | undefined,
   dependentsClosed: ReadonlyArray<Deferred.Deferred<void>>,
   at: Occurrence,
   marks: CloseMarks
@@ -335,7 +371,7 @@ const closeIncarnation = <A>(
       shared.channels.end(ending.live.owner);
     }
     if (call !== undefined) {
-      yield* Fiber.interrupt(call.fiber);
+      call.fiber.interruptUnsafe();
     }
     if (ending.fiber !== undefined) {
       yield* Fiber.interrupt(ending.fiber);
@@ -344,6 +380,9 @@ const closeIncarnation = <A>(
       ending.live === undefined
         ? "Success"
         : yield* stopLive(shared, ending.live, liveAt(at.incarnation, ending.live.run, at.span));
+    if (call !== undefined) {
+      yield* Fiber.await(call.fiber);
+    }
     Deferred.doneUnsafe(marks.stopped, Exit.void);
     yield* Effect.forEach(dependentsClosed, Deferred.await, { discard: true });
     // A dependent's close resumes this fiber on its own stack, so a chain of closes would nest
@@ -366,7 +405,7 @@ const closeIncarnation = <A>(
 const closeWithin = <A>(
   shared: InstanceState<A>,
   ending: Incarnation,
-  call: Running | undefined,
+  call: CallRecord | undefined,
   dependentsClosed: ReadonlyArray<Deferred.Deferred<void>>,
   at: Occurrence
 ): Effect.Effect<WorkEnd> =>
@@ -402,6 +441,21 @@ const closeWithin = <A>(
       }
     }
     died(shared, new TimedOut({ timeout: limit }), at);
+    // An acquire or live run still running ends here for the events, as a released call does,
+    // since the events stop once every close has ended or been given up on: its end is the
+    // interrupt's, and its own exit, later, emits none.
+    if (ending.fiber !== undefined) {
+      ending.fiber = undefined;
+      shared.trace.acquireEnded(ending.lifetime.number, ending.job, "Interrupted");
+    }
+    // A restart can still be waiting for any earlier run to finish.
+    // Account for all of them before the stream closes, once per start.
+    if (ending.live !== undefined) {
+      for (const run of ending.live.pending) {
+        shared.trace.liveEnded(ending.lifetime.number, run, "Interrupted");
+      }
+      ending.live.pending.clear();
+    }
     endLifetime(ending);
     return "Defect";
   });
@@ -550,6 +604,7 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
     live: undefined,
     liveRuns: 0,
     fiber: undefined,
+    job,
   };
   // The body starts once every dependency is read: until then the acquire runs no author code
   // but the declaration, and an interrupt of an unstarted acquire still reaches it.
@@ -600,9 +655,10 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
   );
   incarnation.fiber = acquiring;
   shared.current = incarnation;
-  shared.unended = incarnation;
   trace.acquireStarted(lifetime.number, job);
   acquiring.addObserver((exit) => {
+    // A close that gave up on the acquire already let its fiber go, and emitted its end.
+    const ends = incarnation.fiber === acquiring;
     incarnation.fiber = undefined;
     const settled = toJobExit(exit);
     shared.reports.settled(settled, exit, {
@@ -613,13 +669,17 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
       incarnation: lifetime.number,
       span,
     });
-    trace.acquireEnded(lifetime.number, job, workEndOf(settled));
-    jobs.post({ _tag: "Settled", job, exit: settled });
+    if (ends) {
+      trace.acquireEnded(lifetime.number, job, workEndOf(settled));
+    }
+    jobs.postSteps("Settled", (commits) => {
+      jobs.settle(job, settled, lifetime.number, commits);
+    });
   });
 };
 
 /**
- * Interrupts the current acquire and the running call, each only if its body has not started,
+ * Interrupts the current acquire and each running call, each only if its body has not started,
  * running no author code.
  */
 export const interruptUnstarted = <A>(shared: InstanceState<A>): void => {
@@ -627,27 +687,29 @@ export const interruptUnstarted = <A>(shared: InstanceState<A>): void => {
   if (current !== undefined && !current.bodyStarted) {
     current.fiber?.interruptUnsafe();
   }
-  // Read after the acquire's interrupt, which may run its observers synchronously.
-  const running = shared.running;
-  if (running !== undefined && !running.bodyStarted) {
-    running.fiber.interruptUnsafe();
+  for (const call of shared.calls?.values() ?? []) {
+    if (!call.bodyStarted) {
+      call.fiber.interruptUnsafe();
+    }
   }
 };
 
 // An unstarted acquire or body is interrupted on the job's stack, before it can enter author
 // code. A close waits for nothing runtime-wide. Its fiber interrupts a started acquire, then
 // closes its scope and reports Closed; a started body is interrupted and awaited first, so no
-// body outlives the scope it runs in. The incarnation is cleared when the close ends, just before
-// Closed is posted, and the close fiber ends once Closed has been stepped; the kernel starts the
-// next incarnation only after Closed.
+// body outlives the scope it runs in. An incarnation that has ended is forgotten in the job that
+// steps Closed, just before the step, and a failed one, which ends later, at its end. The close
+// fiber ends once that job has run; the kernel starts the next incarnation only after Closed.
 /** Ends the current incarnation as `job`, in a close fiber of its own; see the comment above. */
 export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number): void => {
   const { channels, trace, spans } = shared;
   const ending = shared.current;
-  const call = shared.running;
   const number = ending?.lifetime.number ?? shared.cell.incarnation;
+  // The call running on the incarnation this close ends, which the close waits for. The lane runs
+  // one call at a time, and a call an earlier close gave up on ended as that close did, so its
+  // record is gone.
+  const [call] = shared.calls?.values() ?? [];
   trace.closeStarted(number, job);
-  pruneDependents(shared);
   // The dependents linked now; a cascade this job carries next ends each one that has not ended.
   const dependentsClosed = Array.from(
     shared.dependents ?? [],
@@ -702,7 +764,7 @@ export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number)
       if (Exit.isSuccess(spanned)) {
         end = spanned.value;
       } else {
-        died(shared, Cause.squash(spanned.cause), closeAt(undefined));
+        diedOf(shared, spanned.cause, closeAt(undefined));
         if (begun) {
           if (ending !== undefined) {
             endLifetime(ending);
@@ -712,11 +774,18 @@ export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number)
           end = yield* close(undefined);
         }
       }
-      shared.current = undefined;
-      trace.closeEnded(number, job, end);
-      // The close ends once its Closed has been stepped, so whatever waits for the close fiber,
-      // the instance's scope and through it `stop`, answers only after that job's state write.
-      yield* jobs.stepped({ _tag: "Closed", job });
+      // The close ends in the job that steps its Closed, behind the settle of a call it waited
+      // for, so that call ends before the close does. Whatever waits for the close fiber, `stop`
+      // included, answers only after that job's state write, and after the answers it gave: a
+      // call the close gave up on is answered as the close ends, in a job its step posted, so the
+      // fiber ends in a job posted behind it.
+      yield* jobs.stepped({ _tag: "Closed", job }, () => {
+        forgetEnded(shared);
+        trace.closeEnded(number, job, end);
+      });
+      yield* Effect.callback<void>((resume) => {
+        shared.scheduler.post("Close ended", () => [() => resume(Effect.void)]);
+      });
     }),
     closeAt(undefined)
   );

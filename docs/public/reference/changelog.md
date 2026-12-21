@@ -1,10 +1,66 @@
 ---
 title: Changelog
-description: Read when moving to a newer 1.0 alpha, to see what changed since the version installed and which changes break code.
+description: Read when moving to a newer 1.0 prerelease, to see what changed since the version installed and which changes break code.
 ---
 
-During the alpha, a release may break code. Each change below says what an app writes now; the
+During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## 1.0.0-beta.0
+
+Published to npm under the `next` tag. Frond, Sorus, and Sorus Form now share one version: the
+feature set is the one meant for 1.0, and a beta may still break code, each break listed here.
+
+- Sorus moves to `1.0.0-beta.0`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
+  peers at exactly `1.0.0-beta.0`, installed with `@next`.
+- **Breaking.** Sorus's `write.modify` throws `sorus/modify-in-place` when a recipe changes a class
+  instance it holds uncopied, such as an Effect `Schema.Class` instance inside a box's value.
+  Assign a new instance at its key instead.
+- The forms page moves to Sorus Form `1.0.0-beta.0`, which declares a field's start in
+  `Form.field(schema, { initial })` and makes a form only with `make`. [Forms](../react/forms.md)
+
+- **Clarification.** When two nodes run optimistic operations, the later stage can read the
+  earlier stage's pending writes. At commit the recipe replays against confirmed values and
+  the call's own earlier writes. [Operations](../work/operations.md)
+
+- `frond-hub --record <file>` has the hub that owns the port write its session to a file, and
+  `frond-hub --replay <file>` serves that recording's reads on stdio without binding a port. An
+  action with a stale `runtimeId` answers `RuntimeDetached` when no runtime is attached under the
+  name, and `RuntimeReplaced` only while another one is. [Devtools](../tools/devtools.md),
+  [Error catalogue](errors.md)
+
+- **Breaking.** An instance has no ordinal: events, reports, spans, log annotations and
+  `runtime.inspect()` drop `instance`, and name an instance by `node` and `keyText`. Incarnation
+  and job numbers are unique in a runtime and rise, though not by one. `runtime.inspect()` lists
+  only the instances not at rest, in the order each last left rest. The devtools protocol is
+  version 2, so a version 1 peer is refused, and the hub's tools take `node` and `keyText` where
+  they took `instance`. [Observability](../tools/observability.md), [Devtools](../tools/devtools.md)
+
+- An evict that no read waits through brings the node to rest: it keeps nothing of that life, and
+  the next read starts a new incarnation with the key's first params. A read, call or refresh
+  issued while the evict's close runs waits for it, and the node acquires again as the close ends.
+  [Nodes](../nodes/nodes.md)
+
+- **Breaking.** A reader or caller that leaves is no longer answered, and the `Withdrawn` reason
+  is gone: Frond no longer answers `Aborted` for a caller that left; it comes from
+  `Frond.runEffect`'s aborted signal, or from an Effect that interrupts itself. The node owns its
+  acquire and its refreshes, so they run to their end whoever leaves, and a refresh nobody waits
+  on still lands. The callers of an operation own it together: it ends when the last of them
+  leaves, and a call whose caller left before it landed writes nothing. A late call whose caller
+  already left only joins a running call of its name and input; it never queues, supersedes or
+  starts a body. [Operations](../work/operations.md), [Error catalogue](errors.md)
+
+- `handle.retry` during the close of the failed attempt starts the new one as that close ends,
+  where it waited for the next read. [Failures](../failures/failures.md)
+
+- A call whose body failed and whose finalizer then died answers its callers with the body's
+  failure, where it answered a `Defect`; the finalizer's defect is logged. A defect no answer
+  holds is logged, such as an acquire's that its readers all left. A refresh that interrupted
+  itself has its `frond/defect` report with or without a caller. [Failures](../failures/failures.md)
+
+- Once `runtime.stop` begins, every read, call and refresh answers `Stopped`, also from a caller
+  answered by the shutdown itself, and `stop` answers after the callers of a call its close gave
+  up on. A handle kept past `stop` reads the key's first params. [Lifetime and cleanup](../failures/lifetime.md)
 
 ## 1.0.0-alpha.2
 

@@ -10,7 +10,7 @@ import type { Frond } from "@frondruntime/core";
 import type { Encoded } from "./encoder";
 
 /** The protocol's version, sent in every `Hello`. */
-export const version = 1;
+export const version = 2;
 
 /** The port a hub listens on unless it is told another. */
 export const defaultPort = 17391;
@@ -52,16 +52,27 @@ export interface Hello {
 }
 
 /**
- * What a hub asks an attached runtime to do to one instance, named by its ordinal: evict it,
- * retry it, mark it stale, refresh it with `params`, or call its `operation` with `input`. The
- * params and the input are the hub's JSON, handed to the runtime as they are.
+ * What a hub asks an attached runtime to do to one instance, named by its node's name and its key
+ * text, as `runtime.inspect()` lists them: evict it, retry it, mark it stale, refresh it with
+ * `params`, or call its `operation` with `input`. The params and the input are the hub's JSON,
+ * handed to the runtime as they are.
  */
 export type Action =
-  | { readonly _tag: "Evict" | "Retry" | "Invalidate"; readonly instance: number }
-  | { readonly _tag: "Refresh"; readonly instance: number; readonly params?: unknown }
+  | {
+      readonly _tag: "Evict" | "Retry" | "Invalidate";
+      readonly node: string;
+      readonly keyText: string;
+    }
+  | {
+      readonly _tag: "Refresh";
+      readonly node: string;
+      readonly keyText: string;
+      readonly params?: unknown;
+    }
   | {
       readonly _tag: "Call";
-      readonly instance: number;
+      readonly node: string;
+      readonly keyText: string;
       readonly operation: string;
       readonly input?: unknown;
     };
@@ -310,35 +321,35 @@ const isOutcome = (value: unknown): value is ActionOutcome => {
   }
 };
 
-const isOrdinal = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1;
-
 /**
  * Reads an action as JSON gave it; `undefined` when it is not one. The params or the input stay
  * as they were sent: the runtime checks them as it checks any caller's.
  */
 export const actionOf = (value: unknown): Action | undefined => {
-  if (!isFields(value) || !isOrdinal(value["instance"])) {
+  if (!isFields(value)) {
     return undefined;
   }
-  const { instance } = value;
+  const { node, keyText } = value;
+  if (typeof node !== "string" || typeof keyText !== "string") {
+    return undefined;
+  }
   switch (value["_tag"]) {
     case "Evict":
     case "Retry":
     case "Invalidate":
-      return { _tag: value["_tag"], instance };
+      return { _tag: value["_tag"], node, keyText };
     case "Refresh":
       return "params" in value
-        ? { _tag: "Refresh", instance, params: value["params"] }
-        : { _tag: "Refresh", instance };
+        ? { _tag: "Refresh", node, keyText, params: value["params"] }
+        : { _tag: "Refresh", node, keyText };
     case "Call": {
       const { operation } = value;
       if (typeof operation !== "string") {
         return undefined;
       }
       return "input" in value
-        ? { _tag: "Call", instance, operation, input: value["input"] }
-        : { _tag: "Call", instance, operation };
+        ? { _tag: "Call", node, keyText, operation, input: value["input"] }
+        : { _tag: "Call", node, keyText, operation };
     }
     default:
       return undefined;

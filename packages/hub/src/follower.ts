@@ -110,8 +110,8 @@ export const follow = (readUrl: string): Effect.Effect<HubReads> =>
     return {
       listRuntimes: () => read("/read/runtimes", {}, RuntimesAnswer, Schema.Never),
       readState: ({ runtime }) => read("/read/state", { runtime }, StateAnswer, StateFailure),
-      readNode: ({ runtime, instance }) =>
-        read("/read/node", { runtime, instance }, NodeAnswer, NodeFailure),
+      readNode: ({ runtime, node, keyText }) =>
+        read("/read/node", { runtime, node, keyText }, NodeAnswer, NodeFailure),
       readEvents: (query) => read("/read/events", { ...query }, EventsAnswer, RuntimeNotFound),
       searchLog: (query) => read("/read/log", { ...query }, LogAnswer, RuntimeNotFound),
       readSorus: ({ runtime }) => read("/read/sorus", { runtime }, SorusAnswer, SorusFailure),

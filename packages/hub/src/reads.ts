@@ -129,7 +129,7 @@ export interface EventsQuery {
   readonly afterIndex?: number;
   readonly tag?: string;
   readonly node?: string;
-  readonly instance?: number;
+  readonly keyText?: string;
   readonly incarnation?: number;
   readonly job?: number;
 }
@@ -138,7 +138,7 @@ export interface EventsQuery {
 const filterFields = [
   ["tag", "_tag"],
   ["node", "node"],
-  ["instance", "instance"],
+  ["keyText", "keyText"],
   ["incarnation", "incarnation"],
   ["job", "job"],
 ] as const;
@@ -154,8 +154,8 @@ const matches = (query: EventsQuery, event: ArrivedEvent): boolean =>
 /**
  * What `search_log` takes. Each filter that is given keeps only the records that carry it, so a
  * record of a kind without that field is left out: `code` keeps reports only, and `level` log
- * lines only. `node` and `instance` read an event's own fields, a report's `node`, and a log
- * line's `frond.node` and `frond.instance` annotations. `text` keeps the records whose JSON holds
+ * lines only. `node` and `incarnation` read an event's own fields, a report's `node`, and a log
+ * line's `frond.node` and `frond.incarnation` annotations. `text` keeps the records whose JSON holds
  * it, ignoring case. `afterIndex` and `limit` then apply to what the filters kept.
  */
 export interface LogQuery {
@@ -163,40 +163,40 @@ export interface LogQuery {
   readonly kind?: typeof LogKind.Type;
   readonly text?: string;
   readonly node?: string;
-  readonly instance?: number;
+  readonly incarnation?: number;
   readonly code?: string;
   readonly level?: string;
   readonly afterIndex?: number;
   readonly limit?: number;
 }
 
-// The node name and instance ordinal a record names, read from wherever its kind keeps them.
-const placeOf = (record: LogRecord): { readonly node: unknown; readonly instance: unknown } => {
+// The node name and incarnation a record names, read from wherever its kind keeps them.
+const placeOf = (record: LogRecord): { readonly node: unknown; readonly incarnation: unknown } => {
   switch (record.kind) {
     case "event":
       return {
         node: Reflect.get(record.event, "node"),
-        instance: Reflect.get(record.event, "instance"),
+        incarnation: Reflect.get(record.event, "incarnation"),
       };
     case "report":
-      return { node: record.report.node?.name, instance: record.report.node?.instance };
+      return { node: record.report.node?.name, incarnation: record.report.node?.incarnation };
     case "log":
       return {
         node: record.log.annotations["frond.node"],
-        instance: record.log.annotations["frond.instance"],
+        incarnation: record.log.annotations["frond.incarnation"],
       };
   }
 };
 
 const logMatches = (query: LogQuery, record: LogRecord): boolean => {
-  const { kind, text, node, instance, code, level } = query;
+  const { kind, text, node, incarnation, code, level } = query;
   if (kind !== undefined && record.kind !== kind) {
     return false;
   }
   const place = placeOf(record);
   if (
     (node !== undefined && place.node !== node) ||
-    (instance !== undefined && place.instance !== instance)
+    (incarnation !== undefined && place.incarnation !== incarnation)
   ) {
     return false;
   }
@@ -220,7 +220,8 @@ export interface HubReads {
   }) => Effect.Effect<typeof StateAnswer.Type, typeof StateFailure.Type | FollowFailure>;
   readonly readNode: (input: {
     readonly runtime: string;
-    readonly instance: number;
+    readonly node: string;
+    readonly keyText: string;
   }) => Effect.Effect<typeof NodeAnswer.Type, typeof NodeFailure.Type | FollowFailure>;
   readonly readEvents: (
     input: EventsQuery
@@ -242,7 +243,6 @@ export interface HubReads {
 // the app's values, which `read_node` reads one instance at a time.
 const stateFields = [
   "node",
-  "instance",
   "keyText",
   "key",
   "incarnation",
@@ -279,15 +279,17 @@ export const localReads = (hub: Hub): HubReads => ({
     Effect.map(hub.snapshot(runtime), (entries) => ({
       instances: entries.filter(isEntry).map(withoutValues),
     })),
-  readNode: ({ runtime, instance }) =>
+  readNode: ({ runtime, node, keyText }) =>
     Effect.flatMap(hub.snapshot(runtime), (entries) => {
-      const found = entries.filter(isEntry).find((entry) => entry["instance"] === instance);
+      const found = entries
+        .filter(isEntry)
+        .find((entry) => entry["node"] === node && entry["keyText"] === keyText);
       return found === undefined
         ? Effect.fail(
             new NodeNotFound({
               message:
-                `Runtime "${runtime}" has no instance with ordinal ${instance}. Call ` +
-                "read_state for the instances it has.",
+                `Runtime "${runtime}" has no instance of node ${node} with key text ` +
+                `${JSON.stringify(keyText)}. Call read_state for the instances it has.`,
             })
           )
         : Effect.succeed(found);
@@ -309,10 +311,11 @@ export const localReads = (hub: Hub): HubReads => ({
     }),
   readSorus: ({ runtime }) => Effect.map(hub.sorus(runtime), (snapshot) => ({ snapshot })),
   act: ({ runtime, runtimeId, action }) => {
-    // An instance's ordinal names it only within one runtime: another that took the name after a
-    // reload numbers its instances from 1 again, so an action aimed at the old one is refused.
+    // An instance read from one runtime is not the instance of the same node and key in another
+    // that took the name after a reload, so an action aimed at the old one is refused. With no
+    // runtime attached under the name, as in a replay, the hub answers that it is detached.
     const attached = hub.runtimes().find((each) => each.runtime === runtime);
-    if (attached !== undefined && attached.runtimeId !== runtimeId) {
+    if (attached?.attached === true && attached.runtimeId !== runtimeId) {
       return Effect.fail(
         new ActionRefused({
           reason: "RuntimeReplaced",

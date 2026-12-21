@@ -167,14 +167,14 @@ describe("0.x result validity (Static, Manual, TimeBound, Stale, Expired)", () =
     expect((await run(rate.read)).result).toBe(1);
     await run(rate.evict);
     expect((await run(rate.read)).result).toBe(2);
-    // The read was issued before the evict's close ended, so it kept the instance: the second
-    // acquire is the same instance's next incarnation.
+    // The key keeps one instance: the second acquire is its next incarnation, named by the job
+    // that acquired it.
     const acquired = runtime.collected.filter((event) => event._tag === "AcquireEnded");
     expect(
-      acquired.map((event) => ("incarnation" in event ? [event.instance, event.incarnation] : []))
+      acquired.map((event) => ("incarnation" in event ? [event.keyText, event.incarnation] : []))
     ).toEqual([
-      [1, 1],
-      [1, 2],
+      ["", 1],
+      ["", 3],
     ]);
   });
 

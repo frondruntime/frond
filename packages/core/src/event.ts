@@ -6,8 +6,8 @@
 //
 // An event carries ids, the names the code declared, and the key text of the instance's key:
 // no params, no input, no channel value, no failure and no defect message. A node is told apart by
-// its declared name and its key text, or a runtime-local ordinal, and its work by the
-// incarnation and the job the kernel numbered it with. An end is the exit of the fiber that ran the work, so it is emitted
+// its declared name and its key text, and its work by the incarnation and the job the runtime's
+// one job count numbered it with. An end is the exit of the fiber that ran the work, so it is emitted
 // even when the kernel refuses that work's settle, and it may arrive before the state the settle
 // commits.
 import type { Effect } from "effect";
@@ -36,8 +36,6 @@ export interface Stamp {
 export interface EventBase extends Stamp {
   /** The node's declared name. */
   readonly node: string;
-  /** The instance's ordinal in its runtime: 1 for the first instance made, and so on. */
-  readonly instance: number;
   /**
    * The text that names the instance among its class's: the canonical form of its key; `""` for
    * a singleton.

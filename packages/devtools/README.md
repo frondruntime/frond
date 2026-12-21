@@ -9,7 +9,7 @@ receives to tools. Nothing attaches by itself: there is no environment check and
 bun add @frondruntime/devtools@next
 ```
 
-1.0 is in alpha under npm's `next` tag; `@frondruntime/core`, `@frondruntime/sorus`, and `effect`
+1.0 is in beta under npm's `next` tag; `@frondruntime/core`, `@frondruntime/sorus`, and `effect`
 are peer dependencies.
 
 ```ts

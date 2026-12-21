@@ -4,7 +4,6 @@
       "seq": 1,
       "at": 0,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "AcquireStarted",
@@ -14,72 +13,65 @@
       "seq": 2,
       "at": 0,
       "node": "Transport",
-      "instance": 2,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 2
     },
     {
       "seq": 3,
       "at": 0,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 3
     },
     {
       "seq": 4,
       "at": 0,
       "node": "Session",
-      "instance": 4,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 4,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 4
     },
     {
       "seq": 5,
       "at": 100,
       "node": "Session",
-      "instance": 4,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 4,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 4,
       "end": "Success"
     },
     {
       "seq": 6,
       "at": 200,
       "node": "Transport",
-      "instance": 2,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 2,
       "end": "Success"
     },
     {
       "seq": 7,
       "at": 300,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 3,
       "end": "Success"
     },
     {
       "seq": 8,
       "at": 300,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "LiveStarted",
       "run": 1
     },
@@ -87,9 +79,8 @@
       "seq": 9,
       "at": 300,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "LiveEnded",
       "run": 1,
       "end": "Success"
@@ -98,7 +89,6 @@
       "seq": 10,
       "at": 300,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "AcquireEnded",
@@ -109,22 +99,20 @@
       "seq": 11,
       "at": 2000,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "CallStarted",
-      "job": 2,
+      "job": 5,
       "call": "join"
     },
     {
       "seq": 12,
       "at": 2100,
       "node": "Room",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "CallEnded",
-      "job": 2,
+      "job": 5,
       "call": "join",
       "end": "Success"
     },
@@ -132,22 +120,20 @@
       "seq": 13,
       "at": 4000,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CallStarted",
-      "job": 2,
+      "job": 6,
       "call": "send"
     },
     {
       "seq": 14,
       "at": 4100,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CallEnded",
-      "job": 2,
+      "job": 6,
       "call": "send",
       "end": "Success"
     },
@@ -155,22 +141,20 @@
       "seq": 15,
       "at": 6000,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CallStarted",
-      "job": 3,
+      "job": 7,
       "call": "send"
     },
     {
       "seq": 16,
       "at": 6100,
       "node": "Chat",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CallEnded",
-      "job": 3,
+      "job": 7,
       "call": "send",
       "end": "Failure"
     }
@@ -186,14 +170,13 @@
       "report": "report",
       "node": {
         "name": "Chat",
-        "instance": 1,
         "incarnation": 1
       },
       "work": {
         "kind": "call",
         "call": "send",
         "run": null,
-        "job": 3
+        "job": 7
       },
       "workflow": null,
       "cause": [

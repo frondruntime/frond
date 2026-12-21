@@ -75,8 +75,9 @@ export interface OperationContext<
    * sees the stage, a read elsewhere sees the boxes as they are. An operation declared
    * `optimistic` differs here: its writes show at once to every read at rest, and are taken back if
    * it does not land.
-   * Each recipe runs now and again as the stage lands, over the realm's values then, so it is a
-   * function of its `read`.
+   * An optimistic recipe can read a dependency's pending optimistic writes. A hidden recipe
+   * and the replay at commit read confirmed values. Each sees this call's own earlier writes.
+   * Keep the recipe a function of its `read`.
    */
   readonly update: (recipe: (read: Read, write: Write) => undefined) => void;
   /**
@@ -98,13 +99,13 @@ export interface OperationOptions<T = Timeout> {
    */
   readonly timeout: T;
   /**
-   * `true` shows the body's `update` writes in the realm while it runs, over the values there:
-   * what the call would land now, for an optimistic change. They land as the call succeeds and are
-   * taken back as it fails, times out, is interrupted or superseded, or its incarnation ends.
-   * Every read at rest sees them meanwhile; a recipe reads the realm's values under only its own
-   * call's earlier writes, never another call's optimistic writes. A call
-   * waiting for the lane shows nothing until its body runs. Leave it out, or `false`, to show
-   * nothing until the call lands.
+   * `true` shows the body's `update` writes over earlier visible stages in the same realm.
+   * They land as the call succeeds and are taken back if it fails, times out, is interrupted
+   * or superseded, or its incarnation ends.
+   * Every read at rest sees them meanwhile. A call waiting for the lane shows nothing.
+   * A guard in another node's optimistic recipe can throw on a pending value even if this
+   * call later rolls back. Omit `optimistic` or set it to `false` on the reading operation
+   * to check confirmed values and keep its writes hidden until it lands.
    */
   readonly optimistic?: boolean;
 }

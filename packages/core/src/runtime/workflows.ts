@@ -176,24 +176,7 @@ export const makeWorkflows = ({
     const fiber: RunFiber = Effect.runForkWith(context)(
       Effect.andThen(
         Effect.yieldNow,
-        Effect.ensuring(
-          Effect.provideService(body(workflow, runtime, input, newest), InsideRun, { gate, name }),
-          Effect.sync(() => {
-            pending.delete(fiber);
-            const byInput = runs.get(workflow);
-            if (byInput?.get(text) === fiber) {
-              byInput.delete(text);
-              if (byInput.size === 0) {
-                runs.delete(workflow);
-              }
-            }
-            // A run that ended is awaited by nothing new, so its exit, the program's value, is not
-            // kept alive by the runtime.
-            if (newest === fiber) {
-              newest = undefined;
-            }
-          })
-        )
+        Effect.provideService(body(workflow, runtime, input, newest), InsideRun, { gate, name })
       )
     );
     const byInput = runs.get(workflow) ?? new Map<string, RunFiber>();
@@ -201,6 +184,23 @@ export const makeWorkflows = ({
     runs.set(workflow, byInput);
     pending.add(fiber);
     newest = fiber;
+    // Registered with its cleanup at once: an observer added to a fiber that already ended runs
+    // there and then, so however the run ends, even interrupted before it began, it leaves no entry.
+    fiber.addObserver(() => {
+      pending.delete(fiber);
+      const current = runs.get(workflow);
+      if (current?.get(text) === fiber) {
+        current.delete(text);
+        if (current.size === 0) {
+          runs.delete(workflow);
+        }
+      }
+      // A run that ended is awaited by nothing new, so its exit, the program's value, is not
+      // kept alive by the runtime.
+      if (newest === fiber) {
+        newest = undefined;
+      }
+    });
     return fiber;
   };
 

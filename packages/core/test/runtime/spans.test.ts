@@ -66,7 +66,6 @@ const expectedOf = (runtimeId: string, event: RuntimeEvent) => {
   const at = {
     "frond.runtime.id": runtimeId,
     "frond.node": event.node,
-    "frond.instance": event.instance,
     "frond.incarnation": event.incarnation,
   };
   switch (event._tag) {

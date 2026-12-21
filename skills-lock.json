@@ -1,64 +1,64 @@
 {
   "skills": {
     "sorus-forms": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "acf17142bc44d3addddad73ca1735628e7f3becd66fd317e7f036e27d2b7302c",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "be8172229f96802ec25ef72ec7db8881a1f14aec60dabdc29775d98dca163a47",
       "skillPath": "skills/sorus-forms/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-from-mobx": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "3287484470917fded01f567a45782f4a8e60f33bb7e8a8891852633f23270cb1",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "692275c4ddaf7efac7d1f6f949d731752cc89383a9ee746b76fc54bb7f7ac807",
       "skillPath": "skills/sorus-from-mobx/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-overview": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "d0771a67139143938ae79622befb2ad31d93c7c8465c34e9f454ad49341aa03d",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "d038d4d1fc40d566e5f56bc2d5687320f23f913f9abdb15bf3b9611b2ad56855",
       "skillPath": "skills/sorus-overview/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-react-components": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "4dc33f37b587ee6d145e968deb0cf305f05a3c42628dca1881b8652cf5a94017",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "fa8f77b74468b416d9d0f9349a71606ce13b1f6c7347dc9133c6f0a9b42b6046",
       "skillPath": "skills/sorus-react-components/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-saving-and-history": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "f9bb2ee957e5a0b618284f514a4b555c6d2c0d83e627284491f1d52aada74ecd",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "7d2ae5440e53020ada0b7807e1390b8d8b03f2734761b44fb37dc040a48eba63",
       "skillPath": "skills/sorus-saving-and-history/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-stages-and-live-data": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "2f6da4f62707e3e2fa12db6fb40e489c47c127db289352a1dd160afa735cd937",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "e3afa1309d24e08b32ac55da6918d7bb91dcb8e78832ea2320d6d06e7d70b0c9",
       "skillPath": "skills/sorus-stages-and-live-data/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-state": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "9c4b994d448227cf72756ca7f8b93d62a931c6ee9e65726bdbf8d8bbcc9c3c26",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "132105118a04495317b6d366ae50cba16b172a925428304dfd2154aee35733e0",
       "skillPath": "skills/sorus-state/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-testing-and-errors": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "c01293f1f7d8c703ee1f75eea12d5561833f3abd842105c52b40ec25c2acb2ca",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "d5e522bc3f1b40228804c2b71a74e1093a959b913755c72e01becd29f6ce2bdb",
       "skillPath": "skills/sorus-testing-and-errors/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"
     },
     "sorus-with-effect": {
-      "commit": "2e51d34a6500d9f061652be4794b628f4386948f",
-      "computedHash": "5277a5e3491c4978ddb2172933f7333fbfacb6ab8f9f527a8a67d8404fa22121",
+      "commit": "413fb5e5b9395146c1fcbe747c9da3701b2d4b68",
+      "computedHash": "a13cee37c98203b2bebb82c2f2da15d7ac9095b21ca6eed43b891d024a775a2a",
       "skillPath": "skills/sorus-with-effect/SKILL.md",
       "source": "frondruntime/sorus",
       "sourceType": "github"

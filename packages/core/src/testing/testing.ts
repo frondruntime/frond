@@ -86,19 +86,19 @@ const settles = new WeakMap<TestRuntime, Effect.Effect<void>>();
 // enough for the collecting sink to read the events the last jobs emitted.
 const quietTurns = 3;
 
-// The work an event opens or closes, by the ids its start and end share; none for live and for
-// the events that are not a start or an end.
+// The work an event opens or closes, by the ids its start and end share: a node's work by its
+// node, key text and job; none for live and for the events that are not a start or an end.
 const workOf = (event: RuntimeEvent): string | undefined => {
   switch (event._tag) {
     case "AcquireStarted":
     case "AcquireEnded":
-      return `acquire ${event.instance} ${event.job}`;
+      return JSON.stringify(["acquire", event.node, event.keyText, event.job]);
     case "CallStarted":
     case "CallEnded":
-      return `call ${event.instance} ${event.job}`;
+      return JSON.stringify(["call", event.node, event.keyText, event.job]);
     case "CloseStarted":
     case "CloseEnded":
-      return `close ${event.instance} ${event.job}`;
+      return JSON.stringify(["close", event.node, event.keyText, event.job]);
     case "WorkflowStarted":
     case "WorkflowEnded":
       return `workflow ${event.run}`;

@@ -157,8 +157,8 @@ What it costs, measured:
 
 ## Maturity
 
-Sorus is before 1.0, so a release may change the API; a migration ships as a
-codemod.
+Sorus is in its 1.0 beta: the feature set is the one meant for 1.0, and a
+beta may still change the API, each change listed in its package's changelog.
 
 ## Packages
 

@@ -1,19 +1,16 @@
 // Demand is one count, derived and never stored, so no counter can drift from the cell: the
 // waiters and the queued calls, kept apart because neither implies the other. A waiter is answered
-// or waits for the value (R1 to R6f), and the last demand to leave an acquire closes it (R7 to R9).
-import { aborted, answerWaiter } from "./answer";
-import type { Cell, Handler, Orders } from "./cell";
-import { close, toEmpty } from "./close";
-import { hasWaiter, waitersOf, withoutWaiter, withWaiter } from "./waiters";
+// or waits for the value (R1 to R6f). A waiter never leaves: the acquire it started is the
+// node's, and runs to its end once nothing waits on it.
+import { answerWaiter } from "./answer";
+import type { Cell, Handler } from "./cell";
+import { toEmpty } from "./close";
+import { waitersOf, withWaiter } from "./waiters";
 
 export const demandOf = ({ phase }: Cell): number =>
   ("waiters" in phase ? phase.waiters.size : 0) + ("inbox" in phase ? phase.inbox.length : 0);
 
-/** R8: an acquire the last demand left closes; R9: other demand keeps it. */
-export const closeWhenUndemanded = (left: Cell, orders: Orders): Cell =>
-  left.phase._tag === "Acquiring" && demandOf(left) === 0 ? close(left, "Withdrawn", orders) : left;
-
-export const onDemand: Handler<"Demand"> = (cell, intent, orders) => {
+export const onDemand: Handler<"Demand"> = (cell, intent, orders, mint) => {
   const { phase } = cell;
   if (phase._tag === "Disposed") {
     answerWaiter(orders, intent.waiter, { _tag: "Interrupted", reason: "Stopped" }); // R5
@@ -21,7 +18,7 @@ export const onDemand: Handler<"Demand"> = (cell, intent, orders) => {
   }
   switch (phase._tag) {
     case "Empty":
-      return toEmpty(cell, { waiters: waitersOf(intent.waiter), inbox: [] }, orders); // R1
+      return toEmpty(cell, { waiters: waitersOf(intent.waiter), inbox: [] }, orders, mint); // R1
     case "Acquiring": // R2
     case "Closing": // R4 waits for the close
       return { ...cell, phase: { ...phase, waiters: withWaiter(phase.waiters, intent.waiter) } };
@@ -40,20 +37,4 @@ export const onDemand: Handler<"Demand"> = (cell, intent, orders) => {
       return unreachable;
     }
   }
-};
-
-export const onWithdraw: Handler<"Withdraw"> = (cell, intent, orders) => {
-  const { phase } = cell;
-  if (!("waiters" in phase) || !hasWaiter(phase.waiters, intent.waiter)) {
-    return cell; // R7 a waiter already answered withdraws: nothing
-  }
-  answerWaiter(orders, intent.waiter, aborted);
-  // R8 Acquiring + last demand withdrawn → Closing; R9 other demand stays
-  return closeWhenUndemanded(
-    {
-      ...cell,
-      phase: { ...phase, waiters: withoutWaiter(phase.waiters, intent.waiter) },
-    },
-    orders
-  );
 };

@@ -41,13 +41,12 @@ Failures Frond raises itself, which `Frond.Failure.classify` can classify by tag
 
 | `reason` | When | Owner |
 | --- | --- | --- |
-| `Aborted` | A waiting reader or a caller left on its own: its fiber was interrupted, or `Frond.runEffect`'s signal aborted. Source: `kernel/answer.ts`, `kernel/lane.ts`, `kernel/demand.ts`, `promise.ts`. | [Operations](../work/operations.md) |
+| `Aborted` | `Frond.runEffect`'s signal aborted. A reader or caller whose fiber is interrupted is not answered. Source: `promise.ts`. | [Operations](../work/operations.md) |
 | `AcquireInterrupted` | The acquire's body ended in an interruption the kernel did not perform. Source: `kernel/lane.ts`. | [Failures](../failures/failures.md) |
 | `Evicted` | An evict ended the incarnation, or a call went through a view pinned to an incarnation that had ended. Source: `kernel/lane.ts`, `runtime/answer.ts`, `runtime/incarnation.ts`. | [Nodes and handles](../nodes/nodes.md), [Dependencies](../nodes/dependencies.md) |
 | `Rejected` | A call made under `reject` admission found a call of its name in flight. Source: `kernel/admission.ts`. | [Operations](../work/operations.md) |
 | `Stopped` | `runtime.stop` ended the work, or the read or call came after `stop` began. Source: `kernel/close.ts`, `kernel/lane.ts`, `kernel/demand.ts`, `runtime/workflows.ts`. | [Lifetime and cleanup](../failures/lifetime.md), [Workflows](../work/workflows.md) |
 | `Superseded` | A call under `latest` admission, or a refresh aimed at other params, took the place of a call of the same name made with other input. Source: `kernel/admission.ts`, `runtime/refreshRouting.ts`. | [Operations](../work/operations.md), [Params and refresh](../nodes/refresh.md) |
-| `Withdrawn` | An acquire lost its last demand and closed. Seen on `IncarnationEnded`; the waiter that withdrew answers `Aborted`. Source: `kernel/demand.ts`, `kernel/close.ts`. | [Nodes and handles](../nodes/nodes.md) |
 
 ## Errors a call throws
 
@@ -77,7 +76,7 @@ An attachment answers an action with `Done`, `Success`, `Failure`, or `Refused`.
 | `reason` | When |
 | --- | --- |
 | `ActionsOff` | The app offered no node classes at attach. |
-| `InstanceNotFound` | The runtime has no instance with that ordinal. |
+| `InstanceNotFound` | The runtime has no instance of that node and key text. |
 | `NodeNotOffered` | The app did not offer the instance's node class. |
 | `OperationNotFound` | The handle has no operation of that name. |
 | `NoRefresh` | The node declares no refresh. |
@@ -89,13 +88,13 @@ Exported from `@frondruntime/hub`, each a tagged error. Source: `packages/hub/sr
 
 | `_tag` | Fields | When |
 | --- | --- | --- |
-| `ActionRefused` | `reason`, `message` | The attached app refused an action with a [refusal](#devtools-refusals) reason, or the hub did with `RuntimeReplaced`: another runtime took the attachment name since the action's `runtimeId`. |
+| `ActionRefused` | `reason`, `message` | The attached app refused an action with a [refusal](#devtools-refusals) reason, or the hub did with `RuntimeReplaced`: another runtime, attached now, took the attachment name since the action's `runtimeId`. With no runtime attached under the name, a stale `runtimeId` answers `RuntimeDetached`. |
 | `AnswerTimedOut` | `message` | An attached runtime did not answer a request within `answerTimeout`. An unanswered action may still be running. |
 | `HubAnswerUnreadable` | `message` | The program on the follower's port is not a hub of this protocol version. |
 | `HubUnreachable` | `message` | The hub a follower reads from did not answer. |
-| `NodeNotFound` | `message` | The runtime's snapshot has no instance with that ordinal. |
+| `NodeNotFound` | `message` | The runtime's snapshot has no instance of that node and key text. |
 | `PortTaken` | `port` | Another listener holds the hub's port. |
-| `RuntimeDetached` | `message` | A runtime of that name said hello, and has no open connection now. |
+| `RuntimeDetached` | `message` | A runtime of that name said hello, and has no open connection now; in a replay, every runtime. |
 | `RuntimeNotFound` | `message` | The hub never heard from a runtime of that name. |
 | `SorusNotDeclared` | `message` | The app declared no Sorus state or realm at attach. |
 

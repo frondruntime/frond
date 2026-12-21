@@ -1,13 +1,13 @@
 ---
 name: sorus-forms
-description: "Use when building a form on Sorus with @frondruntime/sorus-form (alpha): Form.Class, Form.state, fields, groups, lists, issue codes, validation, Form.checkEffect, submit, reject, and the React hooks useForm, useField, useSubmit. For state outside a form use sorus-state."
+description: "Use when building a form on Sorus with @frondruntime/sorus-form, built on Effect: Form.Class, make, Form.rules, fields, groups, lists, issue codes, Form.checkEffect, submit, reject, and the React hooks useForm, useField, useSubmit. For state outside a form use sorus-state."
 ---
 
 <!-- Generated in the Sorus repository (github.com/frondruntime/sorus) by scripts/skills/build.ts; a change goes there, not in this file. -->
 
 # Forms on Sorus
 
-Declares a form whose schemas are its validation, states every part in the class body, shows its issues, and submits it, through `@frondruntime/sorus-form` and `@frondruntime/sorus-form-react`.
+Declares a form whose schemas are its validation, makes it from its start, gives its parts rules in the class body, shows its issues, and submits it, through `@frondruntime/sorus-form` and `@frondruntime/sorus-form-react`.
 
 ## Every skill assumes
 
@@ -43,9 +43,9 @@ mind while writing code.
    `Realm.update(realm, (read, write) => { ... })`: `write($box, value)` replaces a
    value, and is the only write for a number, a string, a boolean, or any
    value but an array or a plain object: `write($count, read($count) + 1)`;
-   `write.modify($box, (draft) => { ... })` drafts arrays and plain
-   objects, takes no updater function, and throws
-   `sorus/modify-not-draftable` on any other value; a collection takes
+   `write.modify($box, (draft) => { ... })` drafts arrays and plain objects, takes no
+   updater function, throws `sorus/modify-not-draftable` on any other value, and
+   throws `sorus/modify-in-place` on a write to a class instance in the draft; a collection takes
    `write.upsert`, `write.remove`, and `write.replaceAll`; an atom takes `write.changed`. An update that throws
    is rolled back, but only its writes: a request sent inside the recipe
    has gone out. Run an effect that cannot be taken back after the update,
@@ -54,24 +54,28 @@ mind while writing code.
 
 ## Rules
 
-13. **A form is a `Form.Class`, from `@frondruntime/sorus-form`, with one
-    `readonly state = Form.state(this, { ... })` in its body.** The
-    package is an alpha on its own version line, installed as
+13. **A form is a `Form.Class`, from `@frondruntime/sorus-form`, made by
+    `Class.make(realm, start, dependencies)`.** The package carries
+    Sorus's version, is built on Effect, and is installed as
     `@frondruntime/sorus-form@next` with `@frondruntime/sorus-form-react@next`
-    for React; any alpha may change its API. A form is plain state: every
+    for React during the 1.0 beta. A form is plain state: every
     `$` member of a part is a computed value read with `read`.
-    - Declare fields with `Form.field(schema)`, where the schema's encoded
-      side is the input and each check carries an `{ issue }` code; nest
-      `Form.group({ dependencies, fields })` and `Form.list(item)`. An issue
-      is stored as `{ code, params }`, never as text: the renderer turns a
-      code into text.
-    - The state holds one entry per part, no more and no fewer, or the
-      class does not compile: a field's `initial` (an input, written once)
-      or `$initial` (a computed value the baseline follows until the user
-      changes the field), and any of `$issues`, `$isDisabled`, and
-      `$isIncluded` (an optional part's only) as computed values. A list's
-      entry holds `initial`; a group stated by its holder holds `fields`,
-      and a group that states itself takes `(group) => ({ ... })`.
+    - Declare fields with `Form.field(schema, { initial })`, where the
+      schema's encoded side is the input and each check carries an
+      `{ issue }` code; nest `Form.group({ dependencies, fields })` and
+      `Form.list(item, { initial })`. An issue is stored as
+      `{ code, params }`, never as text: the renderer turns a code into
+      text.
+    - `make`, never `new`: `start` is keyed by part and holds every field
+      declared without `initial`; a missing or wrong start does not compile.
+    - Rules go in one `readonly rules = Form.rules(this, { ... })`, keyed
+      by part, each entry partial: computed values written with `this` for
+      `$issues`, `$isDisabled`, `$initial` (a start that follows state, so
+      `make` takes none for it), and `$isIncluded`, which an `optional: true`
+      part must have; and a field's `normalize`. A group ruled by its holder
+      takes `fields`; a group with its own rules takes
+      `(group) => ({ ... })`, which gives `$initial` to its fields without
+      `initial`. A form whose parts need no rules has no `rules`.
     - Read across parts in those computed values, through `$output`, never
       in a schema filter; a check that reaches a server is
       `Form.checkEffect(field, run)`, placed as that field's `$issues`. A
@@ -79,22 +83,21 @@ mind while writing code.
       `as const`. A number or a date typed into a box is `Form.NumberInput`
       or `Form.DateInput`: Effect's string-to-number schemas alone accept
       an empty box.
-    - Submit with `form.submit(run)`, or `useSubmit(form, run)` in React: it
-      fails with `FormInvalidError` after showing and focusing the issues,
-      holds `$isSubmitting` until `run` ends, and refuses a second submit
-      with `FormSubmittingError`. A server's refusal goes back through
+    - Submit with an Effect method of the class that calls
+      `this.submit(run)`, or `useSubmit(form, run)` in React: it fails with
+      `FormInvalidError` after showing and focusing the issues, holds
+      `$isSubmitting` until `run` ends, and refuses a second submit with
+      `FormSubmittingError`. A server's refusal goes back through
       `form.reject(issues)` inside `run`, which ends the submit `Invalid`;
       read how the last submit ended from `form.$submitOutcome`, never from
       a box of the application's.
-    - Start a form from a saved record by reading it once in the body
-      (`Source.peek` or `Realm.untracked`) into each entry's `initial`;
-      take a refetched one with
-      `form.reset(form.encode(saved), { keepDirty: true })`. A `$initial`
-      field takes nothing from it: its computed value reads the record.
-      Send `$dirtyDecoded` as a patch.
-    - In React, make the form with `useForm(Class, dependencies)` under a
-      `RealmProvider`, or take it as a prop; render each input with
-      `useField(field)`; read a flag with `useValue(part.$isBusy)` or
+    - A saved record's inputs go to `make`, from a static method when
+      computed from the dependencies. Take a refetched record with
+      `form.reset(form.encode(saved), { keepDirty: true })`; a `$initial`
+      field reads it itself. Send `$dirtyDecoded` as a patch.
+    - In React, make the form with `useForm(Class, start, dependencies)`
+      under a `RealmProvider`, or take it as a prop; render each input
+      with `useField(field)`; read a flag with `useValue(part.$isBusy)` or
       several with `usePartState(part)`; show `$error`, not `$issue`. Never
       read `Form.bind` through `useSelect`, never keep a submitting flag or
       a last-submit status in `useState`, and never dispose a form
@@ -107,12 +110,12 @@ Open a file under `references/` when its condition holds.
 
 | File | Read when |
 | --- | --- |
-| [forms.md](references/forms.md) | declaring a form, its state, its checks, its issue codes, and its submit |
+| [forms.md](references/forms.md) | declaring a form, its starts, its rules, its checks, its issue codes, and its submit |
 | [forms-react.md](references/forms-react.md) | the React hooks, every call and member a part answers, and every error the kit throws |
 
 ## Another skill applies
 
-- `sorus-state`: the realm a form lives in, and state outside the form that its entries read.
+- `sorus-state`: the realm a form lives in, and state outside the form that its rules read.
 - `sorus-react-components`: a component around the form that reads other state with `useValue`.
 - `sorus-with-effect`: a schema-checked box or model the form's submit writes to.
 - `sorus-testing-and-errors`: a test of a form's model.

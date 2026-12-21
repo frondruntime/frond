@@ -5,12 +5,13 @@ From docs/public/forms/forms.md, its sections "(introduction)", "Example", "Rule
 
 Sections: Example, Rules.
 
-`@frondruntime/sorus-form` is a form kit on Sorus and Effect Schema. A form
+`@frondruntime/sorus-form` is a form kit on Sorus, built on Effect: a part's
+schema is an Effect Schema, a check that reaches a server is an Effect, and
+a submit is one. A form
 is plain state in a realm: boxes for what the user did, and computed values
 for everything derived from it, so every member is read with `read`. The
-package imports Effect, and is an alpha on its own version line: it is
-published under the `next` dist-tag, `@frondruntime/sorus-form@next`, and
-any alpha may change its API.
+package imports Effect and carries Sorus's version, in its 1.0 beta under
+the `next` dist-tag, `@frondruntime/sorus-form@next`.
 
 ## Example
 
@@ -35,17 +36,23 @@ const Password = Schema.String.check(Schema.isMinLength(8, { issue: "too_short" 
 ```
 
 `Form.Class(declaration)` declares a form: `name`, `dependencies:
-Form.dependencies<D>()`, `fields`, and the optional `schema` and `show`. The
-class body states every part in one member, `readonly state =
-Form.state(this, { ... })`: one entry per part, no more and no fewer, or the
-class does not compile. A field's entry says where it starts, `initial` (an
-input) or `$initial` (a computed value), and what it reads from state:
-`$issues`, `$isDisabled`, and, for a part declared `optional: true`,
-`$isIncluded`, each a computed value, and `normalize`. A check across parts
-reads the other parts' `$output`, the decoded value while the part is
-included and its schemas accept the input, `undefined` otherwise. The
-body's `this.fields`, `this.dependencies`, and `this.realm` are what an
-entry reads.
+Form.dependencies<D>()`, `fields`, and the optional `schema` and `show`. A
+field declares where it starts, `Form.field(schema, { initial })`, an
+input; a field with no `initial` gets its start from `make`, and the
+compiler requires it there. `Class.make(realm, start, dependencies)` is the
+only way to make a form: `start` is a record keyed by part, holding the
+starts `make` must give and any it overrides, and `new` does not compile.
+
+The class body gives rules in one member, `readonly rules =
+Form.rules(this, { ... })`, keyed by part: what a part reads from state.
+Each entry is partial and holds computed values written with `this`, which
+reads any member of the class, a private one included: `$issues`,
+`$isDisabled`, `$initial` (a field's start that follows state), and, for a
+part declared `optional: true`, `$isIncluded`, which such a part must have;
+a field also takes `normalize`. A part with nothing to say has no entry,
+and a form whose parts need no rules has no `rules` member. A check across
+parts reads the other parts' `$output`, the decoded value while the part is
+included and its schemas accept the input, `undefined` otherwise.
 
 ```ts
 import { Box, Computed } from "@frondruntime/sorus";
@@ -56,23 +63,20 @@ export class SignUp extends Form.Class({
   name: "sign-up",
   dependencies: Form.dependencies<{ readonly taken: Box<ReadonlySet<string>> }>(),
   fields: {
-    email: Form.field(Email),
-    password: Form.field(Password),
-    confirm: Form.field(Schema.String),
+    email: Form.field(Email, { initial: "" }),
+    password: Form.field(Password, { initial: "" }),
+    confirm: Form.field(Schema.String, { initial: "" }),
   },
 }) {
-  // Every part has one entry: where it starts, and what it reads from state.
-  readonly state = Form.state(this, {
+  // A part starts where its declaration says; its rules read state.
+  readonly rules = Form.rules(this, {
     email: {
-      initial: "",
       $issues: Computed.make(this.realm, (read) => {
         const email = read(this.fields.email.$output);
         return email !== undefined && read(this.dependencies.taken).has(email) ? ["taken"] : [];
       }),
     },
-    password: { initial: "" },
     confirm: {
-      initial: "",
       $issues: Computed.make(this.realm, (read) =>
         read(this.fields.confirm.$value) === read(this.fields.password.$value) ? [] : ["mismatch"],
       ),
@@ -81,7 +85,7 @@ export class SignUp extends Form.Class({
 }
 
 const $taken = Box.make<ReadonlySet<string>>(realm, new Set(["ada@example.com"]));
-const signUp = SignUp.make(realm, { taken: $taken });
+const signUp = SignUp.make(realm, {}, { taken: $taken });
 ```
 
 `submit(run)` counts a submit, validates, shows every issue, focuses the
@@ -117,7 +121,11 @@ const answerServer = (issues: ReadonlyArray<{ readonly field: string; readonly c
 ```
 
 `Form.bind(read, field)` reads a field into the props an input needs, with
-an id built from the form's name and the field's path. In React,
+an id built from the form's name and the field's path. The first form of a
+name in a realm starts its ids with the name; each later one adds its number
+(`sign-up-2-email`), because a form class rendered twice would otherwise bind
+one id twice, and a label's `htmlFor` would reach the first copy. `name` stays
+the field's path, so `FormData` reads it, and a `<form>` scopes it. In React,
 `useField(field)` reads the same props (see React below).
 
 ```ts
@@ -131,15 +139,18 @@ const emailProps = (read: Read) => Form.bind(read, signUp.fields.email);
 //   onFocus={props.onFocus} onBlur={props.onBlur} ref={props.ref} />
 ```
 
-Groups and lists nest at any depth. A group written inline is stated by its
-holder, under `fields` in its entry, so its parts read the holder's body. A
-group declared with a state function, `Form.group(declaration, (group) =>
-({ ... }))`, states its own parts from `group.realm`, `group.fields`, and
-`group.dependencies`, so it is used in several forms and is the item of a
-list; its holder's entry takes `{}`, or a partial `initial`. A list's item
-is a field or such a group, and its entry holds `initial`, the starting
-items. A list's `key` matches items by value on `change` and `reset`, so a
-matched item keeps its part.
+Groups and lists nest at any depth. A group with no function of its own is
+ruled by its holder, under `fields` in its entry, so its parts read the
+holder's body, and a field in it with no `initial` gets its start from the
+holder's `make` record. A group declared with a rules function,
+`Form.group(declaration, (group) => ({ ... }))`, rules its own parts from
+`group.realm`, `group.fields`, and `group.dependencies`, so it is used in
+several forms; a field in it with no `initial` gets its start from a
+`$initial` that function gives, or the group does not compile. A list's
+item is a field or a group, with a rules function when one of its parts
+needs rules, and the list starts from `Form.list(item, { initial: [...]
+})`, or empty. A list's `key` matches items by value on `change` and
+`reset`, so a matched item keeps its part.
 
 ```ts
 import { Computed } from "@frondruntime/sorus";
@@ -149,17 +160,16 @@ import { Schema } from "effect";
 const Address = Form.group(
   {
     fields: {
-      country: Form.field(Schema.Literals(["us", "fr"])),
+      country: Form.field(Schema.Literals(["us", "fr"]), { initial: "us" }),
       state: Form.field(Schema.String.check(Schema.isNonEmpty({ issue: "required" })), {
+        initial: "",
         optional: true,
       }),
     },
   },
-  // A group that states its own parts reads only them, so it works in any form.
+  // A group that rules its own parts reads only them, so it works in any form.
   ({ realm, fields }) => ({
-    country: { initial: "us" },
     state: {
-      initial: "",
       $isIncluded: Computed.make(realm, (read) => read(fields.country.$value) === "us"),
     },
   }),
@@ -170,46 +180,40 @@ class Checkout extends Form.Class({
   fields: {
     shipping: Address,
     lines: Form.list(
-      Form.group(
-        {
-          fields: {
-            sku: Form.field(Schema.String),
-            // Empty stores sorus-form/required, never 0; "abc" stores sorus-form/number.
-            quantity: Form.field(Form.NumberInput),
-          },
+      Form.group({
+        fields: {
+          sku: Form.field(Schema.String, { initial: "" }),
+          // Empty stores sorus-form/required, never 0; "abc" stores sorus-form/number.
+          quantity: Form.field(Form.NumberInput, { initial: "1" }),
         },
-        () => ({
-          sku: { initial: "" },
-          quantity: { initial: "1" },
-        }),
-      ),
+      }),
       {
         key: (line) => line.sku,
         schema: (array) => array.check(Schema.isMinLength(1, { issue: "empty_cart" })),
       },
     ),
   },
-}) {
-  readonly state = Form.state(this, {
-    shipping: {},
-    lines: { initial: [] },
-  });
-}
+}) {}
 
 const checkout = Checkout.make(realm);
 checkout.fields.lines.add({ sku: "pen", quantity: "2" });
 ```
 
-A field's `initial` is an input, written once, in `make`, as the baseline,
-so the form starts not dirty. It is an input, not a decoded value, so it
-keeps the text an application shows (a price at its scale, `"67000.00"`);
-`this.fields.<name>.encode(value)` gives a decoded value's input. A saved
-record is read once in the body, with `Source.peek` or one
-`Realm.untracked` member above `state`, so a dependency changing later
-never moves the baseline under the user: a refetch is a `reset`. A field
-whose default follows other state takes `$initial` instead: its baseline,
-and its value while the user has not changed it, follow that computed value
-in the update that changes what it reads.
+A field's start is an input, written once, in `make`, as the baseline, so
+the form starts not dirty. `make` writes every start before the class body
+runs, so a member of the body reads every part's value from its first line.
+It is an input, not a decoded value, so it keeps the text an application
+shows (a price at its scale, `"67000.00"`); a decoded value's input is
+`Schema.encodeSync(schema)(value)`, with the field's schema. A
+saved record is given to `make` once, so a dependency changing later never
+moves the baseline under the user: a refetch is a `reset`. A start computed
+once from the dependencies is written in a static method that calls `make`,
+`static for(realm, saved) { return this.make(realm, { name: saved.name },
+{ saved }); }`, since `make` takes the start before the body exists. A
+field whose start follows other state takes `$initial` in its rules
+instead: its baseline, and its value while the user has not changed it,
+follow that computed value in the update that changes what it reads, and
+`make` takes no start for it.
 
 `encode` gives the input that decodes to a value the application already
 has, through each part's schema. `encode` leaves out a field whose entry
@@ -253,9 +257,9 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   narrows `issue.params`. Unregistered, a code is any string. One
   registration holds per TypeScript program, so a library of components
   on the kit cannot register codes of its own. A code in an array that a
-  `Computed.make` answers inside `Form.state` is written `"taken" as
+  `Computed.make` answers inside `Form.rules` is written `"taken" as
   const`: TypeScript widens it to `string` there, because it types the
-  inner call before the form's state type is fixed.
+  inner call before the form's rules type is fixed.
 - A code with params gets them from an Effect check or from an entry's
   `$issues` that answers `{ code, params }`. An `issue` annotation on a custom
   `makeFilter` compiles and stores `params: {}`, since a custom filter has
@@ -320,19 +324,40 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   answers: a view that gates on validity reads `$isBusy` too, as `submit`
   waits for it. A run that fails, dies, or ends interrupted by itself
   stores `sorus-form/unknown` and goes to the realm's `onError`, so submit
-  stops. Made for a field its state already stated, placed under another
+  stops. Made for a field whose rules already ran, placed under another
   field, or never placed, it throws `sorus-form/check-effect-unplaced`.
 - A group reads its own dependencies: `Form.group({ dependencies:
   Form.dependencies<{ catalog: Catalog }>(), fields }, (group) => ({ ...
-  }))` types `group.dependencies` in its state function, and a form that
+  }))` types `group.dependencies` in its rules function, and a form that
   nests it must give a `catalog`, or the form does not compile. A group
   with no `dependencies` reads none and fits any form.
-- A part is stated when `Form.state` runs, in the class body. Before that
-  its `$value` reads `undefined`, and a kit member (`$issues`, `$output`,
-  `$isIncluded`, `$isDisabled`) throws `sorus-form/state-missing`, so a
-  member of the body that reads a part when it is made comes after
-  `state`. A computed value read later, as every entry's is, needs no
-  order.
+- Every start is written in `make`, before the class body runs, so a
+  member of the body reads any part's `$value` and a list's `$items` from
+  its first line. Rules are written when `Form.rules` runs, in the body:
+  before that a kit member that reads them (`$issues`, `$output`,
+  `$isIncluded`, `$isDisabled`) throws `sorus-form/rules-missing`, so a
+  member that reads one when it is made comes after `rules`. A computed
+  value read later, as every rule is, needs no order.
+- `make` is the only way to make a form. `new` does not compile, and an
+  untyped caller's `new` throws `sorus-form/made-by-new`. A start for a
+  part the form does not declare throws `sorus-form/start-unknown-part`; a
+  field left with no start throws `sorus-form/start-missing`; a start for a
+  field whose rules give `$initial` throws `sorus-form/start-twice`. Each
+  fails to compile first.
+- Rules are written once, by `Form.rules(this, { ... })` in a class body:
+  a second call throws `sorus-form/rules-twice`, a call given anything but
+  the form throws `sorus-form/rules-outside`, an entry for a part the form
+  does not declare throws `sorus-form/rule-unknown-part`, and `initial` in
+  an entry throws `sorus-form/initial-in-rules`, since a start is declared
+  or given to `make`. A check that answers a boolean, an unknown part,
+  `$isIncluded` on a part that is not optional, and `initial` each fail to
+  compile at the rule. An optional part with no `$isIncluded` throws
+  `sorus-form/rules-incomplete`, at `Form.rules`, or at `make` for a form
+  with no `rules` member, which does not compile.
+- A submit is a method of the class that answers an Effect, `send() {
+  return this.submit((order) => api.place(order)); }`, never a rule: the
+  rules hold what a part reads from state, and a submit is something the
+  form does.
 - An effectful schema runs only while its part's decoded value is observed,
   after `debounce`, and a newer input interrupts the run for an older one.
   The debounce applies to a run that suspends: an effect that answers
@@ -398,7 +423,10 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   schema keeps its side effects behind the point where it suspends. Calling it twice does nothing more, and
   `Form.status(form)` answers `"open"` or `"disposed"`. Disposing the realm
   disposes its forms: a submit's `run` ends interrupted.
-- A list item has no entry of its own: its group's state function states
+- A list item has no entry of its own: a group item's rules function rules
   its parts, and a part inside it may be optional with `$isIncluded`. A
-  list of fields takes each new item's input: `add(input)` and
-  `insert(index, input)`.
+  group item whose parts need no rules has no function. `add(start)` and
+  `insert(index, start)` take the new item's start: required for a field
+  with no `initial`, and for a group item a field of which has no
+  `initial` and no `$initial`; otherwise optional, with each field starting
+  where it is declared.

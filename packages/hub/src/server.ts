@@ -58,7 +58,8 @@ export const urlsOf = (port: number): Started => ({
   readUrl: `http://127.0.0.1:${port}/read`,
 });
 
-const defaultRingSize = 10_000;
+/** How many records each runtime's log keeps unless the hub is told another number. */
+export const defaultRingSize = 10_000;
 const defaultAnswerTimeout: Duration.Input = "5 seconds";
 const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -98,7 +99,7 @@ const failureStatus: Record<string, number> = {
   AnswerTimedOut: 504,
 };
 
-const Instance = Schema.FiniteFromString.check(Schema.isInt());
+const WholeNumber = Schema.FiniteFromString.check(Schema.isInt());
 
 // A read route: refuses a request with an `Origin`, decodes the query, and answers the read's
 // value as JSON, or its failure with a status and the failure's `_tag` and `message`.
@@ -176,20 +177,20 @@ const readRoutes = (reads: HubReads) =>
     readRoute("/state", Schema.Struct({ runtime: Schema.String }), reads.readState),
     readRoute(
       "/node",
-      Schema.Struct({ runtime: Schema.String, instance: Instance }),
+      Schema.Struct({ runtime: Schema.String, node: Schema.String, keyText: Schema.String }),
       reads.readNode
     ),
     readRoute(
       "/events",
       Schema.Struct({
         runtime: Schema.String,
-        limit: Schema.optionalKey(Instance.check(Schema.isGreaterThanOrEqualTo(0))),
+        limit: Schema.optionalKey(WholeNumber.check(Schema.isGreaterThanOrEqualTo(0))),
         afterIndex: Schema.optionalKey(Schema.FiniteFromString),
         tag: Schema.optionalKey(Schema.String),
         node: Schema.optionalKey(Schema.String),
-        instance: Schema.optionalKey(Instance),
-        incarnation: Schema.optionalKey(Instance),
-        job: Schema.optionalKey(Instance),
+        keyText: Schema.optionalKey(Schema.String),
+        incarnation: Schema.optionalKey(WholeNumber),
+        job: Schema.optionalKey(WholeNumber),
       }),
       reads.readEvents
     ),
@@ -200,11 +201,11 @@ const readRoutes = (reads: HubReads) =>
         kind: Schema.optionalKey(LogKind),
         text: Schema.optionalKey(Schema.String),
         node: Schema.optionalKey(Schema.String),
-        instance: Schema.optionalKey(Instance),
+        incarnation: Schema.optionalKey(WholeNumber),
         code: Schema.optionalKey(Schema.String),
         level: Schema.optionalKey(Schema.String),
-        afterIndex: Schema.optionalKey(Instance),
-        limit: Schema.optionalKey(Instance.check(Schema.isGreaterThanOrEqualTo(0))),
+        afterIndex: Schema.optionalKey(WholeNumber),
+        limit: Schema.optionalKey(WholeNumber.check(Schema.isGreaterThanOrEqualTo(0))),
       }),
       reads.searchLog
     )

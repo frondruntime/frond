@@ -65,17 +65,20 @@
 // take a handle of a second class under a model class's name, which throws its `TypeError` and
 // changes nothing. A failure names its seed, so it replays.
 import { describe, expect, test } from "bun:test";
-import { Box, Realm } from "@frondruntime/sorus-effect";
+import { Box, Realm, Source } from "@frondruntime/sorus-effect";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, type Scope, Stream, Tracer } from "effect";
+import { TestClock } from "effect/testing";
 import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
-import type { Definition } from "../../src/node";
+import { type Definition, refreshName } from "../../src/node";
 import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
 import { makeRuntime } from "../../src/runtime/runtime";
+import { Testing } from "../../src/testing";
 import { replacing } from "../../src/testing/testing";
 import { random } from "../randomTestFixtures";
+import { host, open, release, run, turns } from "./runtimeTestFixtures";
 
 const classCount = 3;
 /** How many keys each class is taken under; an instance is one class at one shard. */
@@ -192,7 +195,7 @@ const eventFaults = (events: ReadonlyArray<Frond.RuntimeEvent>): ReadonlyArray<s
     if (event._tag === "WorkflowStarted" || event._tag === "WorkflowEnded") {
       key = `workflow ${event.run}`;
     } else {
-      const at = `${event.instance}`;
+      const at = `${event.node} ${event.keyText}`;
       switch (event._tag) {
         case "AcquireStarted":
           acquired.set(`${at} ${event.incarnation}`, 0);
@@ -266,7 +269,6 @@ const spanOf = (runtimeId: string, event: Frond.RuntimeEvent): string | undefine
   const at = {
     "frond.runtime.id": runtimeId,
     "frond.node": event.node,
-    "frond.instance": event.instance,
     "frond.incarnation": event.incarnation,
   };
   switch (event._tag) {
@@ -298,16 +300,16 @@ const workOf = (event: Frond.RuntimeEvent): string | undefined => {
   switch (event._tag) {
     case "AcquireStarted":
     case "AcquireEnded":
-      return `acquire ${event.instance} ${event.job}`;
+      return `acquire ${event.node} ${event.keyText} ${event.job}`;
     case "CallStarted":
     case "CallEnded":
-      return `call ${event.instance} ${event.job}`;
+      return `call ${event.node} ${event.keyText} ${event.job}`;
     case "CloseStarted":
     case "CloseEnded":
-      return `close ${event.instance} ${event.job}`;
+      return `close ${event.node} ${event.keyText} ${event.job}`;
     case "LiveStarted":
     case "LiveEnded":
-      return `live ${event.instance} ${event.incarnation} ${event.run}`;
+      return `live ${event.node} ${event.keyText} ${event.incarnation} ${event.run}`;
     case "WorkflowStarted":
     case "WorkflowEnded":
       return `workflow ${event.run}`;
@@ -384,7 +386,6 @@ const spanFaults = (
 const attributeOrder = [
   "frond.runtime.id",
   "frond.node",
-  "frond.instance",
   "frond.incarnation",
   "frond.job",
   "frond.call",
@@ -656,6 +657,9 @@ const runModel = async (seed: number): Promise<void> => {
   // Each defect an operation body's cleanup died with under an interrupt, so each reaches the
   // reporter once.
   const callDefects: Array<string> = [];
+  // Those of a body that interrupted itself, which its callers are answered with: logged only when
+  // every caller left before its settle, which the model does not track.
+  const selfInterruptedDefects: Array<string> = [];
   let cleanups = 0;
   const finalizerDefects: Array<string> = [];
   const acquireOf = (
@@ -833,8 +837,8 @@ const runModel = async (seed: number): Promise<void> => {
             for (let turn = cleanupTurns; turn > 0; turn -= 1) {
               yield* Effect.yieldNow;
             }
-            // A body that interrupted itself does not hold: a caller leaving while it held would
-            // leave its cleanup's defect logged, which the model does not track.
+            // A body that interrupted itself does not hold, so few callers leave before its settle;
+            // its cleanup's defect is logged when every caller did.
             if (cleanupHolds && !selfInterrupted && !stopBegun) {
               const gate = Deferred.makeUnsafe<void>();
               cleanupGates.push(gate);
@@ -847,9 +851,9 @@ const runModel = async (seed: number): Promise<void> => {
             if (cleanupDies) {
               cleanups += 1;
               bodiesDied += 1;
-              if (!selfInterrupted) {
-                callDefects.push(`call cleanup defect ${cleanups}`);
-              }
+              (selfInterrupted ? selfInterruptedDefects : callDefects).push(
+                `call cleanup defect ${cleanups}`
+              );
               return yield* Effect.die(`call cleanup defect ${cleanups}`);
             }
           })
@@ -1248,7 +1252,7 @@ const runModel = async (seed: number): Promise<void> => {
   let throwing = false;
   const stops: Array<() => void> = [];
   // The handle each instance gave the last time it was taken, and every handle it ever gave: the
-  // model holds each one, so its key must answer the same handle every time, across destroys.
+  // model holds each one, so its key must answer the same handle every time, across rests.
   const handles = new Map<number, Handle>();
   const given = new Map<number, Array<Handle>>();
   // Takes an instance's handle, as a consumer does, at any point in the run, under a fresh key
@@ -1326,9 +1330,9 @@ const runModel = async (seed: number): Promise<void> => {
           if (changed === writtenLater) {
             failures.push(new Error(`instance ${instance} took params written after its call`));
           }
-          // A destroy takes the key back to its first params, page 0, with no refresh. A handle
-          // that reads Idle once its instance is destroyed meets the key's next instance as that
-          // instance stands when it is made, so a change out of Idle says nothing.
+          // A rest takes the key back to its first params, page 0, with no refresh. A handle that
+          // reads Idle once its instance comes to rest meets the key's next incarnation as it
+          // stands when it is acquired, so a change out of Idle says nothing.
           if (
             changed !== page &&
             changed !== 0 &&
@@ -1522,18 +1526,15 @@ const runModel = async (seed: number): Promise<void> => {
     const faults: Array<string> = [];
     const inspected = runtime.inspect();
     const at = new Map<number, Frond.Inspected>();
-    // Entries come in the order they were made, so their ordinals rise, each above every ordinal
-    // a destroyed instance took before it: an ordinal is never reused.
-    let previous = 0;
+    // A key has one instance, so no two entries name the same one.
     // A folder on the cycle is no model class: its reads are checked once the run ends.
     inspected
       .filter((entry) => entry.node !== "Loop")
       .forEach((entry) => {
         const instance = instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard);
-        if (entry.instance <= previous || at.has(instance)) {
-          faults.push(`entry ${entry.instance} after ${previous} names instance ${instance}`);
+        if (at.has(instance)) {
+          faults.push(`two entries name instance ${instance}`);
         }
-        previous = entry.instance;
         at.set(instance, entry);
         madeFor.add(instance);
       });
@@ -1597,7 +1598,7 @@ const runModel = async (seed: number): Promise<void> => {
             : entry?.state === "Defect"
               ? entry.defect
               : undefined;
-      // A key whose instance was destroyed, or not made yet, has no entry: its handle reads the
+      // A key whose instance is at rest, or not read yet, has no entry: its handle reads the
       // empty state and its key's first params, and making none.
       if (entry === undefined) {
         if (
@@ -1630,19 +1631,23 @@ const runModel = async (seed: number): Promise<void> => {
           ([earlier, offset]) =>
             dependency === instanceOf(earlier, { shard: (shard + offset) % shardCount })
         );
-      for (const ordinal of entry.dependencies) {
-        const dependency = inspected.find((each) => each.instance === ordinal);
+      for (const address of entry.dependencies) {
+        const dependency = inspected.find(
+          (each) => each.node === address.node && each.keyText === address.keyText
+        );
         if (
           dependency === undefined ||
           !declares(
             instanceOf(Number(dependency.node.slice("Node".length)), dependency.key as Shard)
           )
         ) {
-          faults.push(`instance ${instance} linked to entry ${ordinal}, which it does not declare`);
+          faults.push(
+            `instance ${instance} linked to ${address.node} ${address.keyText}, which it does not declare`
+          );
         }
       }
       // Made by its handle, or by the acquire of a dependent made at some point in the run, which
-      // may since have been destroyed.
+      // may since have come to rest.
       const made =
         handles.has(instance) ||
         [...madeFor].some((dependent) => {
@@ -1720,7 +1725,7 @@ const runModel = async (seed: number): Promise<void> => {
     const index = Math.floor(next() * classCount);
     const shard = Math.floor(next() * shardCount);
     const instance = handleOf(index, shard);
-    // Some reads go through a handle the key gave before its instance was destroyed, which must
+    // Some reads go through a handle the key gave before its instance came to rest, which must
     // reach the key's instance all the same.
     const earlier = given.get(index * shardCount + shard) ?? [];
     const reading =
@@ -1920,10 +1925,11 @@ const runModel = async (seed: number): Promise<void> => {
       }
     }
     // Some steps, once none of the model's work is waiting, read this step's instance, leave the
-    // read, and evict the instance: the evict destroys it once it is `Idle` with nothing waiting,
-    // whether the read left it `Idle` or its acquire ended first. Half of those whose instance is
-    // not `Idle` evict first, so the read acquires the evicted instance again and leaves that
-    // acquire: it is destroyed too.
+    // read, and evict the instance: the evict brings it to rest, where `inspect` no longer lists
+    // it, whether the read left it `Idle` or its acquire ended first. Half of those whose instance
+    // is not `Idle` evict first. A read that arrives while a close runs, that evict's or an earlier
+    // one, asks for an acquire that is the node's: it runs after the close though the read left, so
+    // only then is the instance evicted once more.
     const quiet =
       [...readers, ...callers, ...workflowCallers].every(
         (each) => each.fiber.pollUnsafe() !== undefined
@@ -1932,12 +1938,22 @@ const runModel = async (seed: number): Promise<void> => {
       // A body still running, one every caller left included, keeps its instance until it ends.
       bodies.every((count) => count === 0);
     if (!stopBegun && quiet && nextAbandon() < 0.15) {
-      // Its acquire may make its dependencies before the evict destroys it.
+      // Its acquire may make its dependencies before the evict ends it.
       madeFor.add(index * shardCount + shard);
+      const listed = () =>
+        runtime
+          .inspect()
+          .find(
+            (entry) =>
+              entry.node !== "Loop" &&
+              instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard) ===
+                index * shardCount + shard
+          );
+      const before = listed()?.state;
       const evictFirst =
         nextAbandon() < 0.5 &&
         Realm.untracked(realm, (read) => read(instance.state)._tag) !== "Idle";
-      // Issued in one step, so the read is issued before its evicted instance can be destroyed.
+      // Issued in one step, so the read is issued before its evicted instance can come to rest.
       const evicting = evictFirst ? Effect.runFork(instance.evict) : undefined;
       const left = Effect.runFork(instance.read);
       for (let turns = Math.floor(nextAbandon() * 3); turns > 0; turns -= 1) {
@@ -1945,25 +1961,28 @@ const runModel = async (seed: number): Promise<void> => {
       }
       await Effect.runPromise(Fiber.interrupt(left));
       await Effect.runPromise(evicting === undefined ? instance.evict : Fiber.join(evicting));
-      for (let turns = 0; turns < 5; turns += 1) {
-        await turn();
+      const rests = async () => {
+        for (let turns = 0; turns < 30 && listed() !== undefined; turns += 1) {
+          await turn();
+        }
+      };
+      await rests();
+      // An instance at rest is not listed, so one listed as `Idle` or as failed has a close running
+      // or may have.
+      if (evictFirst || before === "Idle" || before === "Failed" || before === "Defect") {
+        await Effect.runPromise(instance.evict);
+        await rests();
       }
-      const kept = runtime
-        .inspect()
-        .find(
-          (entry) =>
-            entry.state === "Idle" &&
-            entry.node !== "Loop" &&
-            instanceOf(Number(entry.node.slice("Node".length)), entry.key as Shard) ===
-              index * shardCount + shard
-        );
+      const kept = listed();
       if (kept !== undefined) {
-        failures.push(new Error(`instance ${kept.instance} stayed Idle after its evict`));
+        failures.push(
+          new Error(`${kept.node} ${kept.keyText} is ${kept.state}, not at rest, after its evict`)
+        );
       }
     }
     // Some steps evict this step's instance and issue two `ordered` calls: one at once, and one
     // from a watcher of its state, which runs in the commit of the next job that changes it, the
-    // evict's own included, which may destroy the instance. Each call takes its number as it is
+    // evict's own included, which may bring the instance to rest. Each call takes its number as it is
     // issued, and the second must not overtake the first. In half of them a refresh to a page of
     // the step's own follows the first call, which must not run with that page.
     if (!stopBegun && nextOrdered() < 0.1) {
@@ -2306,8 +2325,24 @@ const runModel = async (seed: number): Promise<void> => {
   });
   // A body that died is logged only when its settle answers no caller, which the model does not
   // track, so it is logged at most once for each body that died of its own defect.
-  const reported = failures.filter((error) => !isWatchDefect(error) && error !== "body defect");
-  const bodiesLogged = failures.length - reported.length - failures.filter(isWatchDefect).length;
+  const unheard = failures.filter((error) => selfInterruptedDefects.some((each) => each === error));
+  expect({ seed, unheard: new Set(unheard).size }).toEqual({ seed, unheard: unheard.length });
+  const reported = failures.filter(
+    (error) =>
+      !isWatchDefect(error) &&
+      error !== "body defect" &&
+      error !== "acquire defect" &&
+      !unheard.includes(error)
+  );
+  const bodiesLogged = failures.filter((error) => error === "body defect").length;
+  // An acquire that died is logged when its settle answers no reader, such as one whose readers
+  // all left or one an evict made stale, which the model does not track either, so at most once
+  // for each acquire that died.
+  const acquiresLogged = failures.filter((error) => error === "acquire defect").length;
+  expect({ seed, acquiresLogged: acquiresLogged <= acquiresDied }).toEqual({
+    seed,
+    acquiresLogged: true,
+  });
   expect({ seed, failures: [...reported].sort() }).toEqual({
     seed,
     failures: [...liveDefects, ...finalizerDefects, ...callDefects].sort(),
@@ -2326,3 +2361,984 @@ describe("the glue model", () => {
     test(`seed ${seed}`, () => runModel(seed));
   }
 });
+
+// A second seeded model, of who owns a node's work, on one keyed node with its own runner, so the
+// glue model's seeds above keep every choice they made. The node `Ledger` holds a page, under
+// params and manual validity, at two shards. Every body waits on a gate the model opens: its
+// acquire, which the model lets succeed or fail, and whose cleanup after a failure waits on a
+// second gate, so a failed attempt's close runs until the model ends it; its refresh, which takes
+// the page from its params; and its `save` operation, under `join`, which stages its token through
+// `ctx.update`. Each step, from the seed: a read, a read's leave, a save, a second caller joining a
+// running save, a save caller's leave, a refresh with a page, a refresh caller's leave, a mark
+// stale followed by a read, an evict, a retry of a failed node, a body let finish, alone or with every caller of a
+// save leaving in that same turn, a save queued behind a running body whose caller leaves in the
+// turn that body is let finish, a failed attempt's close let end, or the turns. Then every gate
+// opens and the runtime stops. Each run checks, each check under its own name:
+// - lastCallerLeaves: a save whose every caller had left when its body was let finish lands nothing.
+// - lateLeave: a save whose every caller leaves in the turn its body is let finish lands nothing.
+// - queuedLeaves: a queued save whose callers leave in the turn the body ahead of it is let
+//   finish never starts its body.
+// - loadsFinish: no acquire body is interrupted, though every reader of the loading node left, a
+//   save's caller waiting on the load included, unless an evict or the stop came while it ran.
+// - refreshLands: no refresh body a caller called is interrupted, though every caller left, unless
+//   an evict or the stop came while it ran.
+// - staleBurst: simultaneous reads of a stale value post at most one refresh job.
+// - staleRefreshLands: no refresh body that a read of a stale value started, with no caller, is
+//   interrupted, unless an evict or the stop came while it ran.
+// - evictRests: once an evicted node came to rest `Idle`, its next acquire runs with the key's
+//   first params, whatever params it held before.
+// - retryDuringClose: a retry issued while a failed attempt's close runs makes the node acquire
+//   once that close ends, with no read after it.
+// A failure names its seed and its check, so it replays.
+const lifecycleSeeds = 150;
+/** Lets the forked fibers and the scheduler's jobs run for a while. */
+const lifecycleTurns = Effect.gen(function* () {
+  for (let turn = 0; turn < 20; turn += 1) {
+    yield* Effect.yieldNow;
+  }
+});
+const lifecycleSteps = 40;
+type LifecycleCheck =
+  | "lastCallerLeaves"
+  | "lateLeave"
+  | "queuedLeaves"
+  | "loadsFinish"
+  | "refreshLands"
+  | "staleBurst"
+  | "staleRefreshLands"
+  | "evictRests"
+  | "retryDuringClose";
+/** What the seeds reached, counted where it happens, so each check is shown to have been tried. */
+const lifecycleReached: Record<LifecycleCheck, number> = {
+  lastCallerLeaves: 0,
+  lateLeave: 0,
+  queuedLeaves: 0,
+  loadsFinish: 0,
+  refreshLands: 0,
+  staleBurst: 0,
+  staleRefreshLands: 0,
+  evictRests: 0,
+  retryDuringClose: 0,
+};
+type LifecycleStep =
+  | "read"
+  | "leaveRead"
+  | "save"
+  | "join"
+  | "leaveSave"
+  | "refresh"
+  | "leaveRefresh"
+  | "stale"
+  | "evict"
+  | "retry"
+  | "finish"
+  | "finishLeaving"
+  | "finishQueuedLeaving"
+  | "endClose"
+  | "turns";
+const lifecycleWeights: Record<LifecycleStep, number> = {
+  read: 3,
+  leaveRead: 2,
+  save: 2,
+  join: 1,
+  leaveSave: 1,
+  refresh: 2,
+  leaveRefresh: 1,
+  stale: 1,
+  evict: 1,
+  retry: 2,
+  finish: 4,
+  finishLeaving: 1,
+  finishQueuedLeaving: 1,
+  endClose: 1,
+  turns: 2,
+};
+const lifecycleSteppers = Object.keys(lifecycleWeights) as ReadonlyArray<LifecycleStep>;
+const lifecycleTotal = lifecycleSteppers.reduce((sum, step) => sum + lifecycleWeights[step], 0);
+
+/** A body that started, and the gate it waits on. */
+interface LifecycleBody {
+  readonly kind: "acquire" | "refresh" | "save";
+  readonly shard: number;
+  readonly gate: Deferred.Deferred<void>;
+  /** The evicts of its shard counted as it started, so an evict since is seen. */
+  readonly evictsAtStart: number;
+  /** For a refresh: whether a caller of `refresh` was waiting as it started. */
+  readonly called: boolean;
+  /** For a save: its token. */
+  readonly token: number;
+  opened: boolean;
+  /** For an acquire: whether it fails once its gate opens. */
+  fails: boolean;
+  interrupted: boolean;
+  /** Whether the stop had begun when it was interrupted. */
+  interruptedInStop: boolean;
+}
+
+/** A failed acquire's close, held until the model ends it. */
+interface LifecycleClose {
+  readonly shard: number;
+  readonly gate: Deferred.Deferred<void>;
+  opened: boolean;
+}
+
+/** A save's caller, with the token it called with. */
+interface SaveCaller {
+  readonly token: number;
+  readonly shard: number;
+  readonly fiber: Fiber.Fiber<Exit.Exit<void, unknown>>;
+}
+
+const runLifecycle = (
+  seed: number
+): Promise<ReadonlyArray<{ readonly check: LifecycleCheck; readonly detail: string }>> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const next = random(1_900_000 + seed);
+      const faults: Array<{ check: LifecycleCheck; detail: string }> = [];
+      const fault = (check: LifecycleCheck, detail: string): void => {
+        faults.push({ check, detail: `seed ${seed}: ${check}: ${detail}` });
+      };
+      const failures: Array<unknown> = [];
+      const realm = Realm.make();
+      const jobs = yield* makeScheduler((error) => failures.push(error));
+      let refreshPosts = 0;
+      const scheduler: typeof jobs = {
+        ...jobs,
+        post(label, job, done) {
+          if (label === refreshName) refreshPosts += 1;
+          jobs.post(label, job, done);
+        },
+      };
+      const runtime = yield* makeRuntime({ closeTimeout: "unbounded", realm, scheduler });
+      const shards = [0, 1] as const;
+      const landed = shards.map(() => Box.make<ReadonlyArray<number>>(realm, []));
+      const bodies: Array<LifecycleBody> = [];
+      const closes: Array<LifecycleClose> = [];
+      const evicts = shards.map(() => 0);
+      const acquires = shards.map(() => 0);
+      const reads = shards.map(() => 0);
+      let stopBegun = false;
+      // The shards whose evict has not yet been seen to come to rest, and those that came to rest
+      // with params other than the key's first, until their next acquire.
+      const evicting = new Set<number>();
+      const rested = new Set<number>();
+      const paramsAtEvict = shards.map(() => 0);
+      // A retry issued while a failed attempt's close ran: the acquires counted then, and the
+      // reads, so a read since makes the check moot.
+      const retries = new Map<number, { readonly acquires: number; readonly reads: number }>();
+      const refreshers = shards.map((): Array<Fiber.Fiber<unknown>> => []);
+      // Whether a caller called `refresh` on the shard since its last refresh body started, so a
+      // body is told apart from one a read of a stale value started.
+      const refreshCalled = shards.map(() => false);
+      const saveCallers: Array<SaveCaller> = [];
+      const readers = shards.map((): Array<Fiber.Fiber<unknown>> => []);
+      // The saves let finish with every caller gone, and with every caller leaving in that turn.
+      const leftBefore = new Set<number>();
+      const leftLate = new Set<number>();
+      // The queued saves whose callers left as the body ahead of them was let finish.
+      const leftQueued = new Set<number>();
+
+      /** Waits on a body's gate, noting an interrupt. */
+      const waitOn = (body: LifecycleBody) =>
+        Effect.onInterrupt(Deferred.await(body.gate), () =>
+          Effect.sync(() => {
+            body.interrupted = true;
+            body.interruptedInStop = stopBegun;
+          })
+        );
+      const startBody = (kind: LifecycleBody["kind"], shard: number, token = 0): LifecycleBody => {
+        const body: LifecycleBody = {
+          kind,
+          shard,
+          gate: Deferred.makeUnsafe<void>(),
+          evictsAtStart: evicts[shard] ?? 0,
+          called: kind === "refresh" && (refreshCalled[shard] ?? false),
+          token,
+          opened: false,
+          fails: false,
+          interrupted: false,
+          interruptedInStop: false,
+        };
+        if (kind === "refresh") {
+          refreshCalled[shard] = false;
+        }
+        if (kind === "refresh" && !body.called) {
+          lifecycleReached.staleRefreshLands += 1;
+        }
+        bodies.push(body);
+        return body;
+      };
+
+      class Ledger extends Frond.Node(
+        {
+          name: "Ledger",
+          key: Frond.Key.structure<{ readonly shard: number }>(),
+          result: Frond.Result.type<{ page: number }>(),
+          params: Frond.Params((): Page => ({ page: 0 })),
+          resultValidity: { policy: "manual" },
+        },
+        {
+          acquire: Frond.Acquire(
+            function* (ctx) {
+              const shard = ctx.key.shard;
+              acquires[shard] = (acquires[shard] ?? 0) + 1;
+              if (rested.has(shard)) {
+                rested.delete(shard);
+                lifecycleReached.evictRests += 1;
+                if (ctx.params.page !== 0) {
+                  fault(
+                    "evictRests",
+                    `shard ${shard} came to rest after an evict at page ${paramsAtEvict[shard]}, and acquired again at page ${ctx.params.page}`
+                  );
+                }
+              }
+              const body = startBody("acquire", shard);
+              const close: LifecycleClose = {
+                shard,
+                gate: Deferred.makeUnsafe<void>(),
+                opened: false,
+              };
+              // After a failure the close waits until the model ends it; otherwise it is quick.
+              yield* Effect.addFinalizer(() => Deferred.await(close.gate));
+              yield* Effect.onExit(waitOn(body), () =>
+                Effect.sync(() => {
+                  if (body.fails && body.opened) {
+                    closes.push(close);
+                  } else {
+                    Deferred.doneUnsafe(close.gate, Exit.void);
+                  }
+                })
+              );
+              if (body.fails) {
+                return yield* Effect.fail("unavailable" as const);
+              }
+              return { page: ctx.params.page };
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            save: Frond.Operation(
+              function* (ctx, token: number) {
+                const shard = ctx.key.shard;
+                const box = landed[shard] as Box<ReadonlyArray<number>>;
+                ctx.update((read, write) => {
+                  write(box, [...read(box), token]);
+                });
+                yield* waitOn(startBody("save", shard, token));
+              },
+              { admission: "join", timeout: "unbounded" }
+            ),
+          },
+          refresh: Frond.Refresh(
+            function* (ctx) {
+              const page = ctx.params.page;
+              yield* waitOn(startBody("refresh", ctx.key.shard));
+              ctx.result.page = page;
+            },
+            { timeout: "unbounded" }
+          ),
+        }
+      ) {}
+      const handles = shards.map((shard) => runtime.handle(Ledger, { shard }));
+      const handleOf = (shard: number) => handles[shard] ?? (handles[0] as (typeof handles)[0]);
+      const stateOf = (shard: number) =>
+        Realm.untracked(realm, (read) => read(handleOf(shard).state))._tag;
+      const pageOf = (shard: number) =>
+        Realm.untracked(realm, (read) => read(handleOf(shard).params)).page;
+      const pending = <F extends { readonly pollUnsafe: () => unknown }>(
+        fibers: ReadonlyArray<F>
+      ) => fibers.filter((fiber) => fiber.pollUnsafe() === undefined);
+      const pickOne = <T>(items: ReadonlyArray<T>): T | undefined =>
+        items[Math.floor(next() * items.length)];
+      const fork = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.forkChild(Effect.exit(effect), { startImmediately: true });
+      const runningSaves = () =>
+        bodies.filter((body) => body.kind === "save" && !body.opened && !body.interrupted);
+      const callersOf = (token: number) => saveCallers.filter((caller) => caller.token === token);
+      const running = (kind: LifecycleBody["kind"], shard: number) =>
+        bodies.some(
+          (body) => body.kind === kind && body.shard === shard && !body.opened && !body.interrupted
+        );
+
+      /** Checks what a quiet point shows: a rest after an evict, and a retry's acquire. */
+      const atQuiet = (): void => {
+        // A refresh whose callers all left before its body started, and that nothing runs ahead of,
+        // started no body, so the shard may be refreshed again.
+        for (const shard of shards) {
+          const idleLane = !bodies.some(
+            (body) => body.shard === shard && !body.opened && !body.interrupted
+          );
+          if (idleLane && pending(refreshers[shard] ?? []).length === 0) {
+            refreshCalled[shard] = false;
+          }
+        }
+        for (const shard of evicting) {
+          if (stateOf(shard) === "Idle") {
+            evicting.delete(shard);
+            if (paramsAtEvict[shard] !== 0) {
+              rested.add(shard);
+            }
+          }
+        }
+        for (const [shard, retry] of retries) {
+          if (closes.some((close) => close.shard === shard && !close.opened)) {
+            continue;
+          }
+          retries.delete(shard);
+          if ((reads[shard] ?? 0) !== retry.reads) {
+            continue;
+          }
+          lifecycleReached.retryDuringClose += 1;
+          if ((acquires[shard] ?? 0) === retry.acquires) {
+            fault(
+              "retryDuringClose",
+              `shard ${shard} was retried while its failed attempt closed, and did not acquire once the close ended; it is ${stateOf(shard)}`
+            );
+          }
+        }
+      };
+      /** Opens a body's gate; an acquire fails three times in ten. */
+      const finish = (body: LifecycleBody): void => {
+        body.opened = true;
+        body.fails = body.kind === "acquire" && next() < 0.3;
+        Deferred.doneUnsafe(body.gate, Exit.void);
+      };
+
+      const pick = (): LifecycleStep => {
+        let roll = next() * lifecycleTotal;
+        for (const step of lifecycleSteppers) {
+          roll -= lifecycleWeights[step];
+          if (roll < 0) {
+            return step;
+          }
+        }
+        return "turns";
+      };
+      let token = 0;
+      for (let count = 0; count < lifecycleSteps; count += 1) {
+        const shard = next() < 0.5 ? 0 : 1;
+        switch (pick()) {
+          case "read":
+            reads[shard] = (reads[shard] ?? 0) + 1;
+            readers[shard]?.push(yield* fork(handleOf(shard).read));
+            break;
+          case "leaveRead": {
+            const waiting = pending(readers[shard] ?? []);
+            pickOne(waiting)?.interruptUnsafe();
+            if (waiting.length === 1 && running("acquire", shard)) {
+              lifecycleReached.loadsFinish += 1;
+            }
+            break;
+          }
+          case "save": {
+            if (runningSaves().some((body) => body.shard === shard)) {
+              break;
+            }
+            token += 1;
+            const fiber = yield* fork(handleOf(shard).operations.save(token));
+            saveCallers.push({ token, shard, fiber });
+            break;
+          }
+          case "join": {
+            const running = pickOne(runningSaves());
+            if (running !== undefined) {
+              const fiber = yield* fork(handleOf(running.shard).operations.save(running.token));
+              saveCallers.push({ token: running.token, shard: running.shard, fiber });
+            }
+            break;
+          }
+          case "leaveSave": {
+            const caller = pickOne(
+              saveCallers.filter((each) => each.fiber.pollUnsafe() === undefined)
+            );
+            if (caller === undefined) {
+              break;
+            }
+            caller.fiber.interruptUnsafe();
+            const body = runningSaves().find((each) => each.token === caller.token);
+            const waiting = pending(callersOf(caller.token).map((each) => each.fiber));
+            if (body !== undefined && waiting.length === 0) {
+              lifecycleReached.lastCallerLeaves += 1;
+              leftBefore.add(caller.token);
+            }
+            break;
+          }
+          case "refresh": {
+            const own = refreshers[shard] ?? [];
+            if (
+              !(refreshCalled[shard] ?? false) &&
+              !running("refresh", shard) &&
+              stateOf(shard) === "Ready"
+            ) {
+              refreshCalled[shard] = true;
+              own.push(yield* fork(handleOf(shard).refresh({ page: 1 + Math.floor(next() * 2) })));
+            }
+            break;
+          }
+          case "leaveRefresh": {
+            const waiting = pending(refreshers[shard] ?? []);
+            pickOne(waiting)?.interruptUnsafe();
+            if (waiting.length === 1 && running("refresh", shard)) {
+              lifecycleReached.refreshLands += 1;
+            }
+            break;
+          }
+          case "stale":
+            if (stateOf(shard) === "Ready" && !(refreshCalled[shard] ?? false)) {
+              yield* handleOf(shard).validity.invalidate;
+              const before = refreshPosts;
+              const size = 2 + (seed % 4);
+              for (let index = 0; index < size; index += 1) {
+                reads[shard] = (reads[shard] ?? 0) + 1;
+                readers[shard]?.push(yield* fork(handleOf(shard).read));
+              }
+              yield* lifecycleTurns;
+              const posted = refreshPosts - before;
+              if (posted > 0) lifecycleReached.staleBurst += 1;
+              if (posted > 1) {
+                fault(
+                  "staleBurst",
+                  `${size} reads on shard ${shard} posted ${posted} refresh jobs`
+                );
+              }
+            }
+            break;
+          case "evict":
+            evicts[shard] = (evicts[shard] ?? 0) + 1;
+            paramsAtEvict[shard] = pageOf(shard);
+            evicting.add(shard);
+            rested.delete(shard);
+            yield* fork(handleOf(shard).evict);
+            break;
+          case "retry":
+            if (
+              stateOf(shard) === "Failed" &&
+              closes.some((close) => close.shard === shard && !close.opened)
+            ) {
+              retries.set(shard, {
+                acquires: acquires[shard] ?? 0,
+                reads: reads[shard] ?? 0,
+              });
+            }
+            if (stateOf(shard) === "Failed") {
+              yield* fork(handleOf(shard).retry);
+            }
+            break;
+          case "finish": {
+            const body = bodies.find((each) => !each.opened && !each.interrupted);
+            if (body === undefined) {
+              break;
+            }
+            finish(body);
+            break;
+          }
+          case "finishLeaving": {
+            // The latest save still running is let finish, its callers leaving in that same turn.
+            const body = runningSaves().at(-1);
+            if (body === undefined) {
+              break;
+            }
+            const waiting = pending(callersOf(body.token).map((caller) => caller.fiber));
+            if (waiting.length > 0) {
+              lifecycleReached.lateLeave += 1;
+              leftLate.add(body.token);
+            }
+            const before = next() < 0.5;
+            if (before) {
+              for (const fiber of waiting) {
+                fiber.interruptUnsafe();
+              }
+            }
+            finish(body);
+            if (!before) {
+              for (const fiber of waiting) {
+                fiber.interruptUnsafe();
+              }
+            }
+            break;
+          }
+          case "finishQueuedLeaving": {
+            // A save queued behind the body running on the shard, which is let finish as the
+            // save's callers leave in that same turn, sometimes two at once.
+            const ahead = bodies.find(
+              (each) => each.shard === shard && !each.opened && !each.interrupted
+            );
+            if (ahead === undefined) {
+              break;
+            }
+            token += 1;
+            const waiting: Array<SaveCaller["fiber"]> = [];
+            for (let index = 0; index < 1 + (seed % 2); index += 1) {
+              const fiber = yield* fork(handleOf(shard).operations.save(token));
+              saveCallers.push({ token, shard, fiber });
+              waiting.push(fiber);
+            }
+            yield* lifecycleTurns;
+            if (bodies.some((each) => each.kind === "save" && each.token === token)) {
+              break;
+            }
+            lifecycleReached.queuedLeaves += 1;
+            leftQueued.add(token);
+            // Leave from the continuation of a mark stale as the gate ahead opens.
+            yield* Effect.forkChild(
+              Effect.andThen(
+                handleOf(shard).validity.invalidate,
+                Effect.sync(() => {
+                  for (const fiber of waiting) fiber.interruptUnsafe();
+                })
+              ),
+              { startImmediately: true }
+            );
+            finish(ahead);
+            break;
+          }
+          case "endClose": {
+            const close = closes.find((each) => !each.opened);
+            if (close !== undefined) {
+              close.opened = true;
+              Deferred.doneUnsafe(close.gate, Exit.void);
+            }
+            break;
+          }
+          case "turns":
+            yield* lifecycleTurns;
+            break;
+        }
+        yield* lifecycleTurns;
+        atQuiet();
+      }
+
+      // Every body and close finishes, then the stop.
+      for (let round = 0; round < 50; round += 1) {
+        const body = bodies.find((each) => !each.opened && !each.interrupted);
+        const close = closes.find((each) => !each.opened);
+        if (body === undefined && close === undefined) {
+          break;
+        }
+        if (body !== undefined) {
+          finish(body);
+        }
+        if (close !== undefined) {
+          close.opened = true;
+          Deferred.doneUnsafe(close.gate, Exit.void);
+        }
+        yield* lifecycleTurns;
+        atQuiet();
+      }
+      stopBegun = true;
+      const stopping = yield* fork(runtime.stop);
+      for (let round = 0; round < 20 && stopping.pollUnsafe() === undefined; round += 1) {
+        for (const each of [...bodies, ...closes]) {
+          if (!each.opened) {
+            each.opened = true;
+            Deferred.doneUnsafe(each.gate, Exit.void);
+          }
+        }
+        yield* lifecycleTurns;
+      }
+
+      // A body interrupted, though no evict came while it ran and the stop had not begun.
+      for (const body of bodies) {
+        if (
+          !body.interrupted ||
+          body.interruptedInStop ||
+          (evicts[body.shard] ?? 0) !== body.evictsAtStart
+        ) {
+          continue;
+        }
+        if (body.kind === "acquire") {
+          fault("loadsFinish", `an acquire of shard ${body.shard} was interrupted with no evict`);
+        } else if (body.kind === "refresh") {
+          fault(
+            body.called ? "refreshLands" : "staleRefreshLands",
+            `a refresh of shard ${body.shard} ${body.called ? "a caller called" : "that no caller called"} was interrupted with no evict`
+          );
+        }
+      }
+      for (const token of leftQueued) {
+        const started = bodies.find((body) => body.kind === "save" && body.token === token);
+        if (started !== undefined) {
+          fault(
+            "queuedLeaves",
+            `save ${token} of shard ${started.shard} started its body, though all its callers left while it was queued`
+          );
+        }
+      }
+      // A save's token lands exactly when one of its callers is answered with success.
+      const shown = shards.map((shard) =>
+        Realm.untracked(realm, (read) => read(landed[shard] as Box<ReadonlyArray<number>>))
+      );
+      for (const token of [...leftBefore, ...leftLate]) {
+        const callers = callersOf(token);
+        const answered = callers.some((caller) => {
+          const exit = caller.fiber.pollUnsafe();
+          return exit !== undefined && Exit.isSuccess(exit) && Exit.isSuccess(exit.value);
+        });
+        const shard = callers[0]?.shard ?? 0;
+        if (!answered && (shown[shard] ?? []).includes(token)) {
+          fault(
+            leftBefore.has(token) ? "lastCallerLeaves" : "lateLeave",
+            `save ${token} of shard ${shard} landed, though every caller left`
+          );
+        }
+      }
+      return faults;
+    })
+  );
+
+/** Each seed's faults, run once and shared by the checks. */
+const lifecycleRuns = new Map<number, ReturnType<typeof runLifecycle>>();
+const lifecycleFaults = async (check: LifecycleCheck): Promise<ReadonlyArray<string>> => {
+  const found: Array<string> = [];
+  for (let seed = 1; seed <= lifecycleSeeds; seed += 1) {
+    const faults = lifecycleRuns.get(seed) ?? runLifecycle(seed);
+    lifecycleRuns.set(seed, faults);
+    for (const each of await faults) {
+      if (each.check === check) {
+        found.push(each.detail);
+      }
+    }
+  }
+  return found;
+};
+
+describe("the lifecycle model", () => {
+  test("a save whose every caller left before its body ended lands nothing", async () => {
+    expect(await lifecycleFaults("lastCallerLeaves")).toEqual([]);
+  });
+
+  test("a save whose every caller leaves in the turn its body ends lands nothing", async () => {
+    expect(await lifecycleFaults("lateLeave")).toEqual([]);
+  });
+
+  test("a queued save whose callers leave as the body ahead of it ends never starts its body", async () => {
+    expect(await lifecycleFaults("queuedLeaves")).toEqual([]);
+  });
+
+  test("a load runs to its end though every reader of the node left", async () => {
+    expect(await lifecycleFaults("loadsFinish")).toEqual([]);
+  });
+
+  test("a refresh runs to its end though every caller of it left", async () => {
+    expect(await lifecycleFaults("refreshLands")).toEqual([]);
+  });
+
+  test("a burst of stale reads posts at most one automatic refresh", async () => {
+    expect(await lifecycleFaults("staleBurst")).toEqual([]);
+  });
+
+  test("a stale value's refresh, which no caller called, runs to its end", async () => {
+    expect(await lifecycleFaults("staleRefreshLands")).toEqual([]);
+  });
+
+  test("an evicted node that came to rest acquires next with its key's first params", async () => {
+    expect(await lifecycleFaults("evictRests")).toEqual([]);
+  });
+
+  test("a retry issued while a failed attempt's close runs acquires once the close ends", async () => {
+    expect(await lifecycleFaults("retryDuringClose")).toEqual([]);
+  });
+
+  test("the seeds reach every check", async () => {
+    for (let seed = 1; seed <= lifecycleSeeds; seed += 1) {
+      await (lifecycleRuns.get(seed) ?? runLifecycle(seed));
+    }
+    expect(
+      Object.fromEntries(
+        Object.entries(lifecycleReached).map(([check, count]) => [check, count > 0])
+      )
+    ).toEqual({
+      lastCallerLeaves: true,
+      lateLeave: true,
+      queuedLeaves: true,
+      loadsFinish: true,
+      refreshLands: true,
+      staleBurst: true,
+      staleRefreshLands: true,
+      evictRests: true,
+      retryDuringClose: true,
+    });
+  });
+});
+
+// Changing page restarts the feed. Hold the old run in interruption cleanup
+// until the session's cascade closes the feed, possibly at its deadline.
+function restartDuringClose(pages: number, late: boolean) {
+  return Effect.gen(function* () {
+    const runtime = yield* Testing.start({ closeTimeout: "1 second" });
+    const active = open();
+    const held = open();
+    const closing = open();
+    const finished = open();
+    const entered: number[] = [];
+    class Session extends Frond.Node(
+      { name: "Session", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Feed extends Frond.Node(
+      {
+        name: "Feed",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        dependencies: Frond.Dependencies(() => ({ session: Frond.Dependency.on(Session) })),
+        params: Frond.Params(() => ({ page: 1 })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.dependencies.session.result);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(function* (ctx) {
+          entered.push(ctx.params.page);
+          release(active);
+          yield* Effect.ensuring(
+            Effect.never,
+            Effect.gen(function* () {
+              release(closing);
+              yield* Deferred.await(held);
+              release(finished);
+            })
+          );
+        }),
+      }
+    ) {}
+    const feed = runtime.handle(Feed);
+    const recording = yield* Effect.forkChild(Stream.runCollect(runtime.events), {
+      startImmediately: true,
+    });
+    yield* feed.read;
+    yield* Deferred.await(active);
+    for (let page = 2; page <= pages; page++) {
+      yield* feed.refresh({ page });
+      yield* Deferred.await(closing);
+    }
+    yield* runtime.handle(Session).evict;
+    yield* Deferred.await(closing);
+    yield* TestClock.adjust("999 millis");
+    if (late) yield* TestClock.adjust("1 millis");
+    else release(held);
+    const stopped = yield* Effect.exit(runtime.stop);
+    const events = yield* Fiber.join(recording);
+    Realm.dispose(runtime.realm);
+    release(held);
+    yield* Deferred.await(finished);
+    yield* turns;
+    expect(entered).toEqual([1]);
+    if (late) {
+      const error = Exit.isFailure(stopped) ? Cause.squash(stopped.cause) : undefined;
+      if (!(error instanceof AggregateError)) throw Error("Expected one close timeout");
+      expect(error.errors).toEqual([expect.any(Frond.TimedOut)]);
+    } else expect(stopped).toEqual(Exit.void);
+    expect(eventFaults(events)).toEqual([]);
+    const closed = events.find((event) => event._tag === "CloseEnded" && event.node === "Feed");
+    if (!closed || closed._tag !== "CloseEnded") throw Error("Feed did not close");
+    expect(closed.end).toBe(late ? "Defect" : "Success");
+    const starts = events.filter((event) => event._tag === "LiveStarted");
+    const ends = events.filter((event) => event._tag === "LiveEnded");
+    expect(starts.map((event) => event.run)).toEqual(
+      Array.from({ length: pages }, (_, i) => i + 1)
+    );
+    for (const event of ends) {
+      expect(event.end).toBe("Interrupted");
+      expect(event.seq).toBeLessThan(closed.seq);
+    }
+  }).pipe(Effect.provide(TestClock.layer()));
+}
+
+// Vary both the length of the pending restart chain and whether cleanup
+// finishes before the deadline. Seed zero is the two-run regression.
+for (let seed = 0; seed < 12; seed++) {
+  const choose = random(seed);
+  const pages = seed === 0 ? 2 : 1 + Math.floor(choose() * 5);
+  const late = seed % 2 === 0;
+  test(`live restarts on cascade, seed ${seed}, ${pages} runs at ${late ? "deadline" : "cleanup"}`, () =>
+    Effect.runPromise(restartDuringClose(pages, late)));
+}
+
+test("a sweep forgets keys reached only by the cycle check before a watcher evicts", async () => {
+  const { runtime, realm, failures } = host();
+  const walked: number[] = [];
+  const acquired: number[] = [];
+  type Link = Frond.KeyedDependency<Frond.NodeClass<unknown, unknown, unknown, unknown>>;
+  class Folder extends Frond.Node(
+    {
+      name: "Folder",
+      key: Frond.Key.structure<{ readonly id: number; readonly depth: number }>(),
+      result: Frond.Result.type<number>(),
+      dependencies: Frond.Dependencies(({ id, depth }): Readonly<Record<string, Link>> => {
+        walked.push(depth);
+        return depth === 0 ? {} : { parent: Frond.Dependency.on(Folder, { id, depth: depth - 1 }) };
+      }),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (context) {
+          acquired.push(context.key.depth);
+          return yield* Effect.succeed(context.key.id);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  // The cycle check walks the whole chain. Evicting on Pending cancels
+  // the parent's demand before it can request the rest of the chain.
+  const visit = async (id: number) => {
+    const depth = 2 + Math.floor(random(id)() * 4);
+    const folder = runtime.handle(Folder, { id, depth });
+    const detach = Realm.watch(
+      realm,
+      (read) => read(folder.state)._tag,
+      (tag) => {
+        if (tag === "Pending") Effect.runFork(folder.evict);
+      }
+    );
+    try {
+      expect(await run(Effect.flip(folder.read))).toEqual({
+        _tag: "Interrupted",
+        reason: "Evicted",
+      });
+    } finally {
+      detach();
+    }
+  };
+  const batch = async () => {
+    walked.length = 0;
+    for (let id = 0; id < 16; id++) await visit(id);
+    await run(turns);
+    expect(runtime.inspect()).toEqual([]);
+    expect(acquired).toEqual([]);
+    // The same seeded paths must be walked in both batches, down to their leaves.
+    expect(walked.filter((depth) => depth === 1)).toHaveLength(16);
+    expect(walked.filter((depth) => depth === 0)).toHaveLength(16);
+  };
+  try {
+    await batch();
+    for (let round = 0; round < 4; round++) {
+      await run(turns);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      Bun.gc(true);
+    }
+    // Pass the 64-entry sweep threshold with fresh addresses.
+    for (let id = 16; id < 272; id++) runtime.handle(Folder, { id, depth: 2 });
+    await batch();
+  } finally {
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  }
+});
+
+// Change the confirmed count beneath a visible operation, then let its body
+// settle. A recipe that stopped the preview owns the answer and its report.
+for (const outcome of [
+  "success",
+  "failure",
+  "failure before replay",
+  "failure without replay",
+] as const) {
+  test(`optimistic replay and body ${outcome}`, async () => {
+    const errors: unknown[] = [];
+    const received: Frond.Report[] = [];
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(
+      Frond.Runtime.start({
+        realm,
+        closeTimeout: "unbounded",
+        reporters: [
+          {
+            name: "collect",
+            receive: (report) =>
+              Effect.sync(() => {
+                received.push(report);
+              }),
+          },
+        ],
+      })
+    );
+    const staged = open();
+    const finish = open();
+    const full = new Error("No room");
+    let resumed = false;
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(Box.make(ctx.realm, 1));
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          add: Frond.Operation(
+            function* (ctx) {
+              ctx.update((read, write) => {
+                const count = read(ctx.result);
+                if (count >= 3) throw full;
+                write(ctx.result, count + 1);
+              });
+              release(staged);
+              yield* Deferred.await(finish);
+              resumed = true;
+              if (outcome !== "success") return yield* Effect.fail("offline");
+            },
+            { admission: "queue", optimistic: true, timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    try {
+      const desk = runtime.handle(Desk);
+      const source = (await run(desk.read)).result;
+      const add = Frond.runEffect(desk.operations.add());
+      await run(Deferred.await(staged));
+      expect(Source.peek(source)).toBe(2);
+      if (outcome === "failure before replay") {
+        release(finish);
+        // The body resumes in the next microtask. Its settle is one job later.
+        await Promise.resolve();
+        expect(resumed).toBe(true);
+      }
+      const replay = outcome !== "failure without replay";
+      if (replay) {
+        Realm.update(realm, (_read, write) => write(source, 3));
+        expect(errors).toEqual([full]);
+        expect(Source.peek(source)).toBe(3);
+      }
+      release(finish);
+      const result = await add;
+      expect(Source.peek(source)).toBe(replay ? 3 : 1);
+      expect(result).toEqual(
+        replay ? { _tag: "Defect", defect: full } : { _tag: "Failure", error: "offline" }
+      );
+      if (result._tag === "Defect") expect(result.defect).toBe(full);
+      const report = Frond.Report.from(result);
+      await run(turns);
+      expect(received.map((entry) => entry.outcome)).toEqual([replay ? "Defect" : "Failure"]);
+      expect(report).toBe(received[0]);
+      expect(errors).toEqual(replay ? [full] : []);
+    } finally {
+      release(finish);
+      await run(runtime.stop);
+    }
+  });
+}

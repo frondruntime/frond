@@ -20,9 +20,10 @@ The host starts the runtime once with its realm, takes a handle for each node, r
 
 ## Rules
 
-- Install `@frondruntime/core@next` with its peer dependencies `@frondruntime/sorus`,
-  `@frondruntime/sorus-effect`, and `effect`; React adds `@frondruntime/react@next`,
-  `@frondruntime/sorus-react`, and `react`. 1.0 is under npm's `next` tag, and a bare name installs 0.x.
+- Install `@frondruntime/core@next` with its peer dependencies `@frondruntime/sorus@next`,
+  `@frondruntime/sorus-effect@next`, and `effect`; React adds `@frondruntime/react@next`,
+  `@frondruntime/sorus-react@next`, and `react`. The 1.0 beta of Frond and of Sorus is under npm's
+  `next` tag, and a bare name installs an older line.
 - The Sorus packages are pinned to the exact version core lists, so one copy of Sorus serves Frond and the app.
 - Start one runtime per host with the host's Sorus realm. Every box a node makes belongs to that
   realm, so a box read elsewhere throws.

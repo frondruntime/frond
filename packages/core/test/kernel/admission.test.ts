@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { admit } from "../../src/kernel/admission";
 import { type Call, type Cell, emptyCell, type Intent, step } from "../../src/kernel/cell";
+import { waitersOf } from "../../src/kernel/waiters";
 
 // A call's input text defaults to its id's, so two calls share an input only when a case says so.
 const call = (id: number, name: string, admission: Call["admission"], text = `${id}`): Call => ({
@@ -13,7 +14,7 @@ const call = (id: number, name: string, admission: Call["admission"], text = `${
   text,
   input: undefined,
   admission,
-  callers: [id],
+  callers: waitersOf(id),
   superseded: false,
   kind: "operation",
 });
@@ -21,8 +22,15 @@ const call = (id: number, name: string, admission: Call["admission"], text = `${
 const run = (cell: Cell, ...intents: ReadonlyArray<Intent>) => {
   let current = cell;
   const orders = [];
+  // Each incarnation's acquire took a job id, and the job on the phase its own, so the next id is
+  // past them all.
+  let jobs = Math.max(cell.incarnation, "job" in cell.phase ? cell.phase.job : 0);
+  const mint = (): number => {
+    jobs += 1;
+    return jobs;
+  };
   for (const intent of intents) {
-    const [next, emitted] = step(current, intent);
+    const [next, emitted] = step(current, intent, mint);
     current = next;
     orders.push(...emitted);
   }
@@ -33,7 +41,6 @@ const ready = (value: unknown): Cell => ({
   ...emptyCell,
   phase: { _tag: "Ready", value },
   incarnation: 1,
-  jobs: 1,
 });
 
 describe("the superseded-at-insert witness", () => {
@@ -51,7 +58,7 @@ describe("the superseded-at-insert witness", () => {
       exit: { _tag: "Success", value: undefined, exit: "stale" },
     });
     expect(settled.orders).toEqual([
-      { _tag: "AnswerCaller", to: 10, answer: { _tag: "Interrupted", reason: "Superseded" } },
+      { _tag: "AnswerCallers", to: [10], answer: { _tag: "Interrupted", reason: "Superseded" } },
       { _tag: "Run", job: 3, call: fresh },
     ]);
     const done = run(settled.cell, {
@@ -60,7 +67,7 @@ describe("the superseded-at-insert witness", () => {
       exit: { _tag: "Success", value: undefined, exit: "fresh" },
     });
     expect(done.orders).toEqual([
-      { _tag: "AnswerCaller", to: 11, answer: { _tag: "Exit", exit: "fresh" } },
+      { _tag: "AnswerCallers", to: [11], answer: { _tag: "Exit", exit: "fresh" } },
     ]);
     expect(done.cell.phase).toEqual({ _tag: "Ready", value: { estimate: "none" } });
   });
@@ -110,17 +117,17 @@ describe("the four insert rules", () => {
     });
     expect(admit(undefined, [busy], again).inbox).toEqual([busy, again]);
     // A running call every caller left is not in flight.
-    expect(admit({ ...save, callers: [] }, [], again).inbox).toEqual([again]);
+    expect(admit({ ...save, callers: waitersOf() }, [], again).inbox).toEqual([again]);
     expect(admit(undefined, [], again).inbox).toEqual([again]);
   });
 
   test("join rides the running or queued call of its name made with the same input", () => {
     const running = call(1, "load", "join", "x");
     const joiner = call(2, "load", "join", "x");
-    expect(admit(running, [], joiner).running).toEqual({ ...running, callers: [1, 2] });
+    expect(admit(running, [], joiner).running).toEqual({ ...running, callers: waitersOf(1, 2) });
     const queued = call(3, "load", "join", "x");
     expect(admit(call(9, "other", "queue"), [queued], joiner).inbox).toEqual([
-      { ...queued, callers: [3, 2] },
+      { ...queued, callers: waitersOf(3, 2) },
     ]);
     expect(admit(undefined, [], joiner).inbox).toEqual([joiner]);
   });
@@ -132,7 +139,7 @@ describe("the four insert rules", () => {
     expect(first).toEqual({ inbox: [other], running, answers: [], interrupt: false });
     const second = admit(first.running, first.inbox, call(3, "load", "join", "y"));
     expect(second.running).toEqual(running);
-    expect(second.inbox).toEqual([{ ...other, callers: [2, 3] }]);
+    expect(second.inbox).toEqual([{ ...other, callers: waitersOf(2, 3) }]);
   });
 
   test("latest joins the newest call in flight made with the same input instead of restarting it", () => {
@@ -140,14 +147,14 @@ describe("the four insert rules", () => {
     const same = admit(running, [], call(2, "e", "latest", "x"));
     expect(same).toEqual({
       inbox: [],
-      running: { ...running, callers: [1, 2] },
+      running: { ...running, callers: waitersOf(1, 2) },
       answers: [],
       interrupt: false,
     });
     const newer = call(2, "e", "latest", "y");
     const superseding = admit(running, [], newer);
     const back = admit(superseding.running, superseding.inbox, call(3, "e", "latest", "y"));
-    expect(back.inbox).toEqual([{ ...newer, callers: [2, 3] }]);
+    expect(back.inbox).toEqual([{ ...newer, callers: waitersOf(2, 3) }]);
     expect(back.answers).toEqual([]);
   });
 
@@ -159,12 +166,12 @@ describe("the four insert rules", () => {
     const third = admit(superseding.running, superseding.inbox, returning);
     expect(third.inbox).toEqual([returning]);
     expect(third.answers).toEqual([[2, { _tag: "Interrupted", reason: "Superseded" }]]);
-    expect(third.running?.callers).toEqual([1]);
+    expect(third.running?.callers).toEqual(waitersOf(1));
     expect(third.interrupt).toBe(false);
   });
 
   test("latest interrupts the running call once, and its joiners hear Superseded too", () => {
-    const running = { ...call(1, "e", "latest"), callers: [1, 5] };
+    const running = { ...call(1, "e", "latest"), callers: waitersOf(1, 5) };
     const newer = call(2, "e", "latest");
     const first = admit(running, [], newer);
     expect(first.interrupt).toBe(true);
@@ -173,7 +180,7 @@ describe("the four insert rules", () => {
     const second = admit(first.running, first.inbox, third);
     expect(second.interrupt).toBe(false);
     expect(second.answers).toEqual([[2, { _tag: "Interrupted", reason: "Superseded" }]]);
-    const joined = admit(first.running, [{ ...newer, callers: [2, 6] }], third);
+    const joined = admit(first.running, [{ ...newer, callers: waitersOf(2, 6) }], third);
     expect(joined.answers).toEqual([
       [2, { _tag: "Interrupted", reason: "Superseded" }],
       [6, { _tag: "Interrupted", reason: "Superseded" }],

@@ -49,7 +49,8 @@ export interface InstanceReports {
   readonly died: (defect: unknown, occurrence: Occurrence) => void;
   /**
    * Files, once, the report of a call that ended with `exit`, an interruption alone that its
-   * callers are answered with as a defect, since the body interrupted itself.
+   * callers are answered with as a defect, since the body interrupted itself; a refresh's is filed
+   * where it lands, whether or not a caller placed it.
    */
   readonly interrupted: (exit: Exit.Exit<unknown, unknown>) => void;
 }
@@ -235,20 +236,18 @@ export const makeReports = (
   // one table serves every instance.
   const interruptedAt = new WeakMap<object, Occurrence>();
 
-  // The reports of the `instance`th instance, made of the node `node`, with methods written once
-  // for every instance.
+  // The reports of an instance of the node `node`, with methods written once for every instance.
+  // A report carries no key, so every instance of one node files alike.
   class Filed implements InstanceReports {
     readonly #node: string;
-    readonly #instance: number;
 
-    constructor(node: string, instance: number) {
+    constructor(node: string) {
       this.#node = node;
-      this.#instance = instance;
     }
 
     #placed(occurrence: Occurrence): Place {
       return {
-        node: { name: this.#node, instance: this.#instance, incarnation: occurrence.incarnation },
+        node: { name: this.#node, incarnation: occurrence.incarnation },
         workflow: null,
         kind: occurrence.kind,
         job: occurrence.job,
@@ -310,8 +309,8 @@ export const makeReports = (
     }
   }
 
-  /** Files the reports of the `instance`th instance, made of the node `node`. */
-  const instanceOf = (node: string, instance: number): InstanceReports => new Filed(node, instance);
+  /** Files the reports of an instance of the node `node`. */
+  const instanceOf = (node: string): InstanceReports => new Filed(node);
 
   const workflows: WorkflowReports = {
     // `stop` interrupts the run's fiber, which skips the run's handlers, so no exit of its reaches

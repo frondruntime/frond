@@ -166,7 +166,7 @@ describe("Frond.runEffect", () => {
     expect(failures).toEqual([]);
   });
 
-  test("answers Interrupted with Aborted when its signal aborts a read in flight, and withdraws the read", async () => {
+  test("answers Interrupted with Aborted when its signal aborts a read in flight, and the acquire runs on", async () => {
     const { realm, runtime, failures } = host();
     const gate = Deferred.makeUnsafe<void>();
     class Slow extends Frond.Node(
@@ -193,7 +193,10 @@ describe("Frond.runEffect", () => {
     controller.abort();
     expect(await reading).toEqual({ _tag: "Interrupted", reason: "Aborted" });
     await run(turns);
-    expect(readyResult(peek(realm, slow.state))).toEqual({ _tag: "Idle" });
+    expect(readyResult(peek(realm, slow.state))).toEqual({ _tag: "Pending" });
+    await run(Deferred.succeed(gate, undefined));
+    await run(turns);
+    expect(readyResult(peek(realm, slow.state))).toEqual({ _tag: "Ready", value: 1 });
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });

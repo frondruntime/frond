@@ -4,7 +4,6 @@
       "seq": 1,
       "at": 0,
       "node": "Ticker",
-      "instance": 1,
       "keyText": "{\"symbol\":\"ACME\"}",
       "incarnation": 1,
       "_tag": "AcquireStarted",
@@ -14,7 +13,6 @@
       "seq": 2,
       "at": 100,
       "node": "Ticker",
-      "instance": 1,
       "keyText": "{\"symbol\":\"ACME\"}",
       "incarnation": 1,
       "_tag": "AcquireEnded",
@@ -25,7 +23,6 @@
       "seq": 3,
       "at": 100,
       "node": "Ticker",
-      "instance": 1,
       "keyText": "{\"symbol\":\"ACME\"}",
       "incarnation": 1,
       "_tag": "LiveStarted",
@@ -35,30 +32,27 @@
       "seq": 4,
       "at": 2000,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 2
     },
     {
       "seq": 5,
       "at": 2100,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 2,
       "end": "Success"
     },
     {
       "seq": 6,
       "at": 2100,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "LiveStarted",
       "run": 1
     },
@@ -66,30 +60,27 @@
       "seq": 7,
       "at": 4000,
       "node": "Ticker",
-      "instance": 3,
       "keyText": "{\"symbol\":\"INITECH\"}",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 3
     },
     {
       "seq": 8,
       "at": 4100,
       "node": "Ticker",
-      "instance": 3,
       "keyText": "{\"symbol\":\"INITECH\"}",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 3,
       "end": "Success"
     },
     {
       "seq": 9,
       "at": 4100,
       "node": "Ticker",
-      "instance": 3,
       "keyText": "{\"symbol\":\"INITECH\"}",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "LiveStarted",
       "run": 1
     }
@@ -99,9 +90,8 @@
       "seq": 10,
       "at": 6000,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "IncarnationEnded",
       "reason": "Evicted"
     },
@@ -109,19 +99,17 @@
       "seq": 11,
       "at": 6000,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "CloseStarted",
-      "job": 2
+      "job": 4
     },
     {
       "seq": 12,
       "at": 6000,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "LiveEnded",
       "run": 1,
       "end": "Interrupted"
@@ -130,11 +118,10 @@
       "seq": 13,
       "at": 6000,
       "node": "Ticker",
-      "instance": 2,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "CloseEnded",
-      "job": 2,
+      "job": 4,
       "end": "Success"
     }
   ],
@@ -143,30 +130,27 @@
       "seq": 14,
       "at": 10000,
       "node": "Ticker",
-      "instance": 4,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 5,
       "_tag": "AcquireStarted",
-      "job": 1
+      "job": 5
     },
     {
       "seq": 15,
       "at": 10100,
       "node": "Ticker",
-      "instance": 4,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 5,
       "_tag": "AcquireEnded",
-      "job": 1,
+      "job": 5,
       "end": "Success"
     },
     {
       "seq": 16,
       "at": 10100,
       "node": "Ticker",
-      "instance": 4,
       "keyText": "{\"symbol\":\"GLOBEX\"}",
-      "incarnation": 1,
+      "incarnation": 5,
       "_tag": "LiveStarted",
       "run": 1
     }
