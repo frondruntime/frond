@@ -17,6 +17,19 @@ A screen reads `Directory` with `Frond.Params.keep`, starts its field from `hand
 
 <!-- region directory.tsx#screen -->
 
+## A model result
+
+A refresh of a `Model.Schema` result from `@frondruntime/sorus-effect` decodes the answer outside `context.update` and restores it inside the recipe. The result stays the instance the acquire made, and the restore lands or is dropped with the refresh's other writes.
+
+```ts
+const next = Model.decode(context.realm, Root, services)(answer);
+context.update((_read, write) => {
+  write.restore(context.result, next);
+});
+```
+
+`Root` is the class of the result, `answer` the fetched data, and `services` the `Context.Context` the schema's decoding needs; a schema that needs none takes no third argument. `Model.restore` inside the recipe throws `sorus/made-in-recipe`, and the refresh ends in `Defect`: the call decodes, which makes boxes, and a recipe runs again when the refresh lands.
+
 ## Rules
 
 - Params are a plain object of plain data, and a refresh aims at the whole object, never a patch, so a field it omits is not carried over. Params compare by value, as a key does.

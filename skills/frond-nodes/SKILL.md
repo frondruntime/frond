@@ -84,6 +84,9 @@ while writing code.
      with `context.update`: the result object stays for the incarnation.
      The params and those writes land together when the refresh succeeds. A refresh that fails, is interrupted, or is
      superseded drops the writes and leaves the landed params.
+   - A `Model.Schema` result takes a fetched value through
+     `Model.decode` outside `context.update` and `write.restore` inside
+     it. `Model.restore` inside the recipe throws `sorus/made-in-recipe`.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 
