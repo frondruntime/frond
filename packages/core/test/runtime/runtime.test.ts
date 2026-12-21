@@ -16,7 +16,7 @@ import {
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { makeRuntime } from "../../src/runtime/runtime";
-import { type Replacement, Testing } from "../../src/testing";
+import { Testing } from "../../src/testing";
 import { readyResult } from "../readyResult";
 import { host, run, turns } from "./runtimeTestFixtures";
 
@@ -2083,7 +2083,7 @@ describe("a runtime started with replace", () => {
     }
   ) {}
 
-  const readCatalog = (replace?: ReadonlyArray<Replacement>) =>
+  const readCatalog = (replace?: ReadonlyArray<Frond.Replacement>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const realm = yield* Realm.scoped();
@@ -2101,12 +2101,18 @@ describe("a runtime started with replace", () => {
     expect(await run(readCatalog())).toBe("online");
   });
 
+  test("the testing entry's replace is the main entry's", () => {
+    expect(Testing.replace).toBe(Frond.Runtime.replace);
+  });
+
   test("the fake runs under the original class's handle", async () => {
-    expect(await run(readCatalog([Testing.replace(Catalog, OfflineCatalog)]))).toBe("offline");
+    expect(await run(readCatalog([Frond.Runtime.replace(Catalog, OfflineCatalog)]))).toBe(
+      "offline"
+    );
   });
 
   test("a node replaced twice dies with a TypeError", async () => {
-    const replacement = Testing.replace(Catalog, OfflineCatalog);
+    const replacement = Frond.Runtime.replace(Catalog, OfflineCatalog);
     const exit = await Effect.runPromiseExit(readCatalog([replacement, replacement]));
     const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
     expect(died).toBeInstanceOf(TypeError);

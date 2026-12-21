@@ -11,8 +11,9 @@ pages it links show the current API, with no migration guide.
 ## 1.0.0-beta.1
 
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
-  node's place for a demo or offline mode. A `Replacement` is made by `Testing.replace` or
-  `Testing.ready` from `@frondruntime/core/testing`. [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
+  node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
+  makes a `Frond.Replacement` from the main entry, and `Testing.replace` is the same function.
+  [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
 
 ## 1.0.0-beta.0
 

@@ -199,6 +199,20 @@ await Effect.runPromise(runtime.stop);
   }
 }
 
+{
+  const demo = Effect.runSync(
+    Frond.Runtime.start({
+      realm: Realm.make(),
+      closeTimeout: "unbounded",
+      replace: [Frond.Runtime.replace(Quote, FakeQuote)],
+    })
+  );
+  if ((await Effect.runPromise(demo.handle(Quote).read)).result !== 7) {
+    fail("the runtime did not run the fake in the original's place");
+  }
+  await Effect.runPromise(demo.stop);
+}
+
 if (paramsText({ shop: 1 }) !== paramsText({ shop: 1 })) fail("params text is not stable");
 console.log("runtime ok");
 

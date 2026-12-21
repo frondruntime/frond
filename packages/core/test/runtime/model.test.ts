@@ -72,11 +72,11 @@ import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { type Definition, refreshName } from "../../src/node";
+import { replacing } from "../../src/replacement";
 import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
 import { makeRuntime } from "../../src/runtime/runtime";
 import { Testing } from "../../src/testing";
-import { replacing } from "../../src/testing/testing";
 import { random } from "../randomTestFixtures";
 import { host, open, release, run, turns } from "./runtimeTestFixtures";
 

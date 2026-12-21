@@ -81,8 +81,8 @@ while writing code.
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
 - `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
-  or offline mode; `Testing.ready` and `Testing.replace` from
-  `@frondruntime/core/testing` make its values.
+  or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
+  values, the same function as `Testing.replace`.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.

@@ -280,8 +280,8 @@ export interface Runtime {
 export const replacementKey: unique symbol = Symbol("frond/test-replacement");
 
 /**
- * A fake class standing in for an original, made by `Testing.replace` or `Testing.ready` from
- * `@frondruntime/core/testing`.
+ * A fake class standing in for an original, made by `Frond.Runtime.replace`, or for a test by
+ * `Testing.ready` from `@frondruntime/core/testing`.
  */
 export interface Replacement {
   readonly [replacementKey]: {

@@ -745,7 +745,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - `Runtime.start` and `makeRuntime` are Effects that capture the caller's context as they are made,
   so every acquire, close and finalizer runs in the app's services.
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
-  node's place for a demo or offline mode.
+  node's place for a demo or offline mode. `Frond.Runtime.replace`, the same
+  function as `Testing.replace`, makes one from the main entry, since a variant of an app that runs
+  on fakes is app code, which imports no test harness. `Testing.ready` stays a test helper.
 - `Frond.Sensitive` is the 0.5 helper over Effect `Redacted`: `seal`, `unseal`, which throws once
   the value was wiped rather than answer `undefined`, `wipe`, and `isSealed`. `Frond.Private` is
   1.x: a result is one object per incarnation that the author writes in place, so a private field
