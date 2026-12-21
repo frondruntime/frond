@@ -11,9 +11,10 @@
 // - `answer.ts`: how exits and answers cross between the kernel and the Effect face;
 // - `refreshRouting.ts`: where a refresh goes, and when its params land.
 import type { Computed, Realm } from "@frondruntime/sorus-effect";
-import { type Duration, Effect, Fiber, type Scope, type Tracer } from "effect";
+import { type Context, type Duration, Effect, type Fiber, type Scope, type Tracer } from "effect";
+import type { Mint } from "../kernel/cell";
 import type { Scheduler } from "../kernel/scheduler";
-import { type Canonical, noValue } from "../key";
+import type { Canonical } from "../key";
 import type {
   ErasedSubscribingContext,
   LiveDefinition,
@@ -30,10 +31,10 @@ import { interruptUnstarted, type Link } from "./incarnation";
 import { type InstanceReading, readInstance } from "./inspection";
 import {
   busyBoxOf,
-  destroyed,
   type InstanceState,
   landedBoxOf,
   makeInstanceState,
+  newId,
   paramsOf,
   refreshBoxOf,
   stateOf,
@@ -122,12 +123,22 @@ export interface InstanceOptions<A, E> {
   /** How the instance files its reports; an instance made without them files none. */
   readonly reports?: InstanceReports;
   /**
-   * Told in the job that destroys the instance, with that job's projection writes, so the runtime
-   * forgets it in the same job and commits with it. An instance made with it is destroyed when an
-   * evict leaves it `Empty` with nothing waiting and no request held on it; one made without it is
-   * never destroyed: its next read acquires again.
+   * Told `true` as the instance's cell leaves `Empty`, and `false` as it comes back to rest there:
+   * the runtime keeps a resident instance, and lets one at rest go with its key's last holder.
    */
-  readonly destroyed?: (commits: Commits) => void;
+  readonly resident?: (resident: boolean) => void;
+  /**
+   * The close fibers running now, the runtime's one set shared by every instance it made: each
+   * close adds its fiber as it starts and removes it as it ends, so whoever owns the set waits
+   * for every close by waiting for it to empty.
+   */
+  readonly closes: Set<Fiber.Fiber<void>>;
+  /**
+   * Answers a job id no earlier job had: the runtime's one count, shared by every instance it
+   * made, so a job id, and the incarnation named by the job that acquired it, names one piece of
+   * work in the whole runtime.
+   */
+  readonly mint: Mint;
   /**
    * Whether the runtime's `stop` has answered. A job that runs after that still steps and answers
    * its callers, but writes nothing to the realm, which the host may have disposed by then.
@@ -173,7 +184,8 @@ export interface Instance<A> {
   readonly fault: () => Fault | undefined;
   /**
    * Ends the instance: its readers and every later read answer `Stopped`. Answers once the dispose
-   * has been stepped; closing the instance's scope is what waits for its closes.
+   * has been stepped; the closes it orders join the close set the instance was made with, which
+   * is what waits for them.
    */
   readonly dispose: Effect.Effect<void>;
   /**
@@ -287,7 +299,7 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   applyRetry(commits: Commits): void {
-    this.#jobs.apply({ _tag: "Retry" }, commits);
+    this.#jobs.apply({ _tag: "Retry", waiter: newId(this.#shared) }, commits);
   }
 
   fault(): Fault | undefined {
@@ -347,42 +359,18 @@ class LiveInstance<A> implements Instance<A> {
 }
 
 /**
- * Makes an instance in the caller's scope. Closing that scope disposes it and waits for every
- * close it ordered, so no acquire's finalizer outlives the scope.
+ * Makes an instance that forks its work in `context` and adds its close fibers to
+ * `options.closes`. It holds no scope: whoever owns the set disposes the instance and waits for
+ * the set to empty.
  */
-export const makeInstance = <A, E>(
-  options: InstanceOptions<A, E>
-): Effect.Effect<Instance<A>, never, Scope.Scope> =>
-  Effect.gen(function* () {
-    const context = yield* Effect.context<never>();
-    const shared = makeInstanceState(options, context);
-    // A handle still bound to the destroyed instance reads it, so its params go back to the key's
-    // first, as the key's next instance starts with them.
-    const { destroyed: forget } = options;
-    const jobs = new InstanceJobs(
-      shared,
-      forget === undefined
-        ? undefined
-        : (commits) => {
-            shared.params = options.params ?? noValue;
-            forget(commits);
-          }
-    );
-    yield* watchValidity(shared, jobs);
-    const instance = new LiveInstance(shared, jobs);
-    shared.self = instance;
-
-    // The dispose job starts every close the instance still owes, so once it has run, `closes`
-    // holds each one: the finalizer waits for its own job and its own closes, nothing wider. A
-    // destroyed instance owes none, and is left undisposed, so a pinned call that still meets it
-    // answers `Evicted`, as its ended incarnation does, rather than `Stopped`.
-    yield* Effect.addFinalizer(() =>
-      Effect.gen(function* () {
-        if (!destroyed(shared)) {
-          yield* instance.dispose;
-        }
-        yield* Effect.forEach([...(shared.closes ?? [])], Fiber.await, { discard: true });
-      })
-    );
-    return instance;
-  });
+export const newInstance = <A, E>(
+  options: InstanceOptions<A, E>,
+  context: Context.Context<never>
+): Instance<A> => {
+  const shared = makeInstanceState(options, context);
+  const jobs = new InstanceJobs(shared);
+  watchValidity(shared, jobs);
+  const instance = new LiveInstance(shared, jobs);
+  shared.self = instance;
+  return instance;
+};

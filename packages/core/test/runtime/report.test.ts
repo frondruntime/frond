@@ -4,11 +4,11 @@
 // in sight.
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
-import { Data, Effect, Exit, Fiber, Option, Tracer } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Fiber, Option, Tracer } from "effect";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { makeRuntime } from "../../src/runtime/runtime";
-import { errorOf, host, run, turns } from "./runtimeTestFixtures";
+import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
 
 class NotFound extends Data.TaggedError("NotFound")<{
   readonly resource: string;
@@ -108,7 +108,7 @@ describe("a failure report", () => {
       recovery: "terminal",
       report: "report",
       runtime: runtime.id,
-      node: { name: "Orders", instance: 1, incarnation: 1 },
+      node: { name: "Orders", incarnation: 1 },
       work: { kind: "call", call: "load", run: null, job: report.work.job },
       workflow: null,
       cause: [
@@ -255,7 +255,7 @@ describe("a failure report", () => {
       code: "Busy",
       recovery: "unknown",
       report: "report",
-      node: { name: "Session", instance: 1, incarnation: 1 },
+      node: { name: "Session", incarnation: 1 },
       work: { kind: "acquire", call: null, run: null, job: report.work.job },
       fingerprint: "Busy|Session|acquire",
     });
@@ -500,7 +500,6 @@ describe("the exporters", () => {
       "frond.report": "report",
       "frond.fingerprint": "NotFound|orders-missing|call",
       "frond.node": "Orders",
-      "frond.instance": "1",
       "frond.incarnation": "1",
       "frond.work": "call",
       "frond.call": "load",
@@ -795,5 +794,385 @@ describe("a call's finalizer that dies while the call is interrupted", () => {
     await run(turns);
     expect(failures).toEqual([]);
     await run(runtime.stop);
+  });
+});
+
+describe("a defect no caller is left to take", () => {
+  test("is logged when a watcher of busy makes the caller leave after the call settled", async () => {
+    const { runtime, realm, failures } = host();
+    const broken = new Error("close failed");
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* () {
+              yield* Effect.addFinalizer(() => Effect.die(broken));
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    const desk = runtime.handle(Desk);
+    await run(desk.read);
+    const controller = new AbortController();
+    // The lane goes idle as the call settles, before its answer reaches the caller.
+    const unwatch = Realm.watch(realm, desk.busy, (busy) => {
+      if (!busy) {
+        controller.abort();
+      }
+    });
+    const answer = await Frond.runEffect(desk.operations.save(), { signal: controller.signal });
+    unwatch();
+    await run(runtime.stop);
+    expect(answer).toEqual({ _tag: "Interrupted", reason: "Aborted" });
+    expect(failures).toEqual([broken]);
+  });
+});
+
+describe("a call's finalizer that dies after its body failed", () => {
+  // A desk whose `save` holds a finalizer that dies, and fails once `finish` opens.
+  const deskOf = (
+    broken: Error,
+    started: Deferred.Deferred<void>,
+    finish: Deferred.Deferred<void>
+  ) =>
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* () {
+              yield* Effect.addFinalizer(() => Effect.die(broken));
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(finish);
+              return yield* Effect.fail("offline");
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {};
+
+  test("is logged, and the caller's answer still holds the body's error", async () => {
+    const { runtime, failures } = host();
+    const broken = new Error("close failed");
+    const started = open();
+    const finish = open();
+    const desk = runtime.handle(deskOf(broken, started, finish));
+    await run(desk.read);
+    const saving = Frond.runEffect(desk.operations.save());
+    await run(Deferred.await(started));
+    release(finish);
+    const answer = await saving;
+    await run(turns);
+    await run(runtime.stop);
+    expect(answer).toEqual({ _tag: "Failure", error: "offline" });
+    expect(failures).toEqual([broken]);
+  });
+
+  test("fails the Effect face with Failed holding the body's error", async () => {
+    const { runtime, failures } = host();
+    const broken = new Error("close failed");
+    const started = open();
+    const finish = open();
+    const desk = runtime.handle(deskOf(broken, started, finish));
+    await run(desk.read);
+    const saving = run(Effect.flip(desk.operations.save()));
+    await run(Deferred.await(started));
+    release(finish);
+    const error = await saving;
+    await run(turns);
+    await run(runtime.stop);
+    expect(error).toEqual({ _tag: "Failed", failure: "offline" });
+    expect(failures).toEqual([broken]);
+  });
+
+  test("is logged when the caller leaves in the turn the body fails", async () => {
+    const { runtime, failures } = host();
+    const broken = new Error("close failed");
+    const started = open();
+    const finish = open();
+    const desk = runtime.handle(deskOf(broken, started, finish));
+    await run(desk.read);
+    const controller = new AbortController();
+    const saving = Frond.runEffect(desk.operations.save(), { signal: controller.signal });
+    await run(Deferred.await(started));
+    release(finish);
+    controller.abort();
+    const answer = await saving;
+    await run(turns);
+    await run(runtime.stop);
+    expect(answer).toEqual({ _tag: "Interrupted", reason: "Aborted" });
+    // The body's own error, which nobody took either, may be logged beside it.
+    expect(failures).toContain(broken);
+  });
+});
+
+describe("a call's finalizer that dies after every caller left", () => {
+  test("is logged through the scheduler when the only caller leaves just after the body is let finish", async () => {
+    const { runtime, failures } = host();
+    const [started, finish] = [open(), open()];
+    const broken = new Error("socket close failed");
+    class Search extends Frond.Node(
+      { name: "Search", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          query: Frond.Operation(
+            function* () {
+              yield* Effect.addFinalizer(() => Effect.die(broken));
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(finish);
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const search = runtime.handle(Search);
+    await run(search.read);
+    const leaving = new AbortController();
+    const querying = Frond.runEffect(search.operations.query(), { signal: leaving.signal });
+    await run(Deferred.await(started));
+    release(finish);
+    leaving.abort();
+    expect(await querying).toEqual({ _tag: "Interrupted", reason: "Aborted" });
+    await run(turns);
+    await run(runtime.stop);
+    expect(failures).toEqual([broken]);
+  });
+});
+
+describe("a defect no answer holds", () => {
+  test("of a refresh finalizer, with no caller on the refresh, is logged", async () => {
+    const realm = Realm.make();
+    const { runtime, failures } = host(realm);
+    const broken = new Error("refresh finalizer died");
+    class Feed extends Frond.Node(
+      {
+        name: "Feed",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.addFinalizer(() => Effect.die(broken));
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const feed = runtime.handle(Feed);
+    await run(feed.read);
+    await run(feed.validity.invalidate);
+    await run(feed.read);
+    await run(turns);
+    const refreshState = Realm.untracked(realm, (read) => read(feed.refreshState));
+    await run(runtime.stop);
+    expect(refreshState._tag).toBe("Defect");
+    expect(failures).toEqual([broken]);
+  });
+
+  test("of an acquire that dies after its only reader left is logged", async () => {
+    const { runtime, failures } = host();
+    const broken = new Error("acquire died");
+    const dying: Array<string> = [];
+    const started = open();
+    const gate = open();
+    class Source extends Frond.Node(
+      { name: "Source", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(gate);
+            dying.push("dying");
+            return yield* Effect.die(broken);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const controller = new AbortController();
+    const reading = Frond.runEffect(runtime.handle(Source).read, { signal: controller.signal });
+    await run(Deferred.await(started));
+    // The acquire dies as the gate opens, in the same turn its only reader leaves.
+    release(gate);
+    controller.abort();
+    await reading;
+    await run(turns);
+    await run(runtime.stop);
+    expect(dying).toEqual(["dying"]);
+    expect(failures).toEqual([broken]);
+  });
+
+  // The readers and queued callers of an acquire that dies, those `leave` marks leaving `hops`
+  // scheduler jobs after its gate opens: before its settle, between the settle and their answers,
+  // or after them. A defect none of them hears is logged once, and one that one of them hears is
+  // never logged.
+  const leaving = async (
+    who: ReadonlyArray<"reader" | "caller">,
+    leave: ReadonlyArray<boolean>,
+    hops: number
+  ) => {
+    const { runtime, failures, scheduler } = host();
+    const broken = new Error("acquire died");
+    const gate = open();
+    class Source extends Frond.Node(
+      { name: "Source", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* Deferred.await(gate);
+            return yield* Effect.die(broken);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* () {
+              return yield* Effect.succeed("saved");
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    const source = runtime.handle(Source);
+    const exits = await run(
+      Effect.gen(function* () {
+        const fibers: Array<Fiber.Fiber<unknown, Frond.ReadError>> = [];
+        for (const one of who) {
+          const work: Effect.Effect<unknown, Frond.ReadError> =
+            one === "reader" ? source.read : source.operations.save();
+          fibers.push(yield* Effect.forkChild(work, { startImmediately: true }));
+          yield* turns;
+        }
+        release(gate);
+        // Each hop is one task on the instances' scheduler, the queue the settle and its answers
+        // are jobs on, so the callers leave between any two of them.
+        const hop = (left: number): void => {
+          if (left === 0) {
+            fibers.forEach((fiber, index) => {
+              if (leave[index] === true) {
+                fiber.interruptUnsafe();
+              }
+            });
+            return;
+          }
+          scheduler.post("hop", () => {
+            hop(left - 1);
+            return [];
+          });
+        };
+        hop(hops);
+        yield* turns;
+        return yield* Effect.forEach(fibers, (fiber) => Fiber.await(fiber));
+      })
+    );
+    await run(turns);
+    await run(runtime.stop);
+    const answered = exits.map((exit) =>
+      Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? "left" : "answered"
+    );
+    return { answered, logged: failures.filter((each) => each === broken).length };
+  };
+
+  for (const [name, who, leave] of [
+    ["its only reader leaves", ["reader"], [true]],
+    ["each of its two readers leaves", ["reader", "reader"], [true, true]],
+    ["one of its two readers leaves", ["reader", "reader"], [true, false]],
+    ["its only queued caller leaves", ["caller"], [true]],
+    ["its reader and its queued caller leave", ["reader", "caller"], [true, true]],
+  ] as const) {
+    test(`of an acquire that dies as ${name}, however late, is logged once unless heard`, async () => {
+      for (let hops = 0; hops < 12; hops += 1) {
+        const { answered, logged } = await leaving(who, leave, hops);
+        const anyHeard = answered.some((each) => each === "answered");
+        expect({ hops, answered, logged }).toEqual({
+          hops,
+          answered,
+          logged: anyHeard ? 0 : 1,
+        });
+      }
+    });
+  }
+
+  test("of an evicted acquire whose interruption cleanup dies is logged", async () => {
+    const { runtime, failures } = host();
+    const broken = new Error("interruption cleanup died");
+    const started = open();
+    class Source extends Frond.Node(
+      { name: "Source", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* Deferred.succeed(started, undefined);
+            return yield* Effect.ensuring(Effect.never, Effect.die(broken));
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const source = runtime.handle(Source);
+    const reading = Frond.runEffect(source.read);
+    await run(Deferred.await(started));
+    await run(source.evict);
+    await reading;
+    await run(turns);
+    await run(runtime.stop);
+    expect(failures).toEqual([broken]);
+  });
+
+  test("of two acquire finalizers that die at stop is logged for each", async () => {
+    const { runtime, failures } = host();
+    const first = new Error("first finalizer died");
+    const second = new Error("second finalizer died");
+    class Source extends Frond.Node(
+      { name: "Source", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* Effect.addFinalizer(() => Effect.die(first));
+            yield* Effect.addFinalizer(() => Effect.die(second));
+            return 1;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Source).read);
+    await run(Effect.exit(runtime.stop));
+    await run(turns);
+    expect(failures).toHaveLength(2);
+    expect(failures).toContain(first);
+    expect(failures).toContain(second);
   });
 });

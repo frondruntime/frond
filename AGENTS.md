@@ -104,7 +104,7 @@ so Sorus's `src` is read with no build.
     result counts only if it ran after the last relevant edit. Run `bun run check` on the last
     commit and put the result in the hand-back.
 11. **No ruling or skill IDs in source.** A comment states the reason in place, so it reads
-    without another page. The kernel's row labels (`R1` to `R50`, `P1`, `P2`) stay: they name a
+    without another page. The kernel's row labels (`R1` to `R57`, `P1`, `P2`) stay: they name a
     transition in the same source.
 
 ## How a change is made

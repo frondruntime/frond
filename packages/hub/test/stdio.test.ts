@@ -1,6 +1,9 @@
 // The `frond-hub` bin as an agent runs it: spawned with MCP on its stdin and stdout, the first
-// process on a port owning it and a later one following the first.
+// process on a port owning it and a later one following the first, and a replay of a recording.
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Frond } from "@frondruntime/core";
 import { Testing, type TestRuntime } from "@frondruntime/core/testing";
 import {
@@ -8,12 +11,14 @@ import {
   ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED as attachDevtools,
 } from "@frondruntime/devtools";
 import { Box } from "@frondruntime/sorus";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import { Observed } from "../src/hub";
 import {
   type Answer,
   eventually,
   failureOf,
   type HubProcess,
+  openFake,
   run,
   spawnHub,
   successOf,
@@ -50,10 +55,19 @@ afterEach(async () => {
   }
 });
 
-const spawned = async (port: number): Promise<HubProcess> => {
-  const hub = await spawnHub(port);
+const spawnedWith = async (args: ReadonlyArray<string>): Promise<HubProcess> => {
+  const hub = await spawnHub(args);
   cleanups.push(hub.kill);
   return hub;
+};
+
+const spawned = (port: number): Promise<HubProcess> => spawnedWith(["--port", String(port)]);
+
+// A directory of its own for the test's files, removed after it.
+const scratch = (): string => {
+  const directory = mkdtempSync(join(tmpdir(), "frond-hub-stdio-"));
+  cleanups.push(async () => rmSync(directory, { recursive: true, force: true }));
+  return directory;
 };
 
 const attachedTo = async (attachUrl: string) => {
@@ -69,16 +83,14 @@ const attachedTo = async (attachUrl: string) => {
   return { runtime, attachment };
 };
 
-const isAttached = async (client: TestClient, attached = true) => {
-  const { runtimes } = successOf(await client.call("list_runtimes")) as {
-    runtimes: ReadonlyArray<{ runtime: string; attached: boolean }>;
-  };
-  return runtimes.some((each) => each.runtime === "shop" && each.attached === attached);
-};
-
-const untilAttached = (client: TestClient, attached = true) =>
+const untilAttached = (client: TestClient, attached = true, runtime = "shop") =>
   eventually(
-    () => isAttached(client, attached),
+    async () => {
+      const { runtimes } = successOf(await client.call("list_runtimes")) as {
+        runtimes: ReadonlyArray<{ runtime: string; attached: boolean }>;
+      };
+      return runtimes.some((each) => each.runtime === runtime && each.attached === attached);
+    },
     (done) => done
   );
 
@@ -141,7 +153,6 @@ describe("frond-hub over stdio", () => {
         instances: [
           {
             node: "Desk",
-            instance: 1,
             keyText: "",
             incarnation: 1,
             state: "Ready",
@@ -152,7 +163,9 @@ describe("frond-hub over stdio", () => {
           },
         ],
       });
-      const desk = successOf(await hub.call("read_node", { runtime: "shop", instance: 1 }));
+      const desk = successOf(
+        await hub.call("read_node", { runtime: "shop", node: "Desk", keyText: "" })
+      );
       expect(desk).toMatchObject({ node: "Desk", value: { seats: 4, token: "<redacted>" } });
       expect(JSON.stringify(desk)).not.toContain("desk-secret");
 
@@ -172,7 +185,14 @@ describe("frond-hub over stdio", () => {
         seqsOf(await hub.call("read_events", { runtime: "shop", tag: "AcquireEnded" }))
       ).toStrictEqual(all.slice(1, 2));
       expect(
-        seqsOf(await hub.call("read_timeline", { runtime: "shop", instance: 1, incarnation: 1 }))
+        seqsOf(
+          await hub.call("read_timeline", {
+            runtime: "shop",
+            node: "Desk",
+            keyText: "",
+            incarnation: 1,
+          })
+        )
       ).toStrictEqual(all);
       expectOnlyJsonRpc(hub);
     },
@@ -197,19 +217,21 @@ describe("frond-hub over stdio", () => {
       for (const [name, input] of [
         ["list_runtimes", {}],
         ["read_state", { runtime: "shop" }],
-        ["read_node", { runtime: "shop", instance: 1 }],
+        ["read_node", { runtime: "shop", node: "Desk", keyText: "" }],
         ["read_events", { runtime: "shop", limit: 1 }],
         ["read_events", { runtime: "shop", afterIndex: 1 }],
         ["read_events", { runtime: "shop", tag: "AcquireStarted", node: "Desk" }],
-        ["read_timeline", { runtime: "shop", instance: 1, incarnation: 1, job: 1 }],
+        ["read_timeline", { runtime: "shop", node: "Desk", keyText: "", incarnation: 1, job: 1 }],
         ["read_state", { runtime: "nowhere" }],
-        ["read_node", { runtime: "shop", instance: 9 }],
+        ["read_node", { runtime: "shop", node: "Nowhere", keyText: "" }],
       ] as const) {
         expect(await follower.call(name, input)).toStrictEqual(await owner.call(name, input));
       }
-      expect(failureOf(await follower.call("read_node", { runtime: "shop", instance: 9 }))).toBe(
-        "NodeNotFound"
-      );
+      expect(
+        failureOf(
+          await follower.call("read_node", { runtime: "shop", node: "Nowhere", keyText: "" })
+        )
+      ).toBe("NodeNotFound");
 
       await attachment.close();
       await untilAttached(follower, false);
@@ -252,7 +274,7 @@ describe("frond-hub over stdio", () => {
       for (const [name, input] of [
         ["list_runtimes", {}],
         ["read_state", { runtime: "shop" }],
-        ["read_node", { runtime: "shop", instance: 1 }],
+        ["read_node", { runtime: "shop", node: "Desk", keyText: "" }],
         ["read_events", { runtime: "shop" }],
       ] as const) {
         const answer = await follower.call(name, input);
@@ -286,6 +308,132 @@ describe("frond-hub over stdio", () => {
       await hub.closeStdin();
       expect(await hub.exited).toBe(0);
       expect(Date.now() - began).toBeLessThan(1000);
+    },
+    spawnTimeout
+  );
+
+  test(
+    "--record writes the owner's session, a follower given the same file leaves it whole, and --replay serves it again",
+    async () => {
+      const file = join(scratch(), "session.jsonl");
+      const owner = await spawnedWith(["--port", "0", "--record", file]);
+      expect(owner.role).toBe("owner");
+
+      const { runtime, attachment } = await attachedTo(owner.attachUrl);
+      await untilAttached(owner);
+      await run(runtime.handle(Desk).read);
+      await eventually(
+        async () => seqsOf(await owner.call("read_events", { runtime: "shop" })),
+        (seqs) => seqs.length >= 2
+      );
+      // The follower starts once the owner has written frames, so a follower that emptied the
+      // file would lose them.
+      const written = readFileSync(file, "utf8");
+      expect(written).toContain("shop");
+      const follower = await spawnedWith(["--port", String(owner.port), "--record", file]);
+      expect(follower.role).toBe("follower");
+      expect(follower.stderr()).toContain("frond-hub: not recording: only the owner sees frames");
+      expect(readFileSync(file, "utf8").startsWith(written)).toBe(true);
+      await attachment.close();
+      await untilAttached(owner, false);
+      // An attachment still open when the owner stops, so the recording ends with its close.
+      const raw = await openFake(owner.attachUrl);
+      cleanups.push(raw.close);
+      raw.send({
+        _tag: "Hello",
+        version: 2,
+        name: "raw",
+        runtimeId: "runtime_raw",
+        values: "full",
+        actions: [],
+      });
+      await untilAttached(owner, true, "raw");
+
+      const calls = [
+        ["read_events", { runtime: "shop" }],
+        ["read_events", { runtime: "shop", limit: 1 }],
+        ["read_events", { runtime: "shop", tag: "AcquireEnded" }],
+        ["read_timeline", { runtime: "shop", node: "Desk", keyText: "" }],
+        ["search_log", { runtime: "shop" }],
+      ] as const;
+      const listed = successOf(await owner.call("list_runtimes")) as {
+        readonly runtimes: ReadonlyArray<Record<string, unknown>>;
+      };
+      const answers: Array<Answer> = [];
+      for (const [name, input] of calls) {
+        answers.push(await owner.call(name, input));
+      }
+
+      await follower.closeStdin();
+      expect(await follower.exited).toBe(0);
+      await owner.closeStdin();
+      expect(await owner.exited).toBe(0);
+
+      const lines = readFileSync(file, "utf8").split("\n");
+      expect(lines.pop()).toBe("");
+      expect(JSON.parse(lines[0] ?? "")).toStrictEqual({
+        _tag: "Recording",
+        format: 1,
+        protocol: 2,
+        ringSize: 10_000,
+      });
+      const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Observed));
+      const observed = lines.slice(1).map((each) => decode(each));
+      const rawConnection = observed.find(
+        (each) => each._tag === "Received" && each.frame.includes("runtime_raw")
+      )?.connection;
+      expect(observed.at(-1)).toMatchObject({ _tag: "Closed", connection: rawConnection });
+
+      const replay = await spawnedWith(["--replay", file]);
+      expect(replay.role).toBe("replay");
+      expect(successOf(await replay.call("list_runtimes"))).toStrictEqual({
+        ...listed,
+        runtimes: listed.runtimes.map((each) => ({ ...each, attached: false })),
+      });
+      for (const [index, [name, input]] of calls.entries()) {
+        expect(await replay.call(name, input)).toStrictEqual(answers[index] as Answer);
+      }
+      expect(failureOf(await replay.call("read_state", { runtime: "shop" }))).toBe(
+        "RuntimeDetached"
+      );
+      expect(failureOf(await replay.call("read_state", { runtime: "nowhere" }))).toBe(
+        "RuntimeNotFound"
+      );
+      expectOnlyJsonRpc(replay);
+      await replay.closeStdin();
+      expect(await replay.exited).toBe(0);
+    },
+    spawnTimeout
+  );
+
+  test(
+    "refuses flags that do not go together, and a file that is not a recording",
+    async () => {
+      const directory = scratch();
+      const notes = join(directory, "notes.txt");
+      writeFileSync(notes, "not a recording\n");
+      const missing = join(directory, "missing.jsonl");
+      for (const [args, reason] of [
+        [["--replay", notes, "--port", "0"], "takes no --port or --record"],
+        [
+          ["--replay", notes, "--record", join(directory, "again.jsonl")],
+          "takes no --port or --record",
+        ],
+        [["--record"], "--record needs a value"],
+        [["--bogus"], "unknown argument --bogus"],
+        [["--replay", missing], missing],
+        [["--replay", notes], "Line 1"],
+      ] as const) {
+        const failure = await spawnHub(args).then(
+          (hub) => {
+            cleanups.push(hub.kill);
+            return `it started as ${hub.role}`;
+          },
+          (error: unknown) => String(error)
+        );
+        expect(failure).toContain("exited without its stderr line");
+        expect(failure).toContain(reason);
+      }
     },
     spawnTimeout
   );

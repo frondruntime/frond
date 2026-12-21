@@ -53,10 +53,9 @@ export interface Report {
   readonly report: Exclude<Reporting, "silent">;
   /** The id of the runtime that ran the work. */
   readonly runtime: string;
-  /** The node, its instance's ordinal and the incarnation, as its events and spans name them. */
+  /** The node and the incarnation, as its events and spans name them. */
   readonly node: {
     readonly name: string;
-    readonly instance: number;
     readonly incarnation: number;
   } | null;
   /**
@@ -244,7 +243,6 @@ export const tags = (report: Report, options?: ExportOptions): Readonly<Record<s
     ["frond.report", report.report],
     ["frond.fingerprint", report.fingerprint],
     ["frond.node", report.node?.name],
-    ["frond.instance", report.node?.instance],
     ["frond.incarnation", report.node?.incarnation],
     ["frond.work", report.work.kind],
     ["frond.call", report.work.call],

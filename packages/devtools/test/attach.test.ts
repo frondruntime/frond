@@ -101,7 +101,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
     const connection = await hub.connection();
     expect(await connection.next()).toStrictEqual({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "shop",
       runtimeId: runtime.id,
       values: "full",
@@ -125,7 +125,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
     const connection = await hub.connection();
     expect(await connection.next()).toStrictEqual({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "frond",
       runtimeId: runtime.id,
       values: "full",
@@ -175,7 +175,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
     const second = await hub.connection();
     expect(await second.next()).toStrictEqual({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "frond",
       runtimeId: runtime.id,
       values: "full",

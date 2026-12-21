@@ -8,7 +8,7 @@
 import type { InterruptReason } from "../interruption/interruptReason";
 import type { Admission } from "./admission";
 import { onClosed, onDispose, onEvict, onRetry } from "./close";
-import { onDemand, onWithdraw } from "./demand";
+import { onDemand } from "./demand";
 import { onAbort, onCall, onSettled } from "./lane";
 import type { Waiters } from "./waiters";
 
@@ -29,10 +29,11 @@ export interface Call {
   readonly input: unknown;
   readonly admission: Admission;
   /**
-   * The callers still waiting on it, its placer first. A caller leaves this list in the step that
-   * answers it, and only a caller on it is answered, so no caller hears twice.
+   * The callers that own it, its placer first. A caller leaves this list in the step that answers
+   * it, or that hears it leave before the call releases; only a caller on it is answered, so no
+   * caller hears twice.
    */
-  readonly callers: ReadonlyArray<number>;
+  readonly callers: Waiters;
   readonly superseded: boolean;
 }
 
@@ -59,7 +60,7 @@ export type CallerAnswer =
 export interface Releasing {
   /** The job the body runs as, whose `Settled` answers the callers. */
   readonly job: number;
-  readonly callers: ReadonlyArray<number>;
+  readonly callers: Waiters;
   readonly reason: InterruptReason;
   /** The close the body is interrupted under, whose `Closed` answers the callers at the latest. */
   readonly close: number;
@@ -96,8 +97,8 @@ export type Phase =
 
 export interface Cell {
   readonly phase: Phase;
+  /** The current or last incarnation, named by the job that acquired it; 0 before the first. */
   readonly incarnation: number;
-  readonly jobs: number;
 }
 
 /**
@@ -112,12 +113,16 @@ export type Exit =
 
 export type Intent =
   | { readonly _tag: "Demand"; readonly waiter: number }
-  | { readonly _tag: "Withdraw"; readonly waiter: number }
   | {
       readonly _tag: "Call";
       readonly call: Call;
       /** A dependent's call is pinned to the incarnation its view was built over. */
       readonly incarnation?: number;
+      /**
+       * Its caller left before the call arrived; its `Abort` follows. Such a call only ever joins
+       * the running call, so that call hears its callers arrive and leave in the order they did.
+       */
+      readonly left?: true;
     }
   | { readonly _tag: "Abort"; readonly caller: number }
   | {
@@ -126,7 +131,14 @@ export type Intent =
       /** A cascade's evict is stamped with the dependent incarnation it ends. */
       readonly incarnation?: number;
     }
-  | { readonly _tag: "Retry" }
+  | {
+      readonly _tag: "Retry";
+      /**
+       * The demand a retry places when the failed attempt's close still runs, so the next acquire
+       * starts once it ends. No reader waits on it, so its answer reaches no one.
+       */
+      readonly waiter: number;
+    }
   | { readonly _tag: "Dispose" }
   | { readonly _tag: "Settled"; readonly job: number; readonly exit: Exit }
   | { readonly _tag: "Closed"; readonly job: number };
@@ -137,7 +149,11 @@ export type Order =
   | { readonly _tag: "Interrupt"; readonly job: number }
   | { readonly _tag: "Close"; readonly job: number }
   | { readonly _tag: "AnswerWaiter"; readonly to: number; readonly answer: WaiterAnswer }
-  | { readonly _tag: "AnswerCaller"; readonly to: number; readonly answer: CallerAnswer }
+  | {
+      readonly _tag: "AnswerCallers";
+      readonly to: ReadonlyArray<number>;
+      readonly answer: CallerAnswer;
+    }
   | { readonly _tag: "Cascade" }
   | { readonly _tag: "Committed" }
   | { readonly _tag: "Ended"; readonly reason: InterruptReason }
@@ -147,23 +163,31 @@ export type Order =
 export const emptyCell: Cell = {
   phase: { _tag: "Empty" },
   incarnation: 0,
-  jobs: 0,
 };
 
 /** The orders one step collects, in the order the interpreter runs them. */
 export type Orders = Array<Order>;
 
-/** One intent's transition: the cell it leaves, with its orders pushed onto `orders`. */
+/**
+ * Answers a job id no earlier job had. The runtime holds the count, so the step stays pure but for
+ * this call, which it makes only as it starts a job, and no step starts two.
+ */
+export type Mint = () => number;
+
+/**
+ * One intent's transition: the cell it leaves, with its orders pushed onto `orders`, and the job
+ * it starts, if any, stamped with the id `mint` answers.
+ */
 export type Handler<K extends Intent["_tag"]> = (
   cell: Cell,
   intent: Extract<Intent, { readonly _tag: K }>,
-  orders: Orders
+  orders: Orders,
+  mint: Mint
 ) => Cell;
 
 // Every intent has exactly one transition, so adding an intent fails to compile until it has one.
 const transitions: { readonly [K in Intent["_tag"]]: Handler<K> } = {
   Demand: onDemand,
-  Withdraw: onWithdraw,
   Call: onCall,
   Abort: onAbort,
   Settled: onSettled,
@@ -178,11 +202,16 @@ const transition = <K extends Intent["_tag"]>(
   tag: K,
   cell: Cell,
   intent: Extract<Intent, { readonly _tag: K }>,
-  orders: Orders
-): Cell => transitions[tag](cell, intent, orders);
+  orders: Orders,
+  mint: Mint
+): Cell => transitions[tag](cell, intent, orders, mint);
 
-export const step = (cell: Cell, intent: Intent): readonly [Cell, ReadonlyArray<Order>] => {
+export const step = (
+  cell: Cell,
+  intent: Intent,
+  mint: Mint
+): readonly [Cell, ReadonlyArray<Order>] => {
   const orders: Orders = [];
-  const next = transition(intent._tag, cell, intent, orders);
+  const next = transition(intent._tag, cell, intent, orders, mint);
   return [next, orders];
 };

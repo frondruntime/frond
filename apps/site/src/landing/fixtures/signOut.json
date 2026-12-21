@@ -11,9 +11,8 @@
       "seq": 8,
       "at": 2000,
       "node": "Session",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "IncarnationEnded",
       "reason": "Evicted"
     },
@@ -21,19 +20,17 @@
       "seq": 9,
       "at": 2000,
       "node": "Session",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "CloseStarted",
-      "job": 2
+      "job": 4
     },
     {
       "seq": 10,
       "at": 2000,
       "node": "Transport",
-      "instance": 2,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "IncarnationEnded",
       "reason": "Evicted"
     },
@@ -41,17 +38,15 @@
       "seq": 11,
       "at": 2000,
       "node": "Transport",
-      "instance": 2,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "CloseStarted",
-      "job": 2
+      "job": 5
     },
     {
       "seq": 12,
       "at": 2000,
       "node": "Directory",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "IncarnationEnded",
@@ -61,11 +56,10 @@
       "seq": 13,
       "at": 2000,
       "node": "Directory",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CloseStarted",
-      "job": 2
+      "job": 6
     },
     {
       "seq": 14,
@@ -80,33 +74,30 @@
       "seq": 15,
       "at": 2000,
       "node": "Directory",
-      "instance": 1,
       "keyText": "",
       "incarnation": 1,
       "_tag": "CloseEnded",
-      "job": 2,
+      "job": 6,
       "end": "Success"
     },
     {
       "seq": 16,
       "at": 2000,
       "node": "Transport",
-      "instance": 2,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 2,
       "_tag": "CloseEnded",
-      "job": 2,
+      "job": 5,
       "end": "Success"
     },
     {
       "seq": 17,
       "at": 2000,
       "node": "Session",
-      "instance": 3,
       "keyText": "",
-      "incarnation": 1,
+      "incarnation": 3,
       "_tag": "CloseEnded",
-      "job": 2,
+      "job": 4,
       "end": "Success"
     }
   ]

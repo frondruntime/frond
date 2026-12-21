@@ -32,6 +32,14 @@ const Runtime = Schema.String.annotate({
   description: "The runtime's attachment name, as list_runtimes names it in `runtime`.",
 });
 
+const NodeName = Schema.String.annotate({
+  description: "The instance's node name, from read_state.",
+});
+
+const KeyText = Schema.String.annotate({
+  description: "The instance's `keyText`, from read_state; empty for a singleton.",
+});
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 // Each tool only reads, so a client can call it again and again without asking the user.
@@ -74,12 +82,14 @@ const ReadState = readOnly(
   Tool.make("read_state", {
     description:
       "Reads every node instance of an attached runtime now, without the app's values: for " +
-      "each, its `node` name, its `instance` ordinal, its `keyText`, the text that names it " +
-      "among its class's instances, its `key`, its `incarnation`, its `state` " +
-      "(Idle, Pending, Ready, Failed or Defect), the `call` its lane runs when one runs, whether " +
-      "its `live` body runs when it declares one, and the ordinals of its `dependencies`. Call " +
-      "read_node with an `instance` to read one instance in full, its value, failure, defect " +
-      "and params included. `node` and `instance` join an instance to its events in read_events.",
+      "each, its `node` name, its `keyText`, the text that names it among its node's " +
+      "instances, empty for a singleton, its `key`, its `incarnation`, its `state` " +
+      "(Idle while its close runs, Pending, Ready, Failed or Defect), the `call` its lane runs when one runs, whether " +
+      "its `live` body runs when it declares one, and the `node` and `keyText` of each of its " +
+      "`dependencies`. An instance at rest, never read or evicted, is not listed. Call " +
+      "read_node with a `node` and `keyText` to read one instance in full, its value, failure, " +
+      "defect and params included. `node` and `keyText` join an instance to its events in " +
+      "read_events.",
     parameters: Schema.Struct({ runtime: Runtime }),
     success: StateAnswer,
     failure: Schema.Union([...StateFailure.members, HubUnreachable, HubAnswerUnreadable]),
@@ -93,11 +103,8 @@ const ReadNode = readOnly(
       "Reads one node instance of an attached runtime in full, as the app encoded it: its " +
       "state with its value, failure or defect, its params and refresh state, and everything " +
       "read_state shows. A Sorus box reads as its current value and a sensitive value as " +
-      '"<redacted>". `instance` is the ordinal read_state lists.',
-    parameters: Schema.Struct({
-      runtime: Runtime,
-      instance: Schema.Int.annotate({ description: "The instance's ordinal, from read_state." }),
-    }),
+      '"<redacted>". `node` and `keyText` are as read_state lists them.',
+    parameters: Schema.Struct({ runtime: Runtime, node: NodeName, keyText: KeyText }),
     success: NodeAnswer,
     failure: Schema.Union([...NodeFailure.members, HubUnreachable, HubAnswerUnreadable]),
     failureMode: "return",
@@ -116,7 +123,7 @@ const AfterIndex = Schema.optionalKey(
   })
 );
 
-const Ordinal = (description: string) => Schema.Int.annotate({ description });
+const WholeNumber = (description: string) => Schema.Int.annotate({ description });
 
 const ReadEvents = readOnly(
   Tool.make("read_events", {
@@ -126,7 +133,7 @@ const ReadEvents = readOnly(
       "hub kept after that record, so passing the `lastIndex` it answered polls for what came " +
       "since, across a reconnect by another runtime under the same name too. Each event " +
       "is a piece of the runtime's work starting or ending: a node's acquire, call, live run or " +
-      "close, or a workflow's run. A node's event carries its `node` and `instance`, which " +
+      "close, or a workflow's run. A node's event carries its `node` and `keyText`, which " +
       "read_state lists, and its `incarnation`; a workflow's event carries its `workflow` and " +
       "`run` and no `node`. `tag` keeps only events of that `_tag`, and `node` only events of " +
       "that node, so it leaves workflow events out; `limit` and `afterIndex` apply to what they " +
@@ -157,15 +164,16 @@ const ReadTimeline = readOnly(
       "Reads one node instance's events, oldest first, as read_events answers them: with " +
       "`incarnation`, only that incarnation's work, its acquire, calls, live runs, its end and " +
       "its close; with `job`, only that job's start and end, one acquire, call or close; with " +
-      "neither, everything the hub kept of the instance. A job number is the instance's own and " +
-      "never repeats across its incarnations. Take `instance` and `incarnation` from read_state, " +
-      "and `job` from an event. An instance's events the ring dropped are missing here too: " +
+      "neither, everything the hub kept of the instance. Incarnation and job numbers are the " +
+      "runtime's own and never repeat in it. Take `node`, `keyText` and `incarnation` from " +
+      "read_state, and `job` from an event. An instance's events the ring dropped are missing here too: " +
       "`dropped` counts the runtime's losses.",
     parameters: Schema.Struct({
       runtime: Runtime,
-      instance: Ordinal("The instance's ordinal, from read_state."),
-      incarnation: Schema.optionalKey(Ordinal("Only the work of this incarnation.")),
-      job: Schema.optionalKey(Ordinal("Only the events of this job.")),
+      node: NodeName,
+      keyText: KeyText,
+      incarnation: Schema.optionalKey(WholeNumber("Only the work of this incarnation.")),
+      job: Schema.optionalKey(WholeNumber("Only the events of this job.")),
       limit: Limit,
       afterIndex: AfterIndex,
     }),
@@ -201,10 +209,10 @@ const SearchLog = readOnly(
       "kind's name. A report has an `id`, a `code` (the failure's tag, frond/failure or " +
       "frond/defect), its `report` class (report, a failure the app did not expect, or " +
       "expected, one the app answers itself, such as a sign-in it asks for on screen), its " +
-      "`node` with `name`, `instance` and `incarnation`, its `work` with the " +
-      "`job` its events carry, and its `cause` chain. Filters: `kind`; `node` and `instance`, " +
-      "read from an event, a report's node, or a log line's frond.node and frond.instance " +
-      "annotations; `code`, which keeps reports only; `level`, which keeps log lines only; and " +
+      "`node` with `name` and `incarnation`, its `work` with the " +
+      "`job` its events carry, and its `cause` chain. Filters: `kind`; `node` and " +
+      "`incarnation`, read from an event, a report's node, or a log line's frond.node and " +
+      "frond.incarnation annotations; `code`, which keeps reports only; `level`, which keeps log lines only; and " +
       "`text`, which keeps records whose JSON holds it, ignoring case. Passing the last `index` " +
       `read as \`afterIndex\` polls for what came since; \`limit\` (${defaultEventLimit} unless ` +
       "given) keeps the newest. `fill` is how many records the hub keeps for the runtime and " +
@@ -218,7 +226,7 @@ const SearchLog = readOnly(
       node: Schema.optionalKey(
         Schema.String.annotate({ description: "Only records of the node of this name." })
       ),
-      instance: Schema.optionalKey(Ordinal("Only records of the instance of this ordinal.")),
+      incarnation: Schema.optionalKey(WholeNumber("Only records of this incarnation.")),
       code: Schema.optionalKey(
         Schema.String.annotate({ description: "Only reports of this code." })
       ),
@@ -261,9 +269,10 @@ const Target = {
   runtimeId: Schema.String.annotate({
     description:
       "The runtime's `runtimeId`, from list_runtimes: an action aimed at a runtime that another " +
-      "has since replaced under the same name is refused, since its ordinals name other instances.",
+      "has since replaced under the same name is refused, since its instances are others.",
   }),
-  instance: Ordinal("The instance's ordinal, from read_state."),
+  node: NodeName,
+  keyText: KeyText,
 };
 
 const actFailure = Schema.Union([...ActFailure.members, HubUnreachable, HubAnswerUnreadable]);
@@ -390,19 +399,19 @@ export const mcpServer = (reads: HubReads) =>
           read_timeline: reads.readEvents,
           search_log: reads.searchLog,
           read_sorus_snapshot: reads.readSorus,
-          evict: ({ runtime, runtimeId, instance }) =>
-            reads.act({ runtime, runtimeId, action: { _tag: "Evict", instance } }),
-          retry: ({ runtime, runtimeId, instance }) =>
-            reads.act({ runtime, runtimeId, action: { _tag: "Retry", instance } }),
-          invalidate: ({ runtime, runtimeId, instance }) =>
-            reads.act({ runtime, runtimeId, action: { _tag: "Invalidate", instance } }),
-          refresh: ({ runtime, runtimeId, instance, ...rest }) =>
-            reads.act({ runtime, runtimeId, action: { _tag: "Refresh", instance, ...rest } }),
-          call_operation: ({ runtime, runtimeId, instance, operation, ...rest }) =>
+          evict: ({ runtime, runtimeId, node, keyText }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Evict", node, keyText } }),
+          retry: ({ runtime, runtimeId, node, keyText }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Retry", node, keyText } }),
+          invalidate: ({ runtime, runtimeId, node, keyText }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Invalidate", node, keyText } }),
+          refresh: ({ runtime, runtimeId, node, keyText, ...rest }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "Refresh", node, keyText, ...rest } }),
+          call_operation: ({ runtime, runtimeId, node, keyText, operation, ...rest }) =>
             reads.act({
               runtime,
               runtimeId,
-              action: { _tag: "Call", instance, operation, ...rest },
+              action: { _tag: "Call", node, keyText, operation, ...rest },
             }),
         })
       )

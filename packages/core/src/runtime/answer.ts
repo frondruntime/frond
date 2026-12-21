@@ -6,12 +6,12 @@
 import { Cause, Effect, Exit } from "effect";
 import type { WorkEnd } from "../event";
 import type { InterruptReason } from "../interruption/interruptReason";
-import type { CallerAnswer, Exit as JobExit, WaiterAnswer } from "../kernel/cell";
+import type { CallerAnswer, Exit as JobExit, Order, WaiterAnswer } from "../kernel/cell";
 import type { Output } from "../kernel/scheduler";
 import { hasValue } from "../kernel/value";
 import type { NodeBase } from "../nodeBase";
 import { fileAlso } from "../report";
-import type { InstanceState } from "./instanceState";
+import { type InstanceState, reportDefect } from "./instanceState";
 import type { InstanceReports } from "./reports";
 
 /**
@@ -45,16 +45,28 @@ export const defectOf = (defect: unknown): Fault => {
   return fault;
 };
 
-/** The fault a cause holds that is not an interruption alone: a failure wins over a defect. */
-const faultOf = (cause: Cause.Cause<unknown>): Fault => {
-  const failure = Cause.findErrorOption(cause);
-  if (failure._tag === "None") {
-    return defectOf(Cause.squash(cause));
+/**
+ * How a cause that is not an interruption alone ended: the one fault its answer holds, the first
+ * failure winning over the first defect, and every other defect in it, which no answer holds, such
+ * as that of a finalizer that died after the body failed.
+ */
+const classify = (
+  cause: Cause.Cause<unknown>
+): { readonly fault: Fault; readonly beside: ReadonlyArray<unknown> } => {
+  const defects = cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect);
+  const failure = cause.reasons.find(Cause.isFailReason);
+  if (failure === undefined) {
+    // With no failure the squash is the first defect, so the rest are beside it.
+    return { fault: defectOf(Cause.squash(cause)), beside: defects.slice(1) };
   }
-  const { value } = failure;
-  return typeof value === "object" && value !== null && answeredDefects.has(value)
-    ? (value as Fault)
-    : { _tag: "Failed", failure: value };
+  const value = failure.error;
+  return {
+    fault:
+      typeof value === "object" && value !== null && answeredDefects.has(value)
+        ? (value as Fault)
+        : { _tag: "Failed", failure: value },
+    beside: defects,
+  };
 };
 
 /** A failure the kernel holds, read back as the fault `toJobExit` stored it as. */
@@ -97,7 +109,101 @@ export const toJobExit = (exit: Exit.Exit<unknown, unknown>): JobExit => {
   }
   return Cause.hasInterruptsOnly(exit.cause)
     ? { _tag: "Interrupted", exit }
-    : { _tag: "Failure", failure: faultOf(exit.cause), exit };
+    : { _tag: "Failure", failure: classify(exit.cause).fault, exit };
+};
+
+/**
+ * The defects of a body's exit that may reach nobody: `answer`, the defect its answer holds, which
+ * nobody hears when its callers are not answered with it or have all left; and `beside`, every
+ * other defect in its cause, which no answer holds. Read where its call settles and where its
+ * answer is delivered, so both log from one reading.
+ */
+export const defectsOf = (
+  exit: JobExit
+): { readonly answer: ReadonlyArray<unknown>; readonly beside: ReadonlyArray<unknown> } => {
+  if (exit._tag !== "Failure") {
+    return { answer: [], beside: [] };
+  }
+  const fault = asFault(exit.failure);
+  const { cause } = exit.exit as Exit.Failure<unknown, unknown>;
+  return {
+    answer: fault._tag === "Defect" ? [fault.defect] : [],
+    beside: classify(cause).beside,
+  };
+};
+
+/**
+ * Whether a step's `orders` answer someone with what `exit` ended in: callers with the exit itself,
+ * or readers or callers with its failure. A reader or caller may leave before its answer is
+ * delivered, so the delivery tells whether one heard it: callers' delivery logs the defect it
+ * reaches none of, and the answer by failure is logged behind its deliveries when none heard it.
+ */
+export const answeredIn = (exit: JobExit, orders: ReadonlyArray<Order>): boolean =>
+  orders.some((order) => {
+    if (order._tag === "AnswerCallers" && order.answer._tag === "Exit") {
+      return order.answer.exit === exit.exit;
+    }
+    return failureAnswer(exit, order) !== undefined;
+  });
+
+// The answer by failure `order` gives with the fault `exit` ended in, if it gives one.
+const failureAnswer = (exit: JobExit, order: Order): WaiterAnswer | undefined =>
+  (order._tag === "AnswerWaiter" || order._tag === "AnswerCallers") &&
+  order.answer._tag === "Failure" &&
+  exit._tag === "Failure" &&
+  order.answer.failure === exit.failure
+    ? order.answer
+    : undefined;
+
+/**
+ * Logs the defect `exit` ended in behind the answers a settle's `orders` give with it by failure,
+ * when none of them is heard. Only an acquire's settle gives such an answer: one answer, shared by
+ * every reader and queued caller it reaches, each answered in a job of its own, so any of them may
+ * leave before its answer. The answer is held as the one the instance owes a log for, a delivery
+ * that reaches a resume lets it go, and a job posted behind every delivery logs it if none did.
+ */
+export const logUnlessHeard = <A>(
+  shared: InstanceState<A>,
+  exit: JobExit,
+  orders: ReadonlyArray<Order>,
+  incarnation: number
+): void => {
+  if (exit._tag !== "Failure") {
+    return;
+  }
+  const fault = asFault(exit.failure);
+  const owed = orders
+    .map((order) => failureAnswer(exit, order))
+    .find((answer) => answer !== undefined);
+  if (fault._tag !== "Defect" || owed === undefined) {
+    return;
+  }
+  shared.unheard = owed;
+  shared.scheduler.post("Unheard", () => {
+    if (shared.unheard === owed) {
+      shared.unheard = undefined;
+      reportDefect(shared, fault.defect, incarnation);
+    }
+    return [];
+  });
+};
+
+// A delivered answer that reached a resume was heard, so the defect it holds is owed no log.
+const heard = <A>(shared: InstanceState<A>, answer: WaiterAnswer | CallerAnswer): void => {
+  if (shared.unheard === answer) {
+    shared.unheard = undefined;
+  }
+};
+
+/**
+ * The defects of work that ended with `exit` that only a log tells of: every defect in it when no
+ * answer holds it, and those beside its answer's fault when one does. Every end of work is read
+ * here, a call's, a refresh's, an acquire's, a close's and a live run's, so no defect is lost
+ * for want of a caller and none is told twice.
+ */
+export const unheard = (exit: JobExit, answered: boolean): ReadonlyArray<unknown> => {
+  const { answer, beside } = defectsOf(exit);
+  return answered ? beside : [...answer, ...beside];
 };
 
 /**
@@ -126,7 +232,8 @@ const callOutcome = (
         return Effect.succeed(exit.value);
       }
       if (Cause.hasInterruptsOnly(exit.cause)) {
-        // Its report is built when the first caller is answered with it, and each fault after.
+        // Its report is built once, by the first caller answered with it or, for a refresh, where
+        // the refresh lands, and each fault after is filed under it.
         reports.interrupted(exit);
         const defect: ReadError = defectOf(exit.cause);
         fileAlso(defect, exit);
@@ -134,7 +241,7 @@ const callOutcome = (
       }
       // Each caller gets a fault of its own, filed under the report of the body's occurrence, which
       // was filed under this exit, made for that occurrence alone.
-      const fault = faultOf(exit.cause);
+      const { fault } = classify(exit.cause);
       fileAlso(fault, exit);
       return Effect.fail(fault);
     }
@@ -196,28 +303,52 @@ const resumeOutput = <A, R>(
   return [() => resume(answered)];
 };
 
-/** Answers the reader `to` in its answer job, handing its resume back as the job's output. */
+/**
+ * Answers the reader `to` in its answer job, handing its resume back as the job's output. A reader
+ * that left since the step has no resume; one that has a resume hears the defect its answer holds.
+ */
 export const deliver = <A>(
   shared: InstanceState<A>,
   to: number,
   answer: WaiterAnswer
-): ReadonlyArray<Output> =>
-  resumeOutput(
+): ReadonlyArray<Output> => {
+  const outputs = resumeOutput(
     shared.waiting,
     (resume) => resume,
     to,
     () => outcome(shared, answer)
   );
+  if (outputs.length > 0) {
+    heard(shared, answer);
+  }
+  return outputs;
+};
 
-/** Answers the caller `to` as a reader is answered: as a later job, resumed as its output. */
-export const deliverCall = <A>(
+/**
+ * Answers the callers `to` in one job, as a reader is answered. A caller that left since the step
+ * has no resume; a body's defect that reaches none of them is logged, or nothing would tell of it.
+ * Callers with a resume hear the acquire's defect their answer holds.
+ */
+export const deliverCalls = <A>(
   shared: InstanceState<A>,
-  to: number,
+  to: ReadonlyArray<number>,
   answer: CallerAnswer
-): ReadonlyArray<Output> =>
-  resumeOutput(
-    shared.calling,
-    (caller) => caller.resume,
-    to,
-    () => callOutcome(shared.reports, answer)
+): ReadonlyArray<Output> => {
+  const outputs = to.flatMap((id) =>
+    resumeOutput(
+      shared.calling,
+      (caller) => caller.resume,
+      id,
+      () => callOutcome(shared.reports, answer)
+    )
   );
+  if (outputs.length > 0) {
+    heard(shared, answer);
+  } else if (answer._tag === "Exit") {
+    const exit = toJobExit(answer.exit as Exit.Exit<unknown, unknown>);
+    for (const defect of defectsOf(exit).answer) {
+      reportDefect(shared, defect, shared.cell.incarnation);
+    }
+  }
+  return outputs;
+};

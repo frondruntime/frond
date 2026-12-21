@@ -45,7 +45,7 @@ export interface WorkflowTrace {
 }
 
 // Where an event happened, for a node's work, and what one tag adds to its stamp.
-type Located = Pick<EventBase, "node" | "instance" | "keyText" | "incarnation">;
+type Located = Pick<EventBase, "node" | "keyText" | "incarnation">;
 type Detail = RuntimeEvent extends infer Event
   ? Event extends RuntimeEvent
     ? Omit<Event, keyof Stamp>
@@ -82,20 +82,27 @@ export interface Events {
    * of the reporters that ask for it; a no-op once stopped.
    */
   readonly deliver: (report: Report) => void;
-  /** The trace of the `instance`th instance, made of the node named `node`. */
-  readonly traceOf: (node: string, instance: number, keyText: string) => Trace;
+  /** The trace of the instance of the node named `node` at the key `keyText` names. */
+  readonly traceOf: (node: string, keyText: string) => Trace;
   /** The trace of the runtime's workflow runs. */
   readonly workflows: WorkflowTrace;
   /**
-   * Turns emitting into a no-op, then ends every stream and every sink's queue, then interrupts
-   * every sink's fiber without awaiting it.
+   * Called once `stopped` answers true, when emitting is a no-op: ends every stream and every
+   * sink's queue, then interrupts every sink's fiber without awaiting it.
    */
   readonly stop: () => void;
 }
 
-/** Makes the events of a runtime whose fibers run in `context`, stamped by `clock`. */
-export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock): Events => {
-  const channels = makeChannels(context);
+/**
+ * Makes the events of a runtime whose fibers run in `context`, stamped by `clock`, stopped once
+ * `stopped` answers true.
+ */
+export const makeEvents = (
+  context: Context.Context<never>,
+  clock: Clock.Clock,
+  stopped: () => boolean
+): Events => {
+  const channels = makeChannels(context, stopped);
   const channel = define<RuntimeEvent>("frond.events");
   const reports = define<Report>("frond.reports");
   // Every report, `expected` ones too, for a reporter that asks for them; a separate queue, so an
@@ -115,19 +122,16 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
   // An instance's trace: where its events happened, with methods written once for every instance.
   class InstanceTrace implements Trace {
     readonly #node: string;
-    readonly #instance: number;
     readonly #keyText: string;
 
-    constructor(node: string, instance: number, keyText: string) {
+    constructor(node: string, keyText: string) {
       this.#node = node;
-      this.#instance = instance;
       this.#keyText = keyText;
     }
 
     #at(incarnation: number): Located {
       return {
         node: this.#node,
-        instance: this.#instance,
         keyText: this.#keyText,
         incarnation,
       };
@@ -198,8 +202,7 @@ export const makeEvents = (context: Context.Context<never>, clock: Clock.Clock):
     }
   }
 
-  const traceOf = (node: string, instance: number, keyText: string): Trace =>
-    new InstanceTrace(node, instance, keyText);
+  const traceOf = (node: string, keyText: string): Trace => new InstanceTrace(node, keyText);
 
   const workflows: WorkflowTrace = {
     started: (workflow, run) => {

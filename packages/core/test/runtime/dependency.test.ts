@@ -690,7 +690,7 @@ describe("a dependency", () => {
     expect(failures).toEqual([]);
   });
 
-  test("an abandoned dependent acquire withdraws its read of the dependency", async () => {
+  test("a dependent acquire its reader left keeps its read of the dependency", async () => {
     const { realm, runtime, failures } = host();
     const closed: Array<string> = [];
     class Transport extends Frond.Node(
@@ -731,10 +731,12 @@ describe("a dependency", () => {
 
     await run(Fiber.interrupt(reader));
     await run(turns);
-    expect(closed).toEqual(["Transport"]);
-    expect(stateOf(realm, runtime.handle(Session))).toEqual({ _tag: "Idle" });
-    expect(stateOf(realm, runtime.handle(Transport))).toEqual({ _tag: "Idle" });
+    // The acquires are the nodes': the reader leaving ends neither.
+    expect(closed).toEqual([]);
+    expect(stateOf(realm, runtime.handle(Session))).toEqual({ _tag: "Pending" });
+    expect(stateOf(realm, runtime.handle(Transport))).toEqual({ _tag: "Pending" });
     await run(runtime.stop);
+    expect(closed).toEqual(["Transport"]);
     expect(failures).toEqual([]);
   });
 
@@ -1164,6 +1166,63 @@ describe("a keyed dependency", () => {
     expect(defect).toBeInstanceOf(TypeError);
     expect(String(defect)).toContain("key.id");
     expect(bodies).toEqual([]);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+  test("a read canceled after its request reached the node still loads the whole tree", async () => {
+    const { runtime, failures } = host();
+    const gate = open();
+    let acquired = 0;
+    // A binary tree of levels: each level above the bottom depends on two of the level below, and
+    // the bottom level's acquire waits on `gate`.
+    class Level extends Frond.Node(
+      {
+        name: "Level",
+        key: Frond.Key.structure<{ readonly index: number; readonly id: string }>(),
+        result: Frond.Result.type<number>(),
+        dependencies: Frond.Dependencies(
+          (key): Readonly<Record<string, AnyKeyed>> =>
+            key.index === 0
+              ? {}
+              : {
+                  left: Frond.Dependency.on(Level, { index: key.index - 1, id: `${key.id}L` }),
+                  right: Frond.Dependency.on(Level, { index: key.index - 1, id: `${key.id}R` }),
+                }
+        ),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            acquired += 1;
+            if (ctx.key.index === 0) {
+              yield* Deferred.await(gate);
+            }
+            return yield* Effect.succeed(ctx.key.index);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const depth = 6;
+    const whole = 2 ** (depth + 1) - 1;
+    const controller = new AbortController();
+    const reading = Frond.runEffect(runtime.handle(Level, { index: depth, id: "a" }).read, {
+      signal: controller.signal,
+    });
+    // The read's request has reached the node, and its load waits on the bottom level.
+    await run(turns);
+    controller.abort();
+    expect(await reading).toEqual({ _tag: "Interrupted", reason: "Aborted" });
+    // The load belongs to the node, not to the reader that left, so it runs to the end.
+    release(gate);
+    for (let round = 0; round < depth + 10; round += 1) {
+      await run(turns);
+    }
+    const inspected = runtime.inspect();
+    expect([acquired, inspected.filter((entry) => entry.state === "Ready").length]).toEqual([
+      whole,
+      whole,
+    ]);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });

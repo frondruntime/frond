@@ -638,7 +638,7 @@ const finalChecks = (trial: Trial): void => {
   const acquires = new Map<string, number>();
   for (const event of recorder.events) {
     if (event._tag === "AcquireStarted") {
-      const at = `${event.node}#${event.instance}/${event.incarnation}`;
+      const at = `${event.node}#${event.keyText}/${event.incarnation}`;
       acquires.set(at, (acquires.get(at) ?? 0) + 1);
     }
   }
@@ -651,7 +651,7 @@ const finalChecks = (trial: Trial): void => {
     const open = new Map<string, string>();
     for (const event of recorder.events) {
       const at = `${event._tag.replace(/Started|Ended/, "")} ${"node" in event ? event.node : ""}#${
-        "instance" in event ? event.instance : ""
+        "keyText" in event ? event.keyText : ""
       } job ${"job" in event ? event.job : ""}`;
       if (event._tag === "AcquireStarted" || event._tag === "CallStarted") {
         open.set(at, at);

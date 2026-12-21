@@ -8,11 +8,11 @@ import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures"
 const peek = <V>(realm: Realm, value: Computed<V>): V =>
   Realm.untracked(realm, (read) => read(value));
 
-/** The entry of the instance with ordinal `instance`, which the test expects to be there. */
-const entryOf = (runtime: Frond.Runtime, instance: number): Frond.Inspected => {
-  const entry = runtime.inspect().find((each) => each.instance === instance);
+/** The entry of the instance of `node` at `keyText`, which the test expects to be there. */
+const entryOf = (runtime: Frond.Runtime, node: string, keyText = ""): Frond.Inspected => {
+  const entry = runtime.inspect().find((each) => each.node === node && each.keyText === keyText);
   if (entry === undefined) {
-    throw new Error(`no entry for instance ${instance}`);
+    throw new Error(`no entry for ${node} ${keyText}`);
   }
   return entry;
 };
@@ -67,7 +67,7 @@ class Shop extends Frond.Node(
 ) {}
 
 describe("runtime.inspect", () => {
-  test("answers one entry per instance, in the order they were made, with each one's key", async () => {
+  test("answers one entry per instance, in the order each left rest, with each one's key", async () => {
     const { runtime, failures } = host();
     const given = { id: "a" };
     const handles: ReadonlyArray<Frond.Handle<unknown>> = [
@@ -87,7 +87,6 @@ describe("runtime.inspect", () => {
     expect(inspected).toStrictEqual([
       {
         node: "Shop",
-        instance: 1,
         keyText: '{"id":"a"}',
         key: { id: "a" },
         incarnation: 1,
@@ -102,10 +101,9 @@ describe("runtime.inspect", () => {
       },
       {
         node: "Transport",
-        instance: 2,
         keyText: "",
         key: undefined,
-        incarnation: 1,
+        incarnation: 2,
         state: "Ready",
         value: { url: "ws://desk" },
         params: undefined,
@@ -117,10 +115,9 @@ describe("runtime.inspect", () => {
       },
       {
         node: "Shop",
-        instance: 3,
         keyText: '{"id":"b"}',
         key: { id: "b" },
-        incarnation: 1,
+        incarnation: 3,
         state: "Ready",
         value: { id: "b" },
         params: undefined,
@@ -195,7 +192,7 @@ describe("runtime.inspect", () => {
 
     release(gate);
     await run(Fiber.join(reading));
-    const ready = entryOf(runtime, 1);
+    const ready = entryOf(runtime, "Slow");
     const state = readyResult(peek(realm, slow.state));
     expect(state._tag).toBe("Ready");
     expect(ready.state).toBe("Ready");
@@ -206,21 +203,23 @@ describe("runtime.inspect", () => {
 
     const broken = runtime.handle(Broken);
     expect(await errorOf(broken.read)).toEqual({ _tag: "Failed", failure: "no desk" });
-    expect(entryOf(runtime, 2)).toMatchObject({ state: "Failed", failure: "no desk" });
-    expect("defect" in entryOf(runtime, 2)).toBe(false);
+    expect(entryOf(runtime, "Broken")).toMatchObject({ state: "Failed", failure: "no desk" });
+    expect("defect" in entryOf(runtime, "Broken")).toBe(false);
 
     const dying = runtime.handle(Dying);
     expect(await errorOf(dying.read)).toEqual({ _tag: "Defect", defect: "desk defect" });
-    expect(entryOf(runtime, 3)).toMatchObject({ state: "Defect", defect: "desk defect" });
-    expect("failure" in entryOf(runtime, 3)).toBe(false);
+    expect(entryOf(runtime, "Dying")).toMatchObject({ state: "Defect", defect: "desk defect" });
+    expect("failure" in entryOf(runtime, "Dying")).toBe(false);
 
-    // An evict with no reader behind it destroys the instance, which leaves the inspection; the
-    // next read makes the key's next instance, at the next ordinal.
+    // An evict with no reader behind it brings the instance to rest, which leaves the inspection;
+    // the next read acquires the key's next incarnation.
     await run(slow.evict);
     await run(turns);
-    expect(runtime.inspect().map((each) => each.instance)).toEqual([2, 3]);
+    expect(runtime.inspect().map((each) => each.node)).toEqual(["Broken", "Dying"]);
     await run(slow.read);
-    expect(entryOf(runtime, 4)).toMatchObject({ node: "Slow", state: "Ready", incarnation: 1 });
+    const again = entryOf(runtime, "Slow");
+    expect(again).toMatchObject({ state: "Ready" });
+    expect(again.incarnation).toBeGreaterThan(ready.incarnation);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -253,9 +252,9 @@ describe("runtime.inspect", () => {
     ) {}
     const orders = runtime.handle(Orders);
     await run(orders.read);
-    expect(entryOf(runtime, 1).params).toBe(peek(realm, orders.params));
+    expect(entryOf(runtime, "Orders").params).toBe(peek(realm, orders.params));
     await run(orders.refresh({ page: 2 }));
-    const landed = entryOf(runtime, 1);
+    const landed = entryOf(runtime, "Orders");
     expect(landed.params).toEqual({ page: 2 });
     expect(landed.params).toBe(peek(realm, orders.params));
     expect(landed.refreshState).toEqual({ _tag: "Settled" });
@@ -264,7 +263,7 @@ describe("runtime.inspect", () => {
       _tag: "Failed",
       failure: "no such page",
     });
-    const failed = entryOf(runtime, 1);
+    const failed = entryOf(runtime, "Orders");
     expect(failed.refreshState).toEqual({ _tag: "Failed", failure: "no such page" });
     expect(failed.refreshState).toBe(peek(realm, orders.refreshState));
     expect(failed.params).toEqual({ page: 2 });
@@ -294,12 +293,12 @@ describe("runtime.inspect", () => {
     const desk = runtime.handle(Desk);
     const reading = Effect.runFork(desk.read);
     await run(turns);
-    const pending = entryOf(runtime, 1);
+    const pending = entryOf(runtime, "Desk");
     expect(pending.busy).toBe(true);
     expect(pending.landedAt).toBeUndefined();
     release(gate);
     await run(Fiber.join(reading));
-    const landed = entryOf(runtime, 1);
+    const landed = entryOf(runtime, "Desk");
     expect(landed.busy).toBe(peek(realm, desk.busy));
     expect(landed.busy).toBe(false);
     expect(landed.landedAt).toBe(peek(realm, desk.landedAt));
@@ -345,24 +344,24 @@ describe("runtime.inspect", () => {
     ) {}
     const ledger = runtime.handle(Ledger);
     await run(ledger.read);
-    expect("call" in entryOf(runtime, 1)).toBe(false);
+    expect("call" in entryOf(runtime, "Ledger")).toBe(false);
 
     const call = Effect.runFork(ledger.operations.save(1));
     await run(turns);
-    expect(entryOf(runtime, 1)).toMatchObject({ call: "save", state: "Ready" });
+    expect(entryOf(runtime, "Ledger")).toMatchObject({ call: "save", state: "Ready" });
     release(saving);
     expect(await run(Fiber.join(call))).toBe(1);
-    expect("call" in entryOf(runtime, 1)).toBe(false);
+    expect("call" in entryOf(runtime, "Ledger")).toBe(false);
 
     const refresh = Effect.runFork(ledger.refresh({ page: 2 }));
     await run(turns);
-    expect(entryOf(runtime, 1)).toMatchObject({
+    expect(entryOf(runtime, "Ledger")).toMatchObject({
       call: "refresh",
       refreshState: { _tag: "Running" },
     });
     release(refreshing);
     await run(Fiber.join(refresh));
-    expect("call" in entryOf(runtime, 1)).toBe(false);
+    expect("call" in entryOf(runtime, "Ledger")).toBe(false);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -391,13 +390,13 @@ describe("runtime.inspect", () => {
     await run(feed.read);
     await run(runtime.handle(Transport).read);
     await run(turns);
-    expect("live" in entryOf(runtime, 2)).toBe(false);
-    expect(entryOf(runtime, 1).live).toBe(true);
+    expect("live" in entryOf(runtime, "Transport")).toBe(false);
+    expect(entryOf(runtime, "Feed").live).toBe(true);
 
     // The evict ends the run with the instance, which leaves the inspection.
     await run(feed.evict);
     await run(turns);
-    expect(runtime.inspect().map((each) => each.instance)).toEqual([2]);
+    expect(runtime.inspect().map((each) => each.node)).toEqual(["Transport"]);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -409,22 +408,19 @@ describe("runtime.inspect", () => {
     expect(runtime.inspect()).toHaveLength(0);
 
     await run(session.read);
-    expect(runtime.inspect().map((each) => [each.node, each.instance])).toEqual([
-      ["Session", 1],
-      ["Transport", 2],
-    ]);
-    expect(entryOf(runtime, 1).dependencies).toEqual([2]);
-    expect(entryOf(runtime, 2).dependencies).toEqual([]);
+    expect(runtime.inspect().map((each) => each.node)).toEqual(["Session", "Transport"]);
+    expect(entryOf(runtime, "Session").dependencies).toEqual([{ node: "Transport", keyText: "" }]);
+    expect(entryOf(runtime, "Transport").dependencies).toEqual([]);
 
-    // The evict destroys the dependent; its dependency stays, linked to nothing.
+    // The evict brings the dependent to rest; its dependency stays, linked to nothing.
     await run(session.evict);
     await run(turns);
-    expect(runtime.inspect().map((each) => [each.node, each.instance])).toEqual([["Transport", 2]]);
-    expect(entryOf(runtime, 2)).toMatchObject({ state: "Ready", dependencies: [] });
+    expect(runtime.inspect().map((each) => each.node)).toEqual(["Transport"]);
+    expect(entryOf(runtime, "Transport")).toMatchObject({ state: "Ready", dependencies: [] });
 
     await run(session.read);
-    expect(entryOf(runtime, 3).dependencies).toEqual([2]);
-    // An evict of the dependency ends its dependent's incarnation too, and destroys both.
+    expect(entryOf(runtime, "Session").dependencies).toEqual([{ node: "Transport", keyText: "" }]);
+    // An evict of the dependency ends its dependent's incarnation too, and both come to rest.
     await run(runtime.handle(Transport).evict);
     await run(turns);
     expect(runtime.inspect()).toEqual([]);
@@ -465,7 +461,7 @@ describe("runtime.inspect", () => {
     expect(failures).toEqual([]);
   });
 
-  test("names the node, instance and incarnation an event carries", async () => {
+  test("names the node, key text and incarnation an event carries", async () => {
     const { runtime, failures } = host();
     const recording = Effect.runSync(
       Effect.forkDetach(Stream.runCollect(runtime.events), { startImmediately: true })
@@ -477,16 +473,16 @@ describe("runtime.inspect", () => {
     await run(turns);
     await run(shop.read);
     await run(turns);
-    const entry = entryOf(runtime, 3);
+    const entry = entryOf(runtime, "Shop", '{"id":"a"}');
     await run(runtime.stop);
     const events = await run(Fiber.join(recording));
     const started = events.filter((event) => event._tag === "AcquireStarted").at(-1);
     expect(started).toMatchObject({
       node: entry.node,
-      instance: entry.instance,
+      keyText: entry.keyText,
       incarnation: entry.incarnation,
     });
-    expect(entry).toMatchObject({ node: "Shop", instance: 3, incarnation: 1 });
+    expect(entry).toMatchObject({ node: "Shop", keyText: '{"id":"a"}' });
     expect(failures).toEqual([]);
   });
 

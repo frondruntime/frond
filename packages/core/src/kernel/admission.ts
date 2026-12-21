@@ -2,6 +2,7 @@
 // call is placed, answered, or both, when it arrives. A call meets the calls of its name, and joins
 // only one made with the same input, which its text names.
 import type { Call, CallerAnswer } from "./cell";
+import { idsOf, withWaiter } from "./waiters";
 
 /**
  * How a call meets one already in flight on the lane. `admit` alone decides it, so no call ever
@@ -23,8 +24,12 @@ interface Admitted {
 /** The answer of a call superseded under `latest`. */
 export const superseded: CallerAnswer = { _tag: "Interrupted", reason: "Superseded" };
 
-/** No caller is left on `call`. */
-export const deserted = (call: Call): boolean => call.callers.length === 0;
+/**
+ * Whether the owners of `call` have all left it, which ends it. An operation's callers own it
+ * together; a refresh is the node's own, so it ends for no caller, and its callers only listen.
+ */
+export const deserted = (call: Call): boolean =>
+  call.kind === "operation" && call.callers.size === 0;
 
 /**
  * A running call whose job was already interrupted: superseded by `latest`, or left by every
@@ -58,7 +63,10 @@ export const admit = (
   const current = currentOf(running, call.name);
   // Adds the call's caller to `joined`, the running call or one in the inbox.
   const join = (joined: Call): Admitted => {
-    const grown: Call = { ...joined, callers: [...joined.callers, call.id] };
+    const grown: Call = {
+      ...joined,
+      callers: idsOf(call.callers).reduce(withWaiter, joined.callers),
+    };
     return joined === running
       ? { inbox, running: grown, answers: [], interrupt: false }
       : {
@@ -94,7 +102,7 @@ export const admit = (
       const named = running !== undefined && same(running) ? running : undefined;
       const answers = inbox
         .filter(same)
-        .flatMap((other) => other.callers.map((id) => [id, superseded] as const));
+        .flatMap((other) => idsOf(other.callers).map((id) => [id, superseded] as const));
       return {
         inbox: [...inbox.filter((other) => !same(other)), call],
         running: named === undefined || named.superseded ? running : { ...named, superseded: true },

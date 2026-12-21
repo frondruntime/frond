@@ -275,7 +275,7 @@ const settledFaults = (
   }
   for (const entry of runtime.inspect()) {
     if (entry.busy) {
-      faults.push(`inspect reads ${entry.node} ${entry.instance} busy at a settle`);
+      faults.push(`inspect reads ${entry.node} ${entry.keyText} busy at a settle`);
     }
     if ((entry.landedAt !== undefined) !== (entry.state === "Ready")) {
       faults.push(`inspect reads landedAt ${entry.landedAt} in state ${entry.state}`);
@@ -336,8 +336,8 @@ const stoppedFaults = (at: Started, seen: ReadonlySet<Frond.Report>): Array<stri
   for (const event of events) {
     const tag = event._tag;
     const where =
-      "instance" in event
-        ? `${event.instance}:${"job" in event ? `job ${event.job}` : "run" in event ? `run ${event.run}` : event.incarnation}`
+      "keyText" in event
+        ? `${event.node} ${event.keyText}:${"job" in event ? `job ${event.job}` : "run" in event ? `run ${event.run}` : event.incarnation}`
         : `workflow ${"run" in event ? event.run : ""}`;
     const kind = tag.replace(/Started$|Ended$/, "");
     if (tag.endsWith("Started")) {

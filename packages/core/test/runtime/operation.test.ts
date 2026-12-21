@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Fiber, type Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
-import { Testing } from "../../src/testing";
+import { Testing, type TestRuntime } from "../../src/testing";
 import { readyResult } from "../readyResult";
 import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
 
@@ -683,6 +683,248 @@ describe("a call's lifetime", () => {
     expect(failures).toEqual([]);
   });
 
+  // The only caller of a running `join` call leaves in the same turn as a second caller makes the
+  // same call: which of the two reaches the cell first decides whether the body goes on.
+  for (const first of ["join", "leave"] as const) {
+    const outcome =
+      first === "join"
+        ? "the body goes on for the joiner, runs once, and lands"
+        : "the body is interrupted, and the second call runs a body of its own";
+    test(`${outcome}, when its only caller ${first === "join" ? "leaves just after" : "leaves just before"} a second caller joins it`, async () => {
+      const { realm, runtime, failures } = host();
+      const gate = open();
+      const bodies = { started: 0, interrupted: 0 };
+      class Desk extends Frond.Node(
+        {
+          name: "Desk",
+          key: Frond.Key.singleton(),
+          result: Frond.Result.type<{ count: Box<number> }>(),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed({ count: Box.make(realm, 0) });
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            save: Frond.Operation(
+              function* (ctx, label: string) {
+                bodies.started += 1;
+                yield* Deferred.await(gate).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      bodies.interrupted += 1;
+                    })
+                  )
+                );
+                ctx.update((read, write) => {
+                  write(ctx.result.count, read(ctx.result.count) + 1);
+                });
+                return label;
+              },
+              { timeout: "unbounded", admission: "join" }
+            ),
+          },
+        }
+      ) {}
+      const desk = runtime.handle(Desk);
+      const { count } = (await run(desk.read)).result;
+      const placer = new AbortController();
+      const placing = Frond.runEffect(desk.operations.save("shared"), { signal: placer.signal });
+      await run(turns);
+      expect(bodies.started).toBe(1);
+      let joining: Promise<unknown>;
+      if (first === "join") {
+        joining = Frond.runEffect(desk.operations.save("shared"));
+        placer.abort();
+      } else {
+        placer.abort();
+        joining = Frond.runEffect(desk.operations.save("shared"));
+      }
+      await run(turns);
+      release(gate);
+      expect(await Promise.all([placing, joining])).toEqual([
+        aborted,
+        { _tag: "Success", value: "shared" },
+      ]);
+      expect(bodies).toEqual(
+        first === "join" ? { started: 1, interrupted: 0 } : { started: 2, interrupted: 1 }
+      );
+      expect(peek(realm, count)).toBe(1);
+      await run(runtime.stop);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  // Three callers change over on a running call in one turn: the second joins, the first leaves,
+  // the third joins, the second leaves. Some caller waits at every moment, so no moment leaves
+  // the call with none to interrupt it for.
+  for (const admission of ["join", "latest"] as const) {
+    test(`${admission}: the call keeps its one body while callers change over in one turn, as long as some caller waits at every moment`, async () => {
+      const { runtime, failures } = host();
+      const started = open();
+      const gate = open();
+      let runs = 0;
+      class Desk extends Frond.Node(
+        {
+          name: "Desk",
+          key: Frond.Key.singleton(),
+          result: Frond.Result.type<number>(),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed(1);
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            save: Frond.Operation(
+              function* () {
+                runs += 1;
+                const attempt = runs;
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(gate);
+                return attempt;
+              },
+              { timeout: "unbounded", admission }
+            ),
+          },
+        }
+      ) {}
+      const desk = runtime.handle(Desk);
+      const first = new AbortController();
+      const second = new AbortController();
+      const placing = Frond.runEffect(desk.operations.save(), { signal: first.signal });
+      await run(Deferred.await(started));
+      // No turn passes between these four lines.
+      const joining = Frond.runEffect(desk.operations.save(), { signal: second.signal });
+      first.abort();
+      const staying = Frond.runEffect(desk.operations.save());
+      second.abort();
+      await run(turns);
+      release(gate);
+      expect(await Promise.all([placing, joining, staying])).toEqual([
+        aborted,
+        aborted,
+        { _tag: "Success", value: 1 },
+      ]);
+      expect(runs).toBe(1);
+      await run(runtime.stop);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  for (const node of ["at rest", "holding a value"] as const) {
+    test(`a call whose caller leaves in the turn it was made, on a node ${node}, starts nothing`, async () => {
+      const { runtime, failures } = host();
+      const started = { acquires: 0, bodies: 0 };
+      class Desk extends Frond.Node(
+        {
+          name: "Desk",
+          key: Frond.Key.singleton(),
+          result: Frond.Result.type<number>(),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              started.acquires += 1;
+              return yield* Effect.succeed(1);
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            save: Frond.Operation(
+              function* () {
+                started.bodies += 1;
+                yield* Effect.never;
+              },
+              { timeout: "unbounded", admission: "join" }
+            ),
+          },
+        }
+      ) {}
+      const desk = runtime.handle(Desk);
+      if (node === "holding a value") {
+        await run(desk.read);
+      }
+      const leaving = new AbortController();
+      const saving = Frond.runEffect(desk.operations.save(), { signal: leaving.signal });
+      leaving.abort();
+      expect(await saving).toEqual(aborted);
+      await run(turns);
+      expect(started).toEqual({ acquires: node === "at rest" ? 0 : 1, bodies: 0 });
+      await run(runtime.stop);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  // Under `latest` a call made with another input supersedes the one in flight. One whose caller
+  // left before its job ran supersedes nothing: it never reached the node.
+  for (const where of ["runs", "waits"] as const) {
+    test(`latest: a call whose caller leaves in the turn it was made does not supersede the call that ${where}`, async () => {
+      const { runtime, failures } = host();
+      const started = open();
+      const gate = open();
+      const holder = open();
+      const holding = open();
+      const bodies: Array<number> = [];
+      class Desk extends Frond.Node(
+        { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed(1);
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            hold: Frond.Operation(
+              function* () {
+                yield* Deferred.succeed(holding, undefined);
+                yield* Deferred.await(holder);
+              },
+              { timeout: "unbounded", admission: "queue" }
+            ),
+            save: Frond.Operation(
+              function* (_ctx, page: number) {
+                bodies.push(page);
+                if (page === 1) {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(gate);
+                }
+                return page;
+              },
+              { timeout: "unbounded", admission: "latest" }
+            ),
+          },
+        }
+      ) {}
+      const desk = runtime.handle(Desk);
+      await run(desk.read);
+      const held =
+        where === "waits" ? Frond.runEffect(desk.operations.hold()) : Promise.resolve(undefined);
+      if (where === "waits") {
+        await run(Deferred.await(holding));
+      }
+      const first = Frond.runEffect(desk.operations.save(1));
+      await run(where === "runs" ? Deferred.await(started) : turns);
+      const controller = new AbortController();
+      const second = Frond.runEffect(desk.operations.save(2), { signal: controller.signal });
+      controller.abort();
+      release(holder);
+      await run(turns);
+      release(gate);
+      expect(await first).toEqual({ _tag: "Success", value: 1 });
+      expect(await second).toEqual(aborted);
+      await held;
+      expect(bodies).toEqual([1]);
+      await run(runtime.stop);
+      expect(failures).toEqual([]);
+    });
+  }
+
   test("a call whose input is not plain data runs with that very value", async () => {
     const { runtime, failures } = host();
     const seen: Array<unknown> = [];
@@ -1002,6 +1244,81 @@ const cartOf = (realm: Realm, gates: Array<Deferred.Deferred<void>> = []) =>
 const peek = <V>(realm: Realm, value: Computed<V>): V =>
   Realm.untracked(realm, (read) => read(value));
 
+/**
+ * A price held stale by hand, whose `save` stages a price of 2, confirms the value, opens `started`
+ * and waits on `finish`, counting its bodies in `bodies`; its `add` stages ten more at once.
+ */
+const priceOf = (
+  admission: "queue" | "join",
+  started: Deferred.Deferred<void>,
+  finish: Deferred.Deferred<void>,
+  bodies: { count: number }
+) =>
+  class Price extends Frond.Node(
+    {
+      name: "Price",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<{ $price: Box<number> }>(),
+      resultValidity: { policy: "manual" },
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed({ $price: Box.make(ctx.realm, 1) });
+        },
+        { timeout: "unbounded" }
+      ),
+      refresh: Frond.Refresh(
+        function* () {
+          yield* Effect.void;
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        save: Frond.Operation(
+          function* (ctx) {
+            bodies.count += 1;
+            ctx.update((_read, write) => {
+              write(ctx.result.$price, 2);
+            });
+            yield* ctx.validity.confirm;
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(finish);
+          },
+          { admission, timeout: "unbounded" }
+        ),
+        add: Frond.Operation(
+          function* (ctx) {
+            ctx.update((read, write) => {
+              write(ctx.result.$price, read(ctx.result.$price) + 10);
+            });
+            yield* Effect.void;
+          },
+          { admission: "queue", timeout: "unbounded" }
+        ),
+      },
+    }
+  ) {};
+
+/** A price read and marked stale, and what an app sees of it: its price, validity and busy. */
+const stalePrice = async (admission: "queue" | "join") => {
+  const { realm, runtime, failures } = host();
+  const [started, finish] = [open(), open()];
+  const bodies = { count: 0 };
+  const price = runtime.handle(priceOf(admission, started, finish, bodies));
+  const { $price } = (await run(price.read)).result;
+  await run(price.validity.invalidate);
+  const seen = () =>
+    Realm.untracked(realm, (read) => [
+      read($price),
+      read(price.validity.state)._tag,
+      read(price.busy),
+    ]);
+  return { runtime, failures, price, started, finish, bodies, seen };
+};
+
+const aborted = { _tag: "Interrupted", reason: "Aborted" } as const;
+
 describe("an operation body's staged writes", () => {
   test("are held back while the body runs, and land together before its caller is answered", async () => {
     const { realm, runtime, failures } = host();
@@ -1223,6 +1540,78 @@ describe("an operation body's staged writes", () => {
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
+
+  // The caller leaves in the same turn as the body is let finish, so the body's settle may reach
+  // the lane before the caller's leaving does; either way the caller was answered as it left.
+  for (const order of ["after", "before"] as const) {
+    test(`land nothing, nor their validity word, when the only caller leaves just ${order} the body is let finish`, async () => {
+      const { runtime, failures, price, started, finish, seen } = await stalePrice("queue");
+      const leaving = new AbortController();
+      const saving = Frond.runEffect(price.operations.save(), { signal: leaving.signal });
+      await run(Deferred.await(started));
+      if (order === "before") {
+        leaving.abort();
+      }
+      release(finish);
+      if (order === "after") {
+        leaving.abort();
+      }
+      expect(await saving).toEqual(aborted);
+      await run(turns);
+      expect(seen()).toEqual([1, "Stale", false]);
+      await run(runtime.stop);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  // Two callers share one `join` body, with a call of another operation queued behind it; the
+  // callers named leave in the same turn as the body is let finish.
+  for (const survivor of ["neither", "first", "second"] as const) {
+    for (const order of ["after", "before"] as const) {
+      const outcome =
+        survivor === "neither"
+          ? "land nothing, and the queued call runs on the value as it was"
+          : `land for the ${survivor} caller, who stays, and the queued call runs on what landed`;
+      test(`${outcome}, when ${survivor === "neither" ? "both callers of a joined body leave" : "the other caller of a joined body leaves"} just ${order} it is let finish`, async () => {
+        const { runtime, failures, price, started, finish, bodies, seen } =
+          await stalePrice("join");
+        const [first, second] = [new AbortController(), new AbortController()];
+        const placing = Frond.runEffect(price.operations.save(), { signal: first.signal });
+        await run(Deferred.await(started));
+        const joining = Frond.runEffect(price.operations.save(), { signal: second.signal });
+        const adding = Frond.runEffect(price.operations.add());
+        await run(turns);
+        const leave = () => {
+          if (survivor !== "first") {
+            first.abort();
+          }
+          if (survivor !== "second") {
+            second.abort();
+          }
+        };
+        if (order === "before") {
+          leave();
+        }
+        release(finish);
+        if (order === "after") {
+          leave();
+        }
+        const answers = await Promise.all([placing, joining, adding]);
+        await run(turns);
+        expect(bodies.count).toBe(1);
+        expect(answers).toEqual([
+          survivor === "first" ? { _tag: "Success", value: undefined } : aborted,
+          survivor === "second" ? { _tag: "Success", value: undefined } : aborted,
+          { _tag: "Success", value: undefined },
+        ]);
+        expect(seen()).toEqual(
+          survivor === "neither" ? [11, "Stale", false] : [12, "Current", false]
+        );
+        await run(runtime.stop);
+        expect(failures).toEqual([]);
+      });
+    }
+  }
 });
 
 // Compiled, never run: the operation types a consumer meets.
@@ -1418,6 +1807,108 @@ export const typeContract = () => {
 
   return calls;
 };
+
+describe("a queued call whose caller leaves while an invalidation of the node runs", () => {
+  // The caller leaves from an invalidation's continuation as the work ahead of its call settles:
+  // its resume is gone at once, while its leave reaches the node a job later. Once its last caller
+  // has left, a call still waiting for the lane never runs, so its body never starts and its writes
+  // never land, whatever ran ahead of it.
+  const deserted = (ahead: "operation" | "acquire" | "refresh") =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const gate = yield* Deferred.make<void>();
+          const bodies: Array<string> = [];
+          const runtime = yield* Testing.start();
+          const { realm } = runtime;
+          const saved = Box.make(realm, "no");
+          class Desk extends Frond.Node(
+            {
+              name: "Desk",
+              key: Frond.Key.singleton(),
+              result: Frond.Result.type<number>(),
+              resultValidity: { policy: "manual" },
+            },
+            {
+              acquire: Frond.Acquire(
+                function* () {
+                  if (ahead === "acquire") {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(gate);
+                  }
+                  return yield* Effect.succeed(1);
+                },
+                { timeout: "unbounded" }
+              ),
+              operations: {
+                first: Frond.Operation(
+                  function* () {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(gate);
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+                save: Frond.Operation(
+                  function* (ctx) {
+                    bodies.push("save");
+                    ctx.update((_read, write) => {
+                      write(saved, "yes");
+                    });
+                    yield* Effect.void;
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+              },
+              refresh: Frond.Refresh(
+                function* () {
+                  if (ahead === "refresh") {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(gate);
+                  }
+                },
+                { timeout: "unbounded" }
+              ),
+            }
+          ) {}
+          const desk = runtime.handle(Desk);
+          const invalidate = desk.validity.invalidate;
+          if (invalidate === undefined) {
+            throw new Error("a manual node has invalidate");
+          }
+          let work: Fiber.Fiber<unknown, unknown>;
+          if (ahead === "acquire") {
+            work = yield* Effect.forkChild(desk.read);
+          } else {
+            yield* desk.read;
+            work = yield* Effect.forkChild(
+              ahead === "operation" ? desk.operations.first() : desk.refresh()
+            );
+          }
+          yield* Deferred.await(started);
+          const saving = yield* Effect.forkChild(desk.operations.save());
+          yield* turns;
+          yield* Effect.forkChild(Effect.andThen(invalidate, Fiber.interrupt(saving)), {
+            startImmediately: true,
+          });
+          yield* Deferred.succeed(gate, undefined);
+          const left = yield* Fiber.await(saving);
+          const ran = yield* Fiber.await(work);
+          yield* turns;
+          expect(Exit.isFailure(left) && Cause.hasInterruptsOnly(left.cause)).toBe(true);
+          expect(Exit.isSuccess(ran)).toBe(true);
+          expect(bodies).toEqual([]);
+          expect(Realm.untracked(realm, (read) => read(saved))).toBe("no");
+          yield* runtime.stop;
+        }),
+        TestClock.layer()
+      )
+    );
+
+  test("never runs its body behind an operation", () => deserted("operation"));
+  test("never runs its body behind an acquire", () => deserted("acquire"));
+  test("never runs its body behind a refresh", () => deserted("refresh"));
+});
 
 describe("a write a body's own fiber makes after its call settled", () => {
   test("shows nothing and is held by nothing", async () => {
@@ -1792,4 +2283,145 @@ describe("a call's callers hear of its end only once its body has released", () 
     expect([running, releasing, busy()]).toEqual([true, true, false]);
     await run(runtime.stop);
   });
+});
+
+describe("a call whose last caller leaves as its body ends", () => {
+  // A price whose `save` stages a write of 2 and marks the value current, then waits for `finish`;
+  // `add` adds 10 in its turn. The value starts at 1 and marked stale, so a call that lands shows
+  // in both the price and its validity.
+  const priceOf = (started: Deferred.Deferred<void>, finish: Deferred.Deferred<void>) => {
+    const saves = { count: 0 };
+    class Price extends Frond.Node(
+      {
+        name: "Price",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<{ $price: Box<number> }>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed({ $price: Box.make(ctx.realm, 1) });
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.void;
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* (ctx) {
+              saves.count += 1;
+              ctx.update((_read, write) => {
+                write(ctx.result.$price, 2);
+              });
+              yield* ctx.validity.confirm;
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(finish);
+            },
+            { admission: "join", timeout: "unbounded" }
+          ),
+          add: Frond.Operation(
+            function* (ctx) {
+              ctx.update((read, write) => {
+                write(ctx.result.$price, read(ctx.result.$price) + 10);
+              });
+              yield* Effect.void;
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    return { Price, saves };
+  };
+
+  // The price, its validity, and whether its lane is busy.
+  const snapshot = (
+    runtime: TestRuntime,
+    handle: { readonly validity: Frond.Validity; readonly busy: Computed<boolean> },
+    $price: Box<number>
+  ) =>
+    Realm.untracked(runtime.realm, (read) => [
+      read($price),
+      read(handle.validity.state)._tag,
+      read(handle.busy),
+    ]);
+
+  for (const first of ["leaves", "ends"] as const) {
+    test(`lands nothing when the caller leaves in the turn its body ends, and the body ${first} first`, async () => {
+      const started = open();
+      const finish = open();
+      const { Price } = priceOf(started, finish);
+      await using runtime = await run(Testing.start());
+      const handle = runtime.handle(Price);
+      const { $price } = (await run(handle.read)).result;
+      await run(handle.validity.invalidate);
+      const controller = new AbortController();
+      const call = Frond.runEffect(handle.operations.save(), { signal: controller.signal });
+      await run(Deferred.await(started));
+      // Both happen in one turn: a leave the body's end overtakes still deserts the call.
+      if (first === "leaves") {
+        controller.abort();
+      }
+      release(finish);
+      if (first === "ends") {
+        controller.abort();
+      }
+      expect(await call).toEqual({ _tag: "Interrupted", reason: "Aborted" });
+      await run(Testing.settle(runtime));
+      expect(snapshot(runtime, handle, $price)).toEqual([1, "Stale", false]);
+    });
+  }
+
+  for (const remaining of ["neither", "the first", "the second"] as const) {
+    for (const first of ["leave", "end"] as const) {
+      test(`a queued call runs after it, with ${remaining} of two joined callers remaining, when the ${first === "leave" ? "callers leave" : "body ends"} first`, async () => {
+        const started = open();
+        const finish = open();
+        const { Price, saves } = priceOf(started, finish);
+        await using runtime = await run(Testing.start());
+        const handle = runtime.handle(Price);
+        const { $price } = (await run(handle.read)).result;
+        await run(handle.validity.invalidate);
+        const placer = new AbortController();
+        const placed = Frond.runEffect(handle.operations.save(), { signal: placer.signal });
+        await run(Deferred.await(started));
+        const joiner = new AbortController();
+        const joined = Frond.runEffect(handle.operations.save(), { signal: joiner.signal });
+        const queued = Frond.runEffect(handle.operations.add());
+        await run(Effect.yieldNow);
+        const leave = () => {
+          if (remaining !== "the first") {
+            placer.abort();
+          }
+          if (remaining !== "the second") {
+            joiner.abort();
+          }
+        };
+        if (first === "leave") {
+          leave();
+        }
+        release(finish);
+        if (first === "end") {
+          leave();
+        }
+        const answers = await Promise.all([placed, joined, queued]);
+        await run(Testing.settle(runtime));
+        expect(saves.count).toBe(1);
+        expect(answers.map((answer) => answer._tag)).toEqual([
+          remaining === "the first" ? "Success" : "Interrupted",
+          remaining === "the second" ? "Success" : "Interrupted",
+          "Success",
+        ]);
+        // A deserted call lands nothing, so only the queued call's 10 shows, over a stale value.
+        expect(snapshot(runtime, handle, $price)).toEqual(
+          remaining === "neither" ? [11, "Stale", false] : [12, "Current", false]
+        );
+      });
+    }
+  }
 });

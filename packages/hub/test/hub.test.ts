@@ -7,12 +7,16 @@ import {
   DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED as makeTap,
 } from "@frondruntime/devtools";
 import { Box, Realm } from "@frondruntime/sorus";
-import { Effect, Logger } from "effect";
+import { Duration, Effect, Logger } from "effect";
+import { makeHub } from "../src/hub";
 import type { Observed } from "../src/index";
+import { type HubReads, localReads } from "../src/reads";
+import { rebuild } from "../src/recording";
 import {
   type Answer,
   eventFrame,
   eventually,
+  type FakeAttachment,
   failureOf,
   followerOf,
   openFake,
@@ -203,20 +207,18 @@ describe("the hub's reads, through a follower of it", () => {
       instances: [
         {
           node: "Booking",
-          instance: 1,
           keyText: "",
           incarnation: 1,
           state: "Ready",
           busy: false,
           landedAt: expect.any(Number),
           validity: { _tag: "Current" },
-          dependencies: [2],
+          dependencies: [{ node: "Desk", keyText: "" }],
         },
         {
           node: "Desk",
-          instance: 2,
           keyText: "",
-          incarnation: 1,
+          incarnation: 2,
           state: "Ready",
           busy: false,
           landedAt: expect.any(Number),
@@ -226,19 +228,23 @@ describe("the hub's reads, through a follower of it", () => {
       ],
     });
 
-    const desk = successOf(await client.call("read_node", { runtime: "shop", instance: 2 }));
+    const desk = successOf(
+      await client.call("read_node", { runtime: "shop", node: "Desk", keyText: "" })
+    );
     expect(desk).toMatchObject({
       node: "Desk",
-      instance: 2,
+      keyText: "",
       state: "Ready",
       value: { seats: 4, token: "<redacted>" },
     });
     expect(JSON.stringify(desk)).not.toContain("desk-secret");
-    const booking = successOf(await client.call("read_node", { runtime: "shop", instance: 1 }));
+    const booking = successOf(
+      await client.call("read_node", { runtime: "shop", node: "Booking", keyText: "" })
+    );
     expect(booking).toMatchObject({ node: "Booking", value: { booked: 2 } });
   });
 
-  test("a destroyed instance leaves read_state, and read_timeline still answers its events", async () => {
+  test("an instance at rest leaves read_state, and read_timeline still answers its events", async () => {
     const { hub, client } = await hubWith();
     const { runtime } = await runtimeOn(hub);
     await untilAttached(client, "shop");
@@ -250,11 +256,11 @@ describe("the hub's reads, through a follower of it", () => {
 
     const state = successOf(await client.call("read_state", { runtime: "shop" }));
     expect(state).toStrictEqual({ instances: [] });
-    expect(failureOf(await client.call("read_node", { runtime: "shop", instance: 1 }))).toBe(
-      "NodeNotFound"
-    );
+    expect(
+      failureOf(await client.call("read_node", { runtime: "shop", node: "Desk", keyText: "" }))
+    ).toBe("NodeNotFound");
     const timeline = eventsOf(
-      await client.call("read_timeline", { runtime: "shop", instance: 1 })
+      await client.call("read_timeline", { runtime: "shop", node: "Desk", keyText: "" })
     ).map((event) => event._tag);
     expect(timeline).toStrictEqual([
       "AcquireStarted",
@@ -264,17 +270,22 @@ describe("the hub's reads, through a follower of it", () => {
       "CloseEnded",
     ]);
 
-    // The key's next instance takes the next ordinal, never the destroyed one's.
+    // The key is listed again under its node and key text, with a new incarnation number: the
+    // runtime numbers incarnations and jobs from one count, so the evict's close took 2.
     await run(desk.read);
     const next = successOf(await client.call("read_state", { runtime: "shop" }));
-    expect(next).toMatchObject({ instances: [{ node: "Desk", instance: 2, incarnation: 1 }] });
+    expect(next).toMatchObject({ instances: [{ node: "Desk", keyText: "", incarnation: 3 }] });
   });
 
-  test("answers NodeNotFound for an unknown ordinal and RuntimeNotFound for an unknown runtime", async () => {
+  test("answers NodeNotFound for an unknown instance and RuntimeNotFound for an unknown runtime", async () => {
     const { hub, client } = await hubWith();
     await runtimeOn(hub);
     await untilAttached(client, "shop");
-    const missingNode = await client.call("read_node", { runtime: "shop", instance: 9 });
+    const missingNode = await client.call("read_node", {
+      runtime: "shop",
+      node: "Desk",
+      keyText: '{"id":"missing"}',
+    });
     expect(failureOf(missingNode)).toBe("NodeNotFound");
     expect(missingNode.ok ? "" : missingNode.failure.message).toContain("read_state");
     for (const name of ["read_state", "read_events"]) {
@@ -282,7 +293,11 @@ describe("the hub's reads, through a follower of it", () => {
       expect(failureOf(missing)).toBe("RuntimeNotFound");
       expect(missing.ok ? "" : missing.failure.message).toContain("list_runtimes");
     }
-    const missingRuntime = await client.call("read_node", { runtime: "nowhere", instance: 1 });
+    const missingRuntime = await client.call("read_node", {
+      runtime: "nowhere",
+      node: "Desk",
+      keyText: "",
+    });
     expect(failureOf(missingRuntime)).toBe("RuntimeNotFound");
   });
 
@@ -292,7 +307,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -321,7 +336,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -330,16 +345,16 @@ describe("the hub's reads, through a follower of it", () => {
     // untilEvents throws on a read that comes before the Hello lands, so wait for the Hello first.
     await untilAttached(client, "raw");
     const sent = [
-      { _tag: "AcquireStarted", node: "Desk", instance: 1, incarnation: 1, job: 1 },
-      { _tag: "AcquireStarted", node: "Booking", instance: 2, incarnation: 1, job: 1 },
-      { _tag: "AcquireEnded", node: "Desk", instance: 1, incarnation: 1, job: 1, end: "Success" },
+      { _tag: "AcquireStarted", node: "Desk", keyText: "", incarnation: 1, job: 1 },
+      { _tag: "AcquireStarted", node: "Booking", keyText: "", incarnation: 2, job: 2 },
+      { _tag: "AcquireEnded", node: "Desk", keyText: "", incarnation: 1, job: 1, end: "Success" },
       { _tag: "WorkflowStarted", workflow: "Desk", run: 1 },
       {
         _tag: "AcquireEnded",
         node: "Booking",
-        instance: 2,
-        incarnation: 1,
-        job: 1,
+        keyText: "",
+        incarnation: 2,
+        job: 2,
         end: "Success",
       },
     ];
@@ -366,17 +381,17 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
       actions: [],
     });
     await untilAttached(client, "raw");
-    const desk = { node: "Desk", instance: 1 };
+    const desk = { node: "Desk", keyText: "" };
     const sent = [
       { _tag: "AcquireStarted", ...desk, incarnation: 1, job: 1 },
-      { _tag: "AcquireStarted", node: "Booking", instance: 2, incarnation: 1, job: 1 },
+      { _tag: "AcquireStarted", node: "Booking", keyText: "", incarnation: 2, job: 2 },
       { _tag: "AcquireEnded", ...desk, incarnation: 1, job: 1, end: "Success" },
       { _tag: "CallStarted", ...desk, incarnation: 1, job: 2, call: "book" },
       { _tag: "LiveStarted", ...desk, incarnation: 1, run: 1 },
@@ -391,7 +406,7 @@ describe("the hub's reads, through a follower of it", () => {
     });
     await untilEvents(client, "raw", sent.length);
     const timeline = async (input: Record<string, unknown>) =>
-      eventsOf(await client.call("read_timeline", { runtime: "raw", instance: 1, ...input })).map(
+      eventsOf(await client.call("read_timeline", { runtime: "raw", ...desk, ...input })).map(
         (event) => event.seq
       );
     expect(await timeline({ incarnation: 1 })).toStrictEqual([1, 3, 4, 5, 6, 7, 8, 10]);
@@ -400,7 +415,7 @@ describe("the hub's reads, through a follower of it", () => {
     expect(await timeline({ incarnation: 1, job: 3 })).toStrictEqual([8, 10]);
     expect(await timeline({ incarnation: 2, job: 3 })).toStrictEqual([]);
     expect(await timeline({})).toStrictEqual([1, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(failureOf(await client.call("read_timeline", { runtime: "nowhere", instance: 1 }))).toBe(
+    expect(failureOf(await client.call("read_timeline", { runtime: "nowhere", ...desk }))).toBe(
       "RuntimeNotFound"
     );
   });
@@ -411,7 +426,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -431,7 +446,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -463,7 +478,7 @@ describe("the hub's reads, through a follower of it", () => {
     const first = await openFake(hub.attachUrl);
     first.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "shop",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -475,7 +490,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(second.close);
     second.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "shop",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -489,7 +504,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(redial.close);
     redial.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "shop",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -508,7 +523,7 @@ describe("the hub's reads, through a follower of it", () => {
     cleanups.push(fake.close);
     fake.send({
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "paused",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -520,12 +535,34 @@ describe("the hub's reads, through a follower of it", () => {
     expect(JSON.parse(fake.received[0] ?? "{}")).toMatchObject({ _tag: "SnapshotRequest" });
   });
 
+  // The answer timeout is longer than the test's own, so only the close can answer the read.
+  test("answers RuntimeDetached to a read still waiting when its attachment closes", async () => {
+    const { hub, client } = await hubWith({ answerTimeout: "5 seconds" });
+    const fake = await openFake(hub.attachUrl);
+    fake.send({
+      _tag: "Hello",
+      version: 2,
+      name: "shop",
+      runtimeId: "runtime_1_000000",
+      values: "full",
+      actions: [],
+    });
+    await untilAttached(client, "shop");
+    const pending = client.call("read_state", { runtime: "shop" });
+    await eventually(
+      async () => fake.received.length,
+      (count) => count >= 1
+    );
+    await fake.close();
+    expect(failureOf(await pending)).toBe("RuntimeDetached");
+  }, 2_000);
+
   test("closes a connection whose Hello names another protocol version", async () => {
     const { hub, client } = await hubWith();
     const fake = await openFake(hub.attachUrl);
     fake.send({
       _tag: "Hello",
-      version: 2,
+      version: 3,
       name: "future",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -566,16 +603,16 @@ describe("following a hub", () => {
     const other = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: () => Response.json({ hub: "frond-hub", version: 2 }),
+      fetch: () => Response.json({ hub: "frond-hub", version: 3 }),
     });
     cleanups.push(() => other.stop(true));
     const client = await followerOf(`http://127.0.0.1:${other.port}/read`);
     for (const [name, input] of [
       ["list_runtimes", {}],
       ["read_state", { runtime: "shop" }],
-      ["read_node", { runtime: "shop", instance: 1 }],
+      ["read_node", { runtime: "shop", node: "Desk", keyText: "" }],
       ["read_events", { runtime: "shop" }],
-      ["read_timeline", { runtime: "shop", instance: 1 }],
+      ["read_timeline", { runtime: "shop", node: "Desk", keyText: "" }],
     ] as const) {
       const answer = await client.call(name, input);
       expect(failureOf(answer)).toBe("HubAnswerUnreadable");
@@ -597,7 +634,7 @@ describe("the hub's loopback checks", () => {
       expect(await response.json()).toStrictEqual({ ringSize: 10_000, runtimes: [] });
     }
     const identity = await read(hub, "/hub");
-    expect(await identity.json()).toStrictEqual({ hub: "frond-hub", version: 1 });
+    expect(await identity.json()).toStrictEqual({ hub: "frond-hub", version: 2 });
   });
 
   test("answers a failed read with a non-2xx status and its tag and message", async () => {
@@ -694,7 +731,7 @@ describe("search_log", () => {
     await run(Effect.exit(runtime.handle(Till).read));
     await run(
       Effect.logWarning("drawer low").pipe(
-        Effect.annotateLogs({ "frond.node": "Till", "frond.instance": 1 }),
+        Effect.annotateLogs({ "frond.node": "Till", "frond.incarnation": 1 }),
         Effect.provide(logged)
       )
     );
@@ -720,7 +757,7 @@ describe("search_log", () => {
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({
       kind: "report",
-      report: { code: "frond/defect", node: { name: "Till", instance: 1 } },
+      report: { code: "frond/defect", node: { name: "Till", incarnation: 1 } },
     });
 
     const lines = recordsOf(
@@ -756,7 +793,7 @@ describe("the hub's observer", () => {
     const fake = await openFake(hub.attachUrl);
     const hello = {
       _tag: "Hello",
-      version: 1,
+      version: 2,
       name: "raw",
       runtimeId: "runtime_1_000000",
       values: "full",
@@ -786,5 +823,177 @@ describe("the hub's observer", () => {
     ]);
     expect(JSON.parse(frames[3] ?? "")).toMatchObject({ _tag: "SnapshotRequest" });
     expect(observed.every((each) => Number.isFinite(each.at))).toBe(true);
+  });
+});
+
+// One read's answer now: its value, or its failure's tag and message. Every read it is given
+// answers from what the hub holds, so it runs to its end at once.
+const settled = (
+  read: Effect.Effect<unknown, { readonly _tag: string; readonly message: string }>
+) =>
+  Effect.runSync(
+    Effect.match(read, {
+      onSuccess: (value) => ({ value }),
+      onFailure: (error) => ({ failure: { _tag: error._tag, message: error.message } }),
+    })
+  );
+
+// What the hub's log reads answer now, for two runtimes and one it never heard of, as one text.
+const logAnswers = (reads: HubReads): string =>
+  JSON.stringify([
+    settled(reads.listRuntimes()),
+    ...["shop", "shop-2", "nowhere"].flatMap((runtime) => [
+      ...[{}, { limit: 2 }, { afterIndex: 3 }, { tag: "AcquireEnded" }].map((query) =>
+        settled(reads.readEvents({ runtime, ...query }))
+      ),
+      settled(reads.readEvents({ runtime, node: "Desk", keyText: "" })),
+      ...[{}, { kind: "log" as const }, { afterIndex: 2, limit: 1 }].map((query) =>
+        settled(reads.searchLog({ runtime, ...query }))
+      ),
+    ]),
+  ]);
+
+const helloFrame = (name: string, runtimeId: string, version = 2) => ({
+  _tag: "Hello",
+  version,
+  name,
+  runtimeId,
+  values: "full",
+  actions: [],
+});
+
+// The request id of the `at`th frame the hub sent the fake, once it arrived.
+const requestOf = async (fake: FakeAttachment, at: number): Promise<string> => {
+  for (let attempt = 0; attempt < 1000 && fake.received.length <= at; attempt += 1) {
+    await run(Effect.sleep("1 millis"));
+  }
+  return (JSON.parse(fake.received[at] ?? "{}") as { readonly requestId: string }).requestId;
+};
+
+describe("a replay", () => {
+  test("a hub rebuilt from what its observer saw answers as the live hub did after every line", async () => {
+    const records: Array<Observed> = [];
+    // The live hub's answers as each record was observed, before the hub applied it: entry `i`
+    // is the state that records 0 to `i - 1` built.
+    const before: Array<string> = [];
+    const live: { reads?: HubReads } = {};
+    const { hub, client } = await hubWith({
+      ringSize: 3,
+      answerTimeout: "250 millis",
+      observe: (each) => {
+        records.push(each);
+        if (live.reads !== undefined) {
+          before.push(logAnswers(live.reads));
+        }
+      },
+    });
+    live.reads = hub.reads;
+    const sawRecord = (seen: (each: Observed) => boolean) =>
+      eventually(
+        async () => records.some(seen),
+        (done) => done
+      );
+    const lastIndexOf = async (runtime: string) =>
+      successOf(await client.call("read_events", { runtime }))["lastIndex"];
+
+    // Connection 1: an event before any Hello and a frame that is no message, both ignored, then
+    // six events into a ring of three, the last reporting two lost before it.
+    const first = await openFake(hub.attachUrl);
+    first.send(eventFrame(1));
+    first.send("not a message");
+    first.send(helloFrame("shop", "runtime_1"));
+    for (const seq of [1, 2, 3, 4, 5]) {
+      first.send(eventFrame(seq));
+    }
+    first.send(eventFrame(6, "AcquireEnded", 2));
+    await eventually(
+      () => summaryOf(client, "shop"),
+      (summary) => summary?.dropped === 5
+    );
+
+    // Connection 2: the same name while the first holds it, and one log line.
+    const second = await openFake(hub.attachUrl);
+    second.send(helloFrame("shop", "runtime_2"));
+    await untilAttached(client, "shop-2");
+    second.send({
+      _tag: "Logged",
+      log: { level: "INFO", at: 1_700_000_000_100, message: "seated", annotations: {} },
+      dropped: 0,
+    });
+    await eventually(
+      () => summaryOf(client, "shop-2"),
+      (summary) => summary?.fill === 1
+    );
+
+    await first.close();
+    await untilAttached(client, "shop", false);
+
+    // Connection 3: a Hello of another version, refused.
+    const refused = await openFake(hub.attachUrl);
+    refused.send(helloFrame("shop", "runtime_3", 1));
+    expect(await refused.closed).toBe(1002);
+    await sawRecord((each) => each._tag === "Closed" && each.connection === 3);
+
+    // Connection 4: a redial under the free name takes over its log, and the index goes on.
+    const third = await openFake(hub.attachUrl);
+    third.send(helloFrame("shop", "runtime_4"));
+    await untilAttached(client, "shop");
+    third.send(eventFrame(1));
+    await eventually(
+      () => lastIndexOf("shop"),
+      (index) => index === 7
+    );
+
+    // shop-2 answers one state read, and answers the next only after it timed out.
+    const answered = run(hub.reads.readState({ runtime: "shop-2" }));
+    const entry = { node: "Desk", keyText: "", incarnation: 1, state: "Ready" };
+    second.send({
+      _tag: "SnapshotAnswer",
+      requestId: await requestOf(second, 0),
+      entries: [entry],
+    });
+    expect(await answered).toStrictEqual({ instances: [entry] });
+    const late = await run(Effect.flip(hub.reads.readState({ runtime: "shop-2" })));
+    expect(late._tag).toBe("AnswerTimedOut");
+    const lateAnswer = {
+      _tag: "SnapshotAnswer",
+      requestId: await requestOf(second, 1),
+      entries: [],
+    };
+    second.send(lateAnswer);
+    await sawRecord(
+      (each) => each._tag === "Received" && each.frame === JSON.stringify(lateAnswer)
+    );
+
+    // Connection 5: opened and closed with no frame.
+    const silent = await openFake(hub.attachUrl);
+    await silent.close();
+    await sawRecord((each) => each._tag === "Closed" && each.connection === 5);
+
+    await second.close();
+    await third.close();
+    await untilAttached(client, "shop", false);
+    await untilAttached(client, "shop-2", false);
+
+    const listed = await runtimes(client);
+    expect(listed.map((each) => each.runtime)).toStrictEqual(["shop", "shop-2"]);
+    expect(listed[0]?.runtimeId).toBe("runtime_4");
+    expect(await lastIndexOf("shop")).toBe(7);
+    expect(before).toHaveLength(records.length);
+
+    before.push(logAnswers(hub.reads));
+    for (let count = 0; count <= records.length; count += 1) {
+      const rebuilt = makeHub({ ringSize: 3, answerTimeout: Duration.zero });
+      for (const each of records.slice(0, count)) {
+        rebuilt.apply(each);
+      }
+      expect({ count, answers: JSON.parse(logAnswers(localReads(rebuilt))) }).toStrictEqual({
+        count,
+        answers: JSON.parse(before[count] ?? "null"),
+      });
+    }
+    expect(JSON.parse(logAnswers(rebuild(records, 3)))).toStrictEqual(
+      JSON.parse(before.at(-1) ?? "null")
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
-import { Deferred, Effect, Fiber } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
 import { Testing, type TestRuntime } from "../../src/testing";
@@ -87,6 +87,9 @@ const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "stat
             return yield* Effect.fail("refresh failed" as const);
           }
           if (log.interrupting) {
+            if (log.gate !== undefined) {
+              yield* Deferred.await(log.gate);
+            }
             return yield* Effect.interrupt;
           }
           ctx.result.fetched = log.refreshes;
@@ -333,6 +336,47 @@ describe("a manual node", () => {
       })
     ));
 
+  // The caller leaves in the same turn as the body is let go on, so the body's settle reaches the
+  // lane before the caller's leaving does: the refresh ended interrupted while its caller still
+  // waited there, which the lane never ordered.
+  test("a refresh that interrupts itself just as its only caller leaves holds, as a failed one does", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const { Counter, log } = counterOf({ policy: "manual" });
+        log.gate = gate;
+        log.interrupting = true;
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        yield* counter.validity.invalidate;
+        const refreshing = yield* Effect.forkChild(counter.refresh(), { startImmediately: true });
+        yield* turns;
+        expect(log.refreshes).toBe(1);
+        Deferred.doneUnsafe(gate, Exit.void);
+        refreshing.interruptUnsafe();
+        const answer = yield* Fiber.await(refreshing);
+        expect(Exit.isFailure(answer) && Cause.hasInterruptsOnly(answer.cause)).toBe(true);
+        yield* turns;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(counter.state)._tag,
+          () => undefined
+        );
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(1);
+        expect(peek(runtime.realm, counter.refreshState)._tag).toBe("Defect");
+        expect(readyResult(peek(runtime.realm, counter.validity.state))._tag).toBe("Stale");
+
+        log.interrupting = false;
+        delete log.gate;
+        yield* counter.validity.invalidate;
+        yield* Testing.settle(runtime);
+        expect(log.refreshes).toBe(2);
+        expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+        unwatch();
+      })
+    ));
+
   test("marked stale during a refresh already running, stays stale until the next read", () =>
     clocked((runtime) =>
       Effect.gen(function* () {
@@ -351,6 +395,54 @@ describe("a manual node", () => {
         yield* turns;
         expect(log.refreshes).toBe(2);
         expect(readyResult(peek(runtime.realm, counter.validity.state))).toEqual(current);
+      })
+    ));
+
+  test("marked stale before a refresh starts, while a call runs ahead of it, lands current", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        log.gate = yield* Deferred.make<void>();
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const saving = yield* Effect.forkChild(counter.operations.save("wait"));
+        yield* turns;
+        // The refresh queues behind the running save, and the mark comes before it starts.
+        const refreshing = yield* Effect.forkChild(counter.refresh());
+        yield* turns;
+        yield* counter.validity.invalidate;
+        yield* turns;
+        expect(log.refreshes).toBe(0);
+        yield* Deferred.succeed(log.gate, undefined);
+        yield* Fiber.join(saving);
+        yield* Fiber.join(refreshing);
+        expect({
+          refreshes: log.refreshes,
+          state: peek(runtime.realm, counter.validity.state)._tag,
+        }).toEqual({ refreshes: 1, state: "Current" });
+      })
+    ));
+
+  test("marked stale after a refresh is ordered but before its body runs, stays stale", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Counter, log } = counterOf({ policy: "manual" });
+        const counter = runtime.handle(Counter);
+        yield* counter.read;
+        const refreshing = yield* Effect.forkChild(counter.refresh());
+        // One yield lets the refresh's caller post its call, and the mark's job queues behind the
+        // job that starts the refresh, so it runs after the body is ordered and before it runs.
+        yield* Effect.yieldNow;
+        yield* counter.validity.invalidate;
+        const atMark = log.refreshes;
+        yield* Fiber.join(refreshing);
+        // A refresh that started after the mark would land current, as one queued behind a call
+        // does; this one was already ordered, so it lands the value stale.
+        expect({
+          atMark,
+          refreshes: log.refreshes,
+          state: peek(runtime.realm, counter.validity.state)._tag,
+        }).toEqual({ atMark: 0, refreshes: 1, state: "Stale" });
       })
     ));
 

@@ -106,6 +106,7 @@ The calls are on [Stages](https://sorus.frondruntime.dev/docs/state/stages.md).
 | --- | --- | --- |
 | `sorus: write.modify drafts arrays and plain objects; ...` | `sorus/modify-not-draftable` | `write.modify` on a box holding another kind of value. Write it whole with `write($box, value)`. |
 | `sorus: a modify recipe returns nothing; write through the draft` | `sorus/recipe-returns-value` | A `write.modify` recipe that returned a value. |
+| `sorus: a write.modify recipe changed a value it does not draft, ...` | `sorus/modify-in-place` | A recipe that assigned, added, or deleted a key of an object the draft holds but does not copy, such as a class instance or an object inside one: `draft.person.name = "x"`. The object gets its keys back and the update is undone. Assign a new object at its key: `draft.person = new Person({ ...draft.person, name: "x" })`. |
 | `sorus: a draft is used after its recipe returned` | `sorus/draft-kept` | A draft kept past its recipe. |
 | `sorus: write.modify left an object it wrote under two keys; ...` | `sorus/draft-at-two-keys` | A recipe wrote a draft and left it at a second key, inside itself, or inside an object the recipe placed at two keys, such as `draft.history.push(draft.present)` followed by a write to `draft.present`. The update is undone. Refer to the object by a key, or read a snapshot with `read($box)` before the write. |
 | `sorus: write.modify was given a draft another recipe wrote; ...` | `sorus/draft-of-another-recipe` | An outer `write.modify`'s draft, written, assigned inside an inner `write.modify`. The outer recipe can still change it after the inner box's check, so a copy would hide that write. The update is undone. Read the value with `read($box)`, or write the inner box from the outer recipe. |
@@ -242,22 +243,29 @@ The hooks are on [Hooks](https://sorus.frondruntime.dev/docs/react/hooks.md).
 ### Forms
 
 The errors of `@frondruntime/sorus-form` and `@frondruntime/sorus-form-react`,
-an alpha line, listed with their reasons on
+listed with their reasons on
 [Forms](https://sorus.frondruntime.dev/docs/forms/forms#errors).
 
 | Error | Code | Answers |
 | --- | --- | --- |
 | `sorus-form: a schema failed at <path> with no issue code (...)` | `sorus-form/issue-without-code` | Sent to `onError`: a check with no `issue` annotation, no code from its filter, and no Effect id. The issue is stored as `sorus-form/unknown`. |
-| `sorus-form: the form "<name>" was made with no state; ...` | `sorus-form/state-missing` | `make` of a class whose body has no `readonly state = Form.state(this, { ... })`; also a kit member read before the state ran, `Form.state` given anything but a form, and `Form.list` given a group with no state function. |
-| `sorus-form: Form.state ran twice for one form; ...` | `sorus-form/state-twice` | A second `Form.state` for one form. |
-| `sorus-form: <entry> leaves out "<key>"; every part has an entry, ...` | `sorus-form/state-incomplete` | An entry left out; a field with neither `initial` nor `$initial`; an optional part with no `$isIncluded`; a group stated by its holder with no `fields`; a list with no `initial`; a list of fields given an item with no input. |
-| `sorus-form: <entry> states "<key>", which the group does not declare` | `sorus-form/unknown-part` | An entry, a self-stating group's `initial`, a group's `change`, or `reject`'s `reset` naming a part the group does not declare. |
-| `sorus-form: <entry> holds "<key>"; a <kind>'s entry takes ...` | `sorus-form/unknown-key` | A key an entry does not take (`$initial` on a group or a list, `fields` on a self-stating group), an option a declaration call does not take (`initial` among them), or a second argument to `Form.Class`. |
-| `sorus-form: <entry> holds both initial and $initial; a field starts from one` | `sorus-form/initial-derived` | Both start keys; also a value given to a field whose entry holds `$initial` by `reset`, a group's or list's record, or a self-stating group's `initial`. |
+| `sorus-form: the form "<name>" was made with new; ...` | `sorus-form/made-by-new` | `new` on a form class; a form is made by `Class.make`. |
+| `sorus-form: <part> has no start; ...` | `sorus-form/start-missing` | A field with no `initial`, no start from `make`, and no `$initial` rule; also a group item's such field in `add` or `insert`. |
+| `sorus-form: make got a start for <part>, which the form does not declare` | `sorus-form/start-unknown-part` | A start keyed by a part the form or group does not declare; also a start that is not a record for a group, or not an array for a list. |
+| `sorus-form: <part> got a start, and its rules give $initial; ...` | `sorus-form/start-twice` | A start from `make` for a field whose rules give `$initial`. |
+| `sorus-form: a part's issues or flags were read before its form's rules ran; ...` | `sorus-form/rules-missing` | A kit member that reads rules (`$issues`, `$output`, `$isIncluded`, `$isDisabled`) read before `Form.rules` ran in the body. |
+| `sorus-form: the form "<name>" got its rules twice; ...` | `sorus-form/rules-twice` | A second `Form.rules` for one form. |
+| `sorus-form: Form.rules takes the form it rules, ...` | `sorus-form/rules-outside` | `Form.rules` given anything but a form, `this` in a class body. |
+| `sorus-form: <entry> has no $isIncluded, and the part is declared optional: true; ...` | `sorus-form/rules-incomplete` | An optional part with no `$isIncluded`, at `Form.rules` or, for a form with no `rules` member, at `make`; also rules that are not a record. |
+| `sorus-form: <entry> gives rules for "<key>", which the group does not declare; ...` | `sorus-form/rule-unknown-part` | A rules entry, from `Form.rules` or a group's rules function, for a part the group does not declare. |
+| `sorus-form: <entry> holds initial; rules say nothing of where a part starts: ...` | `sorus-form/initial-in-rules` | `initial` in a rules entry. |
+| `sorus-form: change names "<key>", which the group does not declare` | `sorus-form/unknown-part` | A group's `change`, or `reject`'s `reset`, naming a part the group does not declare. |
+| `sorus-form: <entry> holds "<key>"; a <kind>'s entry takes ...` | `sorus-form/unknown-key` | A key an entry does not take (`$initial` on a group or a list, `fields` on a group with its own rules function), an option a declaration call does not take, a group's second argument that is not a function, or a second argument to `Form.Class`. |
+| `sorus-form: reset got a new baseline for a field whose entry holds $initial; ...` | `sorus-form/initial-derived` | A value given by `reset`, or a group's or list's record, to a field whose rules give `$initial`. |
 | `sorus-form: <entry> gives <key> <value>; a $ key takes a computed value, ...` | `sorus-form/not-observable` | A `$` key given a function or a plain value. |
 | `sorus-form: <entry> holds $isIncluded, and the part is not declared optional; ...` | `sorus-form/is-included-not-optional` | `$isIncluded` on a part declared without `optional: true`. |
 | `sorus-form: an entry's $issues answered <value>; ...` | `sorus-form/issues-not-array` | An entry's `$issues`, or a `Form.checkEffect` run, answering anything but an array, thrown when the part's issues are read. |
-| `sorus-form: a Form.checkEffect was not placed as the $issues of its own field's entry; ...` | `sorus-form/check-effect-unplaced` | `Form.checkEffect` made after the field's state, placed under another field, or never placed. |
+| `sorus-form: a Form.checkEffect was not placed as the $issues of its own field's entry; ...` | `sorus-form/check-effect-unplaced` | `Form.checkEffect` made after the field's rules ran, placed under another field, or never placed. |
 | `sorus-form: <entry> holds normalize, and the part is a <kind>; only a field normalizes its input` | `sorus-form/normalize-not-field` | `normalize` in a group's or a list's entry. |
 | `sorus-form: insert got index <n>, outside a list of <length> items` | `sorus-form/index-out-of-range` | `insert`, `move`, or `swap` with an index outside the list. |
 | `sorus-form: remove got key <key>, which names no item of the list` | `sorus-form/unknown-item` | `remove` with a key no item holds. |

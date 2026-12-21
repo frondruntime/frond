@@ -65,10 +65,12 @@ const messages: Readonly<Record<string, string>> = {
 
 export class NewRoom extends Form.Class({
   name: "new-room",
-  fields: { title: Form.field(Schema.String.check(Schema.isNonEmpty({ issue: "required" }))) },
-}) {
-  readonly state = Form.state(this, { title: { initial: "" } });
-}
+  fields: {
+    title: Form.field(Schema.String.check(Schema.isNonEmpty({ issue: "required" })), {
+      initial: "",
+    }),
+  },
+}) {}
 
 // The submit's run: a taken title becomes an issue on the title field.
 export const createRoom =

@@ -1,4 +1,4 @@
-// What `runtime.inspect` answers: every instance the runtime made, read at the call from what the
+// What `runtime.inspect` answers: every instance not at rest, read at the call from what the
 // runtime already keeps, as plain data a tool can print or compare.
 //
 // It is a plain function, not a Sorus computed: a reader that pulls once needs no subscription,
@@ -33,8 +33,6 @@ export type Inspected = InspectedBase & InspectedState;
 export interface InspectedBase {
   /** The node's declared name, as its events carry it. */
   readonly node: string;
-  /** The instance's ordinal in its runtime, as its events carry it: 1 for the first made. */
-  readonly instance: number;
   /**
    * The text that names the instance among its class's: the canonical form of its key; `""` for
    * a singleton.
@@ -59,10 +57,16 @@ export interface InspectedBase {
   /** Present only on a node that declares live: whether a run of its live body is going. */
   readonly live?: boolean;
   /**
-   * The ordinals of the instances the current incarnation is linked to, read when its acquire
-   * read them: none before it read any, and none once it ended.
+   * The instances the current incarnation is linked to, each by its node and key text, read when
+   * its acquire read them: none before it read any, and none once it ended.
    */
-  readonly dependencies: ReadonlyArray<number>;
+  readonly dependencies: ReadonlyArray<InstanceAddress>;
+}
+
+/** An instance as an inspection names it: its node's declared name and its key text. */
+export interface InstanceAddress {
+  readonly node: string;
+  readonly keyText: string;
 }
 
 /**
@@ -76,30 +80,26 @@ export type InspectedState =
   | { readonly state: "Defect"; readonly defect: unknown };
 
 /**
- * Every instance of a runtime, in the order they were made, but those destroyed; none once `stop`
+ * Every instance of a runtime not at rest, in the order each last left rest; none once `stop`
  * began.
  */
 export type Inspection = ReadonlyArray<Inspected>;
 
 /**
- * One instance's part of an inspection, read from its own state: everything but its name, its
- * ordinal, its key text and its dependencies' ordinals, which only the runtime knows, and what finds those: its
- * unended incarnation's lifetime and the links its dependents' reads made.
+ * One instance's part of an inspection, read from its own state: everything but its name, its key
+ * text and its dependencies, which only the runtime knows, and what finds those: the lifetime of
+ * its current incarnation while that incarnation has not ended, and the links its dependents' reads
+ * made.
  */
 export interface InstanceReading {
-  readonly fields: Omit<InspectedBase, "node" | "instance" | "keyText" | "dependencies"> &
-    InspectedState;
+  readonly fields: Omit<InspectedBase, "node" | "keyText" | "dependencies"> & InspectedState;
   readonly lifetime: Lifetime | undefined;
   readonly dependents: ReadonlySet<Link>;
 }
 
-/**
- * An instance as the runtime made it: the node's name, its ordinal, its key text, and how to
- * read the instance.
- */
+/** An instance as the runtime made it: the node's name, its key text, and how to read it. */
 export interface Made {
   readonly node: string;
-  readonly ordinal: number;
   readonly keyText: string;
   readonly instance: { readonly inspect: () => InstanceReading };
 }
@@ -161,19 +161,19 @@ export const readInstance = <A, E>(
       ...(call === undefined ? {} : { call }),
       ...(live === undefined ? {} : { live }),
     },
-    lifetime: shared.unended?.lifetime,
+    lifetime: shared.current?.lifetime.ended === false ? shared.current.lifetime : undefined,
     dependents: shared.dependents ?? noLinks,
   };
 };
 
 /**
  * Inspects the instances `made`, in order. A dependent's link is matched to its instance by the
- * lifetime it carries, the one its unended incarnation holds, so an ended link names nothing.
+ * lifetime it carries, the one its current incarnation holds until it ends, so a link whose
+ * incarnation ended names nothing.
  */
 export const inspect = (made: ReadonlyArray<Made>): Inspection => {
   const readings = made.map((each) => ({
     node: each.node,
-    ordinal: each.ordinal,
     keyText: each.keyText,
     ...each.instance.inspect(),
   }));
@@ -184,18 +184,17 @@ export const inspect = (made: ReadonlyArray<Made>): Inspection => {
       indexOf.set(lifetime, index);
     }
   });
-  const dependencies = readings.map((): Array<number> => []);
-  readings.forEach(({ dependents, ordinal }) => {
+  const dependencies = readings.map((): Array<InstanceAddress> => []);
+  readings.forEach(({ dependents, node, keyText }) => {
     for (const link of dependents) {
       const dependent = link.lifetime.ended ? undefined : indexOf.get(link.lifetime);
       if (dependent !== undefined) {
-        dependencies[dependent]?.push(ordinal);
+        dependencies[dependent]?.push({ node, keyText });
       }
     }
   });
-  return readings.map(({ node, ordinal, keyText, fields }, index) => ({
+  return readings.map(({ node, keyText, fields }, index) => ({
     node,
-    instance: ordinal,
     keyText,
     ...fields,
     dependencies: dependencies[index] ?? [],

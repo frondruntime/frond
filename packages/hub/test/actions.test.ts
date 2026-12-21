@@ -75,6 +75,10 @@ class Lamp extends Frond.Node(
   }
 ) {}
 
+// Its first attempt dies under the read that started it. A later attempt holds until `stop`: one
+// that died with no reader would be logged, and the test runtime's `stop` dies with what it logs.
+let tillAttempts = 0;
+
 class Till extends Frond.Node(
   {
     name: "Till",
@@ -84,7 +88,10 @@ class Till extends Frond.Node(
   {
     acquire: Frond.Acquire(
       function* () {
-        return yield* Effect.die(new Error("drawer jammed"));
+        tillAttempts += 1;
+        return tillAttempts === 1
+          ? yield* Effect.die(new Error("drawer jammed"))
+          : yield* Effect.never;
       },
       { timeout: "unbounded" }
     ),
@@ -194,16 +201,19 @@ const attachedWith = async (nodes?: ReadonlyArray<AnyNodeClass>) => {
   return { client, runtime, attachment, attachUrl: hub.attachUrl };
 };
 
-/** The ordinal of `node`'s instance, as read_state lists it. */
-const ordinalOf = async (client: TestClient, node: string): Promise<number> => {
+/** The `node` and `keyText` that name `node`'s instance, as read_state lists them. */
+const aimOf = async (
+  client: TestClient,
+  node: string
+): Promise<{ node: string; keyText: string }> => {
   const { instances } = successOf(await client.call("read_state", { runtime: "shop" })) as {
-    instances: ReadonlyArray<{ node: string; instance: number }>;
+    instances: ReadonlyArray<{ node: string; keyText: string }>;
   };
   const found = instances.find((each) => each.node === node);
   if (found === undefined) {
     throw new Error(`no instance of ${node}`);
   }
-  return found.instance;
+  return { node: found.node, keyText: found.keyText };
 };
 
 const refusalOf = (answer: Answer): string => {
@@ -218,12 +228,12 @@ describe("the hub's write tools", () => {
   test("call_operation calls with the agent's input and answers the value and where to read", async () => {
     const { client, runtime } = await attachedWith([Desk]);
     await run(runtime.handle(Desk).read);
-    const instance = await ordinalOf(client, "Desk");
+    const aim = await aimOf(client, "Desk");
     const answer = successOf(
       await client.call("call_operation", {
         runtime: "shop",
         runtimeId: runtime.id,
-        instance,
+        ...aim,
         operation: "book",
         input: 2,
       })
@@ -243,12 +253,12 @@ describe("the hub's write tools", () => {
   test("call_operation answers a failure with its report's id", async () => {
     const { client, runtime } = await attachedWith([Desk]);
     await run(runtime.handle(Desk).read);
-    const instance = await ordinalOf(client, "Desk");
+    const aim = await aimOf(client, "Desk");
     const answer = successOf(
       await client.call("call_operation", {
         runtime: "shop",
         runtimeId: runtime.id,
-        instance,
+        ...aim,
         operation: "book",
         input: 9,
       })
@@ -263,16 +273,16 @@ describe("the hub's write tools", () => {
     const { client, runtime } = await attachedWith([Desk]);
     const desk = runtime.handle(Desk);
     await run(desk.read);
-    const instance = await ordinalOf(client, "Desk");
+    const aim = await aimOf(client, "Desk");
 
     const refreshed = successOf(
-      await client.call("refresh", { runtime: "shop", runtimeId: runtime.id, instance })
+      await client.call("refresh", { runtime: "shop", runtimeId: runtime.id, ...aim })
     );
     expect(refreshed["outcome"]).toStrictEqual({ _tag: "Success", value: null });
     expect(counts.refreshes).toBe(1);
 
     const marked = successOf(
-      await client.call("invalidate", { runtime: "shop", runtimeId: runtime.id, instance })
+      await client.call("invalidate", { runtime: "shop", runtimeId: runtime.id, ...aim })
     );
     expect(marked["outcome"]).toStrictEqual({ _tag: "Done" });
     expect(runtime.inspect()[0]?.validity._tag).toBe("Stale");
@@ -293,7 +303,7 @@ describe("the hub's write tools", () => {
     ]);
 
     const evicted = successOf(
-      await client.call("evict", { runtime: "shop", runtimeId: runtime.id, instance })
+      await client.call("evict", { runtime: "shop", runtimeId: runtime.id, ...aim })
     );
     expect(evicted["outcome"]).toStrictEqual({ _tag: "Done" });
     await run(desk.read);
@@ -307,23 +317,27 @@ describe("the hub's write tools", () => {
     await run(front.read);
     await run(back.read);
     const { instances } = successOf(await client.call("read_state", { runtime: "shop" })) as {
-      instances: ReadonlyArray<{ instance: number; key: { row: string; number: number } }>;
+      instances: ReadonlyArray<{
+        node: string;
+        keyText: string;
+        key: { row: string; number: number };
+      }>;
     };
-    const ordinalAt = (row: string, number: number) => {
+    const aimAt = (row: string, number: number) => {
       const found = instances.find((each) => each.key.row === row && each.key.number === number);
       if (found === undefined) {
         throw new Error(`no seat ${row}${number}`);
       }
-      return found.instance;
+      return { node: found.node, keyText: found.keyText };
     };
-    const backOrdinal = ordinalAt("B", 7);
-    const frontOrdinal = ordinalAt("A", 1);
+    const backAim = aimAt("B", 7);
+    const frontAim = aimAt("A", 1);
 
     const called = successOf(
       await client.call("call_operation", {
         runtime: "shop",
         runtimeId: runtime.id,
-        instance: backOrdinal,
+        ...backAim,
         operation: "label",
         input: "seat",
       })
@@ -331,12 +345,12 @@ describe("the hub's write tools", () => {
     expect(called["outcome"]).toStrictEqual({ _tag: "Success", value: "seat B7" });
 
     const evicted = successOf(
-      await client.call("evict", { runtime: "shop", runtimeId: runtime.id, instance: frontOrdinal })
+      await client.call("evict", { runtime: "shop", runtimeId: runtime.id, ...frontAim })
     );
     expect(evicted["outcome"]).toStrictEqual({ _tag: "Done" });
-    const states = new Map(runtime.inspect().map((each) => [each.instance, each.state]));
-    expect(states.get(backOrdinal)).toBe("Ready");
-    expect(states.get(frontOrdinal)).not.toBe("Ready");
+    const states = new Map(runtime.inspect().map((each) => [each.keyText, each.state]));
+    expect(states.get(backAim.keyText)).toBe("Ready");
+    expect(states.get(frontAim.keyText)).not.toBe("Ready");
     expect(runtime.handle(Seat, { row: "B", number: 7 })).toBe(back);
   });
 
@@ -351,7 +365,7 @@ describe("the hub's write tools", () => {
           (event) => event._tag === "CallEnded"
         )
     );
-    const oldInstance = await ordinalOf(client, "Desk");
+    const oldAim = await aimOf(client, "Desk");
     await first.close();
     await eventually(
       async () => successOf(await client.call("list_runtimes"))["runtimes"],
@@ -387,22 +401,22 @@ describe("the hub's write tools", () => {
       (events) => events.some((event) => event._tag === "AcquireEnded")
     );
     expect(since.length).toBeGreaterThan(0);
-    // An ordinal read from the old runtime names another instance in the new one.
+    // An instance read from the old runtime is another instance in the new one.
     expect(
       refusalOf(
         await client.call("evict", {
           runtime: "shop",
           runtimeId: runtime.id,
-          instance: oldInstance,
+          ...oldAim,
         })
       )
     ).toBe("RuntimeReplaced");
-    const instance = await ordinalOf(client, "Desk");
+    const aim = await aimOf(client, "Desk");
     const answer = successOf(
       await client.call("call_operation", {
         runtime: "shop",
         runtimeId: replacement.id,
-        instance,
+        ...aim,
         operation: "book",
         input: 1,
       })
@@ -425,14 +439,14 @@ describe("the hub's write tools", () => {
     });
     cleanups.push(attachment.close);
     await run(runtime.handle(Turnstile).read);
-    const instance = await eventually(
-      () => ordinalOf(client, "Turnstile").catch(() => 0),
-      (ordinal) => ordinal > 0
+    const aim = await eventually(
+      () => aimOf(client, "Turnstile").catch(() => undefined),
+      (found) => found !== undefined
     );
     const called = await client.call("call_operation", {
       runtime: "shop",
       runtimeId: runtime.id,
-      instance,
+      ...aim,
       operation: "pass",
     });
     expect(failureOf(called)).toBe("AnswerTimedOut");
@@ -459,14 +473,14 @@ describe("the hub's write tools", () => {
     });
     cleanups.push(attachment.close);
     await run(runtime.handle(Turnstile).read);
-    const instance = await eventually(
-      () => ordinalOf(client, "Turnstile").catch(() => 0),
-      (ordinal) => ordinal > 0
+    const aim = await eventually(
+      () => aimOf(client, "Turnstile").catch(() => undefined),
+      (found) => found !== undefined
     );
     const called = client.call("call_operation", {
       runtime: "shop",
       runtimeId: runtime.id,
-      instance,
+      ...aim,
       operation: "pass",
     });
     await eventually(
@@ -486,27 +500,27 @@ describe("the hub's write tools", () => {
   test("retry starts a new attempt of a failed node", async () => {
     const { client, runtime } = await attachedWith([Till]);
     await run(Effect.exit(runtime.handle(Till).read));
-    const instance = await ordinalOf(client, "Till");
+    const aim = await aimOf(client, "Till");
     const answer = successOf(
-      await client.call("retry", { runtime: "shop", runtimeId: runtime.id, instance })
+      await client.call("retry", { runtime: "shop", runtimeId: runtime.id, ...aim })
     );
     expect(answer["outcome"]).toStrictEqual({ _tag: "Done" });
     const again = await run(
       runtime.awaitEvent((event) => event._tag === "AcquireStarted" && event.job > 1)
     );
-    expect(again).toMatchObject({ node: "Till", instance });
+    expect(again).toMatchObject(aim);
   });
 
   test("refuses when the app offered nothing, another node, or the action does not fit", async () => {
     const off = await attachedWith();
     await run(off.runtime.handle(Lamp).read);
-    const lamp = await ordinalOf(off.client, "Lamp");
+    const lamp = await aimOf(off.client, "Lamp");
     expect(
       refusalOf(
         await off.client.call("evict", {
           runtime: "shop",
           runtimeId: off.runtime.id,
-          instance: lamp,
+          ...lamp,
         })
       )
     ).toBe("ActionsOff");
@@ -514,20 +528,25 @@ describe("the hub's write tools", () => {
     const on = await attachedWith([Desk]);
     await run(on.runtime.handle(Lamp).read);
     await run(on.runtime.handle(Desk).read);
-    const other = await ordinalOf(on.client, "Lamp");
-    const desk = await ordinalOf(on.client, "Desk");
+    const other = await aimOf(on.client, "Lamp");
+    const desk = await aimOf(on.client, "Desk");
     expect(
       refusalOf(
         await on.client.call("evict", {
           runtime: "shop",
           runtimeId: on.runtime.id,
-          instance: other,
+          ...other,
         })
       )
     ).toBe("NodeNotOffered");
     expect(
       refusalOf(
-        await on.client.call("retry", { runtime: "shop", runtimeId: on.runtime.id, instance: 99 })
+        await on.client.call("retry", {
+          runtime: "shop",
+          runtimeId: on.runtime.id,
+          node: "Desk",
+          keyText: '{"id":"missing"}',
+        })
       )
     ).toBe("InstanceNotFound");
     expect(
@@ -535,7 +554,7 @@ describe("the hub's write tools", () => {
         await on.client.call("call_operation", {
           runtime: "shop",
           runtimeId: on.runtime.id,
-          instance: desk,
+          ...desk,
           operation: "sell",
         })
       )
@@ -548,21 +567,19 @@ describe("the hub's write tools", () => {
   test("acts on the class that made the instance, not on an offered class of its name", async () => {
     const { client, runtime } = await attachedWith([Desk]);
     await run(runtime.handle(OtherDesk).read);
-    const other = await ordinalOf(client, "Desk");
+    const other = await aimOf(client, "Desk");
     expect(
-      refusalOf(
-        await client.call("evict", { runtime: "shop", runtimeId: runtime.id, instance: other })
-      )
+      refusalOf(await client.call("evict", { runtime: "shop", runtimeId: runtime.id, ...other }))
     ).toBe("NodeNotOffered");
     expect(counts.acquires).toBe(0);
 
     const both = await attachedWith([Desk, OtherDesk]);
     await run(both.runtime.handle(OtherDesk).read);
-    const otherOrdinal = await ordinalOf(both.client, "Desk");
+    const otherAim = await aimOf(both.client, "Desk");
     const called = await both.client.call("call_operation", {
       runtime: "shop",
       runtimeId: both.runtime.id,
-      instance: otherOrdinal,
+      ...otherAim,
       operation: "book",
       input: 1,
     });
@@ -572,17 +589,15 @@ describe("the hub's write tools", () => {
   test("refuses invalidate on a static node and refresh on a node without one", async () => {
     const { client, runtime } = await attachedWith([Lamp]);
     await run(runtime.handle(Lamp).read);
-    const instance = await ordinalOf(client, "Lamp");
+    const aim = await aimOf(client, "Lamp");
     expect(
-      refusalOf(
-        await client.call("invalidate", { runtime: "shop", runtimeId: runtime.id, instance })
-      )
+      refusalOf(await client.call("invalidate", { runtime: "shop", runtimeId: runtime.id, ...aim }))
     ).toBe("StaticValidity");
     expect(
-      refusalOf(await client.call("refresh", { runtime: "shop", runtimeId: runtime.id, instance }))
+      refusalOf(await client.call("refresh", { runtime: "shop", runtimeId: runtime.id, ...aim }))
     ).toBe("NoRefresh");
     expect(
-      failureOf(await client.call("evict", { runtime: "gone", runtimeId: runtime.id, instance }))
+      failureOf(await client.call("evict", { runtime: "gone", runtimeId: runtime.id, ...aim }))
     ).toBe("RuntimeNotFound");
   });
 
@@ -592,7 +607,10 @@ describe("the hub's write tools", () => {
     const response = await fetch(`${hub.base}/act`, {
       method: "POST",
       headers: { origin: "http://127.0.0.1:3000", "content-type": "application/json" },
-      body: JSON.stringify({ runtime: "shop", action: { _tag: "Evict", instance: 1 } }),
+      body: JSON.stringify({
+        runtime: "shop",
+        action: { _tag: "Evict", node: "Desk", keyText: "" },
+      }),
     });
     expect(response.status).toBe(403);
   });

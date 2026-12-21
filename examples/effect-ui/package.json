@@ -10,8 +10,8 @@
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "@frondruntime/core": "1.0.0-alpha.0",
-    "@frondruntime/sorus": "0.4.0",
-    "@frondruntime/sorus-effect": "0.4.0",
+    "@frondruntime/sorus": "1.0.0-beta.0",
+    "@frondruntime/sorus-effect": "1.0.0-beta.0",
     "effect": "4.1.6"
   },
   "devDependencies": {

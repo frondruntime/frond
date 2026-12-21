@@ -3,7 +3,7 @@
 // its own queue in a fiber of its own, as a sink does, and its failure is dropped where it is read.
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
-import { Data, Effect } from "effect";
+import { Data, Effect, Fiber } from "effect";
 import { Frond } from "../../src/index";
 import { errorOf, run, turns } from "./runtimeTestFixtures";
 
@@ -12,10 +12,11 @@ class Busy extends Data.TaggedError("Busy")<{ readonly retryIn: number }> {}
 /** A runtime whose reporter collects what it receives. */
 const reported = async (more: ReadonlyArray<Frond.Reporter> = []) => {
   const received: Array<Frond.Report> = [];
+  const realm = Realm.make();
   const runtime = await run(
     Frond.Runtime.start({
       closeTimeout: "unbounded",
-      realm: Realm.make(),
+      realm,
       reporters: [
         {
           name: "collect",
@@ -28,7 +29,7 @@ const reported = async (more: ReadonlyArray<Frond.Reporter> = []) => {
       ],
     })
   );
-  return { runtime, received };
+  return { realm, runtime, received };
 };
 
 class Ledger extends Frond.Node(
@@ -197,7 +198,7 @@ describe("a reporter", () => {
         code: "frond/defect",
         kind: "live",
         run: 1,
-        node: { name: "Ticker", instance: 1, incarnation: 1 },
+        node: { name: "Ticker", incarnation: 1 },
         message: "tick failed",
         fingerprint: "frond/defect|Ticker|live",
       },
@@ -205,7 +206,7 @@ describe("a reporter", () => {
         code: "frond/defect",
         kind: "close",
         run: null,
-        node: { name: "Ticker", instance: 1, incarnation: 1 },
+        node: { name: "Ticker", incarnation: 1 },
         message: "socket left open",
         fingerprint: "frond/defect|Ticker|close",
       },
@@ -653,6 +654,114 @@ describe("a reporter", () => {
     ).toEqual([{ code: "frond/defect", outcome: "Defect", kind: "call", operation: "send" }]);
     expect(Frond.Report.from(left)).toBe(received[0]);
     expect(Frond.Report.from(right)).toBe(received[0]);
+    await run(runtime.stop);
+  });
+
+  test("receives a defect for a refresh whose body interrupted itself, once, with or without a caller", async () => {
+    const { realm, runtime, received } = await reported();
+    const ran: Array<string> = [];
+    class Counter extends Frond.Node(
+      {
+        name: "Counter",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            ran.push("refresh");
+            return yield* Effect.interrupt;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const counter = runtime.handle(Counter);
+    await run(counter.read);
+    // A watched value marked stale starts its refresh itself, with no caller.
+    const unwatch = Realm.watch(
+      realm,
+      (read) => read(counter.state)._tag,
+      () => undefined
+    );
+    const invalidate = counter.validity.invalidate;
+    if (invalidate === undefined) {
+      throw new Error("a manual node has invalidate");
+    }
+    await run(invalidate);
+    await run(turns);
+    const refreshState = Realm.untracked(realm, (read) => read(counter.refreshState));
+    expect(ran).toEqual(["refresh"]);
+    expect(refreshState._tag).toBe("Defect");
+    expect(
+      received.map((report) => ({
+        code: report.code,
+        outcome: report.outcome,
+        kind: report.work.kind,
+        call: report.work.call,
+      }))
+    ).toEqual([{ code: "frond/defect", outcome: "Defect", kind: "call", call: "refresh" }]);
+    expect(Frond.Report.from(refreshState)).toBe(received[0]);
+    unwatch();
+    // A caller's refresh that interrupts itself is answered as a defect, with one report of its own.
+    const answered = await errorOf(counter.refresh());
+    await run(turns);
+    expect(ran).toEqual(["refresh", "refresh"]);
+    expect(answered._tag).toBe("Defect");
+    expect(received.length).toBe(2);
+    expect(Frond.Report.from(answered)).toBe(received[1]);
+    await run(runtime.stop);
+  });
+
+  test("receives nothing for a refresh a newer one superseded or an evict ended", async () => {
+    const { realm, runtime, received } = await reported();
+    const ran: Array<number> = [];
+    class Stock extends Frond.Node(
+      {
+        name: "Stock",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        params: Frond.Params((): { readonly page: number } => ({ page: 1 })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            ran.push(ctx.params.page);
+            return yield* Effect.never;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const stock = runtime.handle(Stock);
+    await run(stock.read);
+    const superseded = Effect.runFork(stock.refresh({ page: 2 }));
+    await run(turns);
+    const evicted = Effect.runFork(stock.refresh({ page: 3 }));
+    await run(turns);
+    await run(stock.evict);
+    expect(await errorOf(Fiber.join(superseded))).toEqual({
+      _tag: "Interrupted",
+      reason: "Superseded",
+    });
+    expect(await errorOf(Fiber.join(evicted))).toEqual({ _tag: "Interrupted", reason: "Evicted" });
+    await run(turns);
+    expect(ran).toEqual([2, 3]);
+    expect(Realm.untracked(realm, (read) => read(stock.refreshState))._tag).not.toBe("Defect");
+    expect(received).toEqual([]);
     await run(runtime.stop);
   });
 });

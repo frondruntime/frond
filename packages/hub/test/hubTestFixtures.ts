@@ -1,11 +1,12 @@
 // What the hub tests share: a hub started in this process on a free port, a client that calls its
-// four reads through a follower of it, the `frond-hub` bin spawned with an MCP client that speaks
-// newline-delimited JSON-RPC on its stdin and stdout, and a fake attachment that speaks the
-// protocol by hand on a raw WebSocket, for frames a real attachment never sends.
+// four reads through a follower of it, the `frond-hub` bin spawned with its arguments and an MCP
+// client that speaks newline-delimited JSON-RPC on its stdin and stdout, and a fake attachment
+// that speaks the protocol by hand on a raw WebSocket, for frames a real attachment never sends.
 import { fileURLToPath } from "node:url";
 import type { Protocol } from "@frondruntime/devtools";
 import { Cause, Effect, Exit, Scope } from "effect";
-import { follow, type HubReads, type Started, type StartOptions, start } from "../src/index";
+import { follow, type HubReads, type Started, type StartOptions } from "../src/index";
+import { own } from "../src/server";
 
 /** Runs an Effect to its value. */
 export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
@@ -14,6 +15,8 @@ export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.run
 export interface TestHub extends Started {
   /** The hub's http origin, `http://127.0.0.1:<port>`. */
   readonly base: string;
+  /** The hub's own reads, answered in this process with no follower between. */
+  readonly reads: HubReads;
   /** Stops the hub. */
   readonly stop: () => Promise<void>;
 }
@@ -21,9 +24,10 @@ export interface TestHub extends Started {
 /** Starts a hub on a free port. */
 export const startHub = async (options: StartOptions = {}): Promise<TestHub> => {
   const scope = await run(Scope.make());
-  const started = await run(Scope.provide(scope)(start({ port: 0, ...options })));
+  const { started, reads } = await run(Scope.provide(scope)(own({ port: 0, ...options })));
   return {
     ...started,
+    reads,
     base: `http://127.0.0.1:${started.port}`,
     stop: () => run(Scope.close(scope, Exit.void)),
   };
@@ -61,7 +65,13 @@ export const readsClient = (reads: HubReads): TestClient => ({
       case "read_state":
         return answerOf(reads.readState({ runtime }));
       case "read_node":
-        return answerOf(reads.readNode({ runtime, instance: Number(input["instance"]) }));
+        return answerOf(
+          reads.readNode({
+            runtime,
+            node: String(input["node"]),
+            keyText: String(input["keyText"]),
+          })
+        );
       case "read_events":
       case "read_timeline":
         return answerOf(reads.readEvents({ runtime, ...input }));
@@ -177,7 +187,7 @@ export const eventFrame = (
   seq: number,
   tag = "AcquireStarted",
   dropped = 0,
-  fields: Record<string, unknown> = { node: "Desk", instance: 1, incarnation: 1 }
+  fields: Record<string, unknown> = { node: "Desk", keyText: "", incarnation: 1 }
 ) => ({
   _tag: "Event",
   event: { ...fields, _tag: tag, seq, at: 1_700_000_000_000 + seq },
@@ -195,10 +205,13 @@ export interface ListedTool {
 /** A `frond-hub` process, with an MCP client on its stdin and stdout. */
 export interface HubProcess extends TestClient {
   /** The role it took, from its stderr line. */
-  readonly role: "owner" | "follower";
-  /** The port it owns or follows. */
+  readonly role: "owner" | "follower" | "replay";
+  /** The port it owns or follows; 0 for a replay, which binds none. */
   readonly port: number;
+  /** Its attach url; empty for a replay. */
   readonly attachUrl: string;
+  /** Everything it wrote to stderr so far. */
+  readonly stderr: () => string;
   /** The tools `tools/list` answered after the initialization. */
   readonly tools: ReadonlyArray<ListedTool>;
   /** Every line it wrote to stdout so far. */
@@ -211,21 +224,19 @@ export interface HubProcess extends TestClient {
   readonly exited: Promise<number>;
 }
 
-const stderrLine = /^frond-hub: (owner|follower), attach (ws:\/\/127\.0\.0\.1:(\d+)\/attach)$/m;
+const stderrLine =
+  /^frond-hub: (?:(owner|follower), attach (ws:\/\/127\.0\.0\.1:(\d+)\/attach)|(replay) of .+)$/m;
 
 /**
- * Spawns the bin with `--port <port>`, waits for its stderr line, initializes an MCP session on its
- * stdio and lists its tools.
+ * Spawns the bin with `args`, waits for its role line on stderr, initializes an MCP session on its
+ * stdio and lists its tools. Rejects, with what it wrote to stderr, when it exits before the line.
  */
-export const spawnHub = async (port: number): Promise<HubProcess> => {
-  const child = Bun.spawn(
-    [process.execPath, "--conditions=source", mainPath, "--port", `${port}`],
-    {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    }
-  );
+export const spawnHub = async (args: ReadonlyArray<string>): Promise<HubProcess> => {
+  const child = Bun.spawn([process.execPath, "--conditions=source", mainPath, ...args], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const stdout: Array<string> = [];
   const pending = new Map<number, (message: Record<string, unknown>) => void>();
   const pump = async () => {
@@ -249,22 +260,25 @@ export const spawnHub = async (port: number): Promise<HubProcess> => {
   };
   void pump();
   let stderr = "";
-  const announced = (async () => {
-    const decoder = new TextDecoder();
-    for await (const chunk of child.stderr) {
-      stderr += decoder.decode(chunk, { stream: true });
-      const match = stderrLine.exec(stderr);
-      if (match !== null) {
-        return match;
+  // Stderr is read to its end, so `stderr()` holds what came after the role line too.
+  const announced = new Promise<RegExpExecArray>((resolve, reject) => {
+    void (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of child.stderr) {
+        stderr += decoder.decode(chunk, { stream: true });
+        const match = stderrLine.exec(stderr);
+        if (match !== null) {
+          resolve(match);
+        }
       }
-    }
-    throw new Error(`frond-hub exited without its stderr line; it wrote ${stderr}`);
-  })();
+      reject(new Error(`frond-hub exited without its stderr line; it wrote ${stderr}`));
+    })();
+  });
   const kill = () => {
     child.kill();
     return child.exited;
   };
-  const [, role, attachUrl, bound] = await announced.catch(async (error: unknown) => {
+  const [, role, attachUrl, bound, replay] = await announced.catch(async (error: unknown) => {
     await kill();
     throw error;
   });
@@ -305,9 +319,10 @@ export const spawnHub = async (port: number): Promise<HubProcess> => {
     return { ok: true, value: (result["structuredContent"] ?? {}) as Record<string, unknown> };
   };
   return {
-    role: role === "owner" ? "owner" : "follower",
-    port: Number(bound),
+    role: replay !== undefined ? "replay" : role === "owner" ? "owner" : "follower",
+    port: Number(bound ?? 0),
     attachUrl: attachUrl ?? "",
+    stderr: () => stderr,
     tools: listed["tools"] as ReadonlyArray<ListedTool>,
     stdout,
     call,

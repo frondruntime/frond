@@ -4,12 +4,27 @@
 // this one record, each field at the moment its part needs it, so no part keeps a copy that could
 // go stale.
 import { Box, Computed, type Realm, type Write } from "@frondruntime/sorus-effect";
-import { Clock, Context, Effect, type Fiber, type Tracer } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Scheduler as EffectScheduler,
+  type Fiber,
+  type Tracer,
+} from "effect";
 import { type Admission, newestOf } from "../kernel/admission";
-import { type Call, type Cell, emptyCell, type Intent, type Phase } from "../kernel/cell";
+import {
+  type Call,
+  type Cell,
+  emptyCell,
+  type Intent,
+  type Phase,
+  type WaiterAnswer,
+} from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import type { Scheduler } from "../kernel/scheduler";
 import { hasValue } from "../kernel/value";
+import { noWaiters, waitersOf } from "../kernel/waiters";
 import { type Canonical, noValue } from "../key";
 import { type OperationDefinition, refreshName } from "../node";
 import type { NodeBase } from "../nodeBase";
@@ -22,7 +37,6 @@ import {
   type ValidityState,
 } from "../validity";
 import { type Linked, type ReadError, sameFaultAs } from "./answer";
-import type { Running } from "./call";
 import { type Channels, makeChannels } from "./channels";
 import { silentTrace, type Trace } from "./events";
 import type { Incarnation, Link } from "./incarnation";
@@ -42,16 +56,38 @@ export type CallWord =
   | { readonly _tag: "Invalidate" };
 
 /**
- * What a call holds until its settle lands or drops it: its body's stage, opened at the first
- * `ctx.update`, its body's last validity word, and where the body ran once it succeeded.
+ * One running call, from the `Run` that starts its body until the call ends, at its settle or as
+ * its close gives up on it at the limit: how to reach its body, and what the body holds back until
+ * then. It says nothing of what the call does next; that is the cell's.
  */
-export interface HeldCall {
+export interface CallRecord {
+  /** The fiber running the call's body. */
+  readonly fiber: Fiber.Fiber<unknown, unknown>;
+  /** Whether the body has entered author code, so an interrupt must not run on a job's stack. */
+  bodyStarted: boolean;
+  /** The body's stage, opened at its first `ctx.update`. */
   stage: CallStage | undefined;
+  /** The body's last validity word. */
   word: CallWord | undefined;
   /** The call's declared name, which its end event carries. */
   readonly call: string;
-  ended: Occurrence | undefined;
+  /** How many marks the value had when the call's body was ordered; a later one came during it. */
+  readonly marks: number;
+  /** The incarnation the call runs on. */
+  readonly incarnation: number;
+  /** The span the body ran in, which its report names. */
+  span: Tracer.AnySpan | undefined;
 }
+
+/** Where the call on `job` that `record` holds ran, which its reports name. */
+export const callAt = (record: CallRecord, job: number): Occurrence => ({
+  kind: "call",
+  job,
+  call: record.call,
+  run: null,
+  incarnation: record.incarnation,
+  span: record.span,
+});
 
 /** One instance's shared state; see the module comment. */
 export interface InstanceState<A> {
@@ -95,65 +131,52 @@ export interface InstanceState<A> {
   readonly clock: Clock.Clock;
   /** How the node's value goes stale. */
   readonly rule: ValidityRule;
-  /** Whether the value the instance holds is current, written from `staleAt` by each job. */
+  /** Whether the value the instance holds is current, written from `validity` by each job. */
   validityBox: Box<ValidityState> | undefined;
-  /** When the value the instance holds went stale; none while it is current. */
-  staleAt: number | undefined;
+  /** Whether the value the instance holds is current, stale, or stale and held. */
+  validity: InstanceValidity;
   /**
-   * The cell's job count when the value was last marked stale: a refresh running since an earlier
-   * job fetched before the mark, so its landing leaves the value stale.
+   * How many times the value has been marked stale, so a `confirm` knows a later mark, and a
+   * refresh one that came while it ran.
    */
-  markedJob: number;
-  /** When a refresh of a stale value last failed, holding the next until it lifts; none if none. */
-  heldAt: number | undefined;
-  /**
-   * When the value was last made current, by a landing or an operation's `confirm`: a
-   * time-bound value's `staleAfter` counts from it. None while no value has landed.
-   */
-  currentFrom: number | undefined;
-  /** How many times the value has been marked stale, so a `confirm` knows a later mark. */
   staleMarks: number;
+  /** The incarnation with an automatic refresh posted but not yet placed in the lane. */
+  postedRefresh: number | undefined;
   /** Whether anything watches the instance's state, noted only for a node that may go stale. */
   watching: boolean;
   cell: Cell;
-  current: Incarnation | undefined;
-  /** The incarnation that has not ended yet; its links cascade until it does. */
-  unended: Incarnation | undefined;
-  running: Running | undefined;
   /**
-   * What each call holds, by the job that runs it, from its body's first `ctx.update` or validity
-   * word until its settle lands or drops it, with where the body ran once it ended, so a landing
-   * that throws files its report there.
+   * The incarnation the instance holds, from its acquire's start until it has both ended and
+   * closed; whether it has ended is its lifetime's, and whether it has closed its latch's. A failed
+   * acquire's incarnation closes first and is held until it ends; any other ends first.
    */
-  heldCalls: Map<number, HeldCall> | undefined;
+  current: Incarnation | undefined;
+  /**
+   * The record of each running call, by the job that runs it, made as its body is forked and
+   * removed as the call ends; made on its first entry, `undefined` until then.
+   */
+  calls: Map<number, CallRecord> | undefined;
   /** The instance's params: those of the value it holds, or else those its next acquire takes. */
   params: Canonical;
   /** How the last refresh to end in the current incarnation ended; `Settled` once it ends. */
   lastRefresh: RefreshState;
   /** The stamp of the instance's last landing, kept across incarnations; none before the first. */
   landed: number | undefined;
-  nextWaiter: number;
-  nextCaller: number;
+  /** The last id a waiter or caller took: one counter, so no two of either share an id. */
+  nextId: number;
+  /** Callers that left the bridge whose Abort jobs have yet to finish. */
+  pendingAborts: number;
+  /**
+   * The answer by failure an acquire's settle gave its readers and queued callers with the defect
+   * it died of, until one of them hears it, or the job posted behind those answers logs it.
+   */
+  unheard: WaiterAnswer | undefined;
   // Each table and set below is made on its first entry, so an instance at rest keeps none: none
   // is `undefined` until then.
   waiting: Map<number, (answer: Effect.Effect<Linked<NodeBase<A>>, ReadError>) => void> | undefined;
   calling: Map<number, Caller> | undefined;
-  closes: Set<Fiber.Fiber<void>> | undefined;
   /** The dependent incarnations linked to this instance, kept until each has ended and closed. */
   dependents: Set<Link> | undefined;
-  /**
-   * How many reads, unpinned calls and unpinned refreshes were posted to the instance and have not
-   * yet run their job. Each holds the instance from the step that issued it: an evicted, `Empty`
-   * instance one holds is not destroyed, so its job acts on the instance it was issued to.
-   */
-  held: number;
-  /**
-   * Whether an evict met the instance since a value last landed, cleared when the next lands.
-   * Stored, since the cell cannot tell an evict's close from a withdrawn acquire's.
-   */
-  evicted: boolean;
-  /** Whether the instance is destroyed, set once, in the job that destroys it. */
-  gone: boolean;
 }
 
 /**
@@ -167,13 +190,6 @@ export const reportDefect = <A>(
 ): void => {
   shared.scheduler.report(defect, shared.options.where?.(incarnation));
 };
-
-/**
- * Whether the instance is destroyed: one a runtime made, whose incarnation an evict ended, and
- * whose cell then came back to `Empty` with nothing waiting and no request held on it. The runtime
- * has forgotten it in that job, and nothing steps it again but a pinned call, which answers at once.
- */
-export const destroyed = <A>(shared: InstanceState<A>): boolean => shared.gone;
 
 /**
  * A caller still waiting: how it is answered, and the span that was current where it made its
@@ -224,14 +240,29 @@ export const busyOf = <A>(shared: InstanceState<A>): boolean => {
   );
 };
 
+/**
+ * Whether the value an instance holds is current, and the times each state counts from, in epoch
+ * milliseconds from the instance's clock. `Current` counts `from` when the value was last made
+ * current, by a landing or an operation's `confirm`, and a time-bound value's `staleAfter` counts
+ * from it; none while no value has landed. `Stale` holds when the value went stale, `at`. `Held` is
+ * a stale value whose refresh failed at `heldAt`, which starts no other until the hold lifts.
+ */
+export type InstanceValidity =
+  | { readonly _tag: "Current"; readonly from: number | undefined }
+  | { readonly _tag: "Stale"; readonly at: number }
+  | { readonly _tag: "Held"; readonly at: number; readonly heldAt: number };
+
+/** The validity of an instance with no value. */
+export const noValidity: InstanceValidity = { _tag: "Current", from: undefined };
+
 /** When the value the instance holds landed; none while it holds none. */
 export const landedAtOf = <A>(shared: InstanceState<A>): number | undefined =>
   hasValue(shared.cell.phase) ? shared.landed : undefined;
 
 /** The validity state the instance's box holds. */
 export const validityOf = <A>(shared: InstanceState<A>): ValidityState =>
-  shared.staleAt !== undefined && hasValue(shared.cell.phase)
-    ? { _tag: "Stale", staleAt: shared.staleAt }
+  shared.validity._tag !== "Current" && hasValue(shared.cell.phase)
+    ? { _tag: "Stale", staleAt: shared.validity.at }
     : current;
 
 // Each accessor makes its box on first use, holding what the last job's write would have: every
@@ -302,6 +333,9 @@ export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => 
 };
 
 /** Makes an instance's shared state in the context `context`, its cell `Empty`. */
+// The channels of an instance made with none of its own, outside a runtime, which never stops.
+const neverStopped = (): boolean => false;
+
 export const makeInstanceState = <A, E>(
   options: InstanceOptions<A, E>,
   context: Context.Context<never>
@@ -314,7 +348,7 @@ export const makeInstanceState = <A, E>(
     realm,
     scheduler,
     context,
-    channels: options.channels ?? makeChannels(context),
+    channels: options.channels ?? makeChannels(context, neverStopped),
     trace: options.trace ?? silentTrace,
     spans: options.spans ?? noSpans,
     reports: options.reports ?? noReports,
@@ -329,30 +363,41 @@ export const makeInstanceState = <A, E>(
     clock: Context.get(context, Clock.Clock),
     rule: options.resultValidity ?? staticValidity,
     validityBox: undefined,
-    staleAt: undefined,
-    heldAt: undefined,
-    currentFrom: undefined,
+    validity: noValidity,
     staleMarks: 0,
-    markedJob: 0,
+    postedRefresh: undefined,
     watching: false,
     cell: emptyCell,
     current: undefined,
-    unended: undefined,
-    running: undefined,
-    heldCalls: undefined,
+    calls: undefined,
     params: first,
     lastRefresh: settled,
     landed: undefined,
-    nextWaiter: 0,
-    nextCaller: 0,
+    nextId: 0,
+    pendingAborts: 0,
+    unheard: undefined,
     waiting: undefined,
     calling: undefined,
-    closes: undefined,
     dependents: undefined,
-    held: 0,
-    evicted: false,
-    gone: false,
   };
+};
+
+/**
+ * Brings the instance to rest as its cell comes back to `Empty`, or comes to `Disposed` at `stop`:
+ * it forgets what its last life left, so the next acquire takes the key's first params and lands as
+ * the first one did, and a handle kept past `stop` reads those params.
+ */
+export const rest = <A>(shared: InstanceState<A>): void => {
+  shared.params = shared.options.params ?? noValue;
+  shared.validity = noValidity;
+};
+
+/**
+ * Takes an id no waiter or caller has taken: alone, a retry's demand, which no reader waits on.
+ */
+export const newId = <A>(shared: InstanceState<A>): number => {
+  shared.nextId += 1;
+  return shared.nextId;
 };
 
 /** Registers a new reader that is answered through `resume`, and answers its id. */
@@ -360,21 +405,10 @@ export const addWaiter = <A>(
   shared: InstanceState<A>,
   resume: (answer: Effect.Effect<Linked<NodeBase<A>>, ReadError>) => void
 ): number => {
-  shared.nextWaiter += 1;
+  const waiter = newId(shared);
   shared.waiting ??= new Map();
-  shared.waiting.set(shared.nextWaiter, resume);
-  return shared.nextWaiter;
-};
-
-/** Withdraws the demand of a reader still waiting; an answered reader has left, so none is. */
-export const withdrawWaiter = <A>(
-  shared: InstanceState<A>,
-  jobs: Pick<Jobs, "post">,
-  waiter: number
-): void => {
-  if (shared.waiting?.delete(waiter) === true) {
-    jobs.post({ _tag: "Withdraw", waiter });
-  }
+  shared.waiting.set(waiter, resume);
+  return waiter;
 };
 
 /**
@@ -384,17 +418,18 @@ export const withdrawWaiter = <A>(
  */
 export const addCall = <A>(
   shared: InstanceState<A>,
-  caller: Caller,
+  caller: Caller | undefined,
   kind: Call["kind"],
   name: string,
   taken: Canonical,
   admission: Admission,
   incarnation: number | undefined
 ): Extract<Intent, { readonly _tag: "Call" }> => {
-  shared.nextCaller += 1;
-  const id = shared.nextCaller;
-  shared.calling ??= new Map();
-  shared.calling.set(id, caller);
+  const id = newId(shared);
+  if (caller !== undefined) {
+    shared.calling ??= new Map();
+    shared.calling.set(id, caller);
+  }
   return {
     _tag: "Call",
     call: {
@@ -404,32 +439,45 @@ export const addCall = <A>(
       text: taken.text,
       input: taken.value,
       admission,
-      callers: [id],
+      callers: caller === undefined ? noWaiters : waitersOf(id),
       superseded: false,
     },
     ...(incarnation === undefined ? {} : { incarnation }),
   };
 };
 
-/** Aborts the call of a caller still waiting; an answered caller has left, so none is. */
-export const abortCaller = <A>(
+/**
+ * A caller leaves: its address goes, and its `Abort` reaches the kernel, which ignores a caller on
+ * no call, one already answered among them.
+ */
+export const leaveCall = <A>(
   shared: InstanceState<A>,
   jobs: Pick<Jobs, "post">,
   caller: number
 ): void => {
-  if (shared.calling?.delete(caller) === true) {
-    jobs.post({ _tag: "Abort", caller });
-  }
+  shared.calling?.delete(caller);
+  shared.pendingAborts++;
+  jobs.post({ _tag: "Abort", caller }, () => {
+    shared.pendingAborts--;
+  });
 };
 
+// The step that takes a fork off the job's stack: a microtask, so starting work waits for no turn of
+// the host. The host's turns belong to the work itself, which yields on its context's scheduler.
+const offStack = Effect.provideService(
+  Effect.yieldNow,
+  EffectScheduler.Scheduler,
+  new EffectScheduler.MixedScheduler("sync")
+);
+
 /**
- * Forks `effect` in `context`. A fork's first turn yields, so its body never runs on the job's
- * stack.
+ * Forks `effect` in `context`, on that context's scheduler. A fork leaves the job's stack first, so
+ * its body never runs on it.
  */
 export const fork = <X, Y>(
   context: Context.Context<never>,
   effect: Effect.Effect<X, Y>
-): Fiber.Fiber<X, Y> => Effect.runForkWith(context)(Effect.andThen(Effect.yieldNow, effect));
+): Fiber.Fiber<X, Y> => Effect.runForkWith(context)(Effect.andThen(offStack, effect));
 
 /**
  * The newest refresh a phase holds in flight, the one a `latest` refresh is admitted against: a
@@ -444,15 +492,14 @@ export const newestRefresh = (phase: Phase): Call | undefined =>
 
 /**
  * Stamps a landing with the instance's clock, later than the stamp before it, so two landings in
- * one millisecond still move `landedAt` and wake its watchers.
+ * one millisecond still move `landedAt` and wake its watchers, and answers the clock's time.
  */
-export const stampLanding = <A>(shared: InstanceState<A>): void => {
+export const stampLanding = <A>(shared: InstanceState<A>): number => {
   const now = shared.clock.currentTimeMillisUnsafe();
   shared.landed = shared.landed === undefined ? now : Math.max(now, shared.landed + 1);
   // A value that lands is current from the clock's time, not the stamp: the stamp moves on by a
   // millisecond per landing only so its watchers see each one, which must not push `staleAfter`.
   // Whether the value is current is the landing's own call: an acquire's always is, a refresh's
   // is unless a mark came after it began.
-  shared.currentFrom = now;
-  shared.heldAt = undefined;
+  return now;
 };

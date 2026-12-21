@@ -10,26 +10,25 @@
 // outlives it: a later settle of its body finds no call to end.
 
 import type { InterruptReason } from "../interruption/interruptReason";
-import { aborted, answerCallers, answerWaiters, callers } from "./answer";
-import type { Cell, Handler, Orders, Phase, Releasing, Waiting } from "./cell";
+import { answerCallers, answerWaiters, callers } from "./answer";
+import type { Cell, Handler, Mint, Orders, Phase, Releasing, Waiting } from "./cell";
 import { hasValue } from "./value";
-import { noWaiters } from "./waiters";
+import { idsOf, noWaiters, waitersOf } from "./waiters";
 
-export const acquire = (cell: Cell, waiting: Waiting, orders: Orders): Cell => {
-  const job = cell.jobs + 1;
+export const acquire = (cell: Cell, waiting: Waiting, orders: Orders, mint: Mint): Cell => {
+  const job = mint();
   orders.push({ _tag: "Acquire", job });
   return {
     ...cell,
     phase: { _tag: "Acquiring", job, waiters: waiting.waiters, inbox: waiting.inbox },
-    incarnation: cell.incarnation + 1,
-    jobs: job,
+    incarnation: job,
   };
 };
 
 /** P2 Empty + demand → Acquiring; no demand → Empty. */
-export const toEmpty = (cell: Cell, waiting: Waiting, orders: Orders): Cell =>
+export const toEmpty = (cell: Cell, waiting: Waiting, orders: Orders, mint: Mint): Cell =>
   waiting.waiters.size + waiting.inbox.length > 0
-    ? acquire(cell, waiting, orders)
+    ? acquire(cell, waiting, orders, mint)
     : { ...cell, phase: { _tag: "Empty" } };
 
 /** A Closing phase on the close `job`, which no waiter or call waits on yet. */
@@ -53,16 +52,13 @@ const answerWaiting = (phase: Phase, reason: InterruptReason, orders: Orders): v
 /**
  * The call `phase` leaves releasing under the close `close`: its running call, whose callers, if
  * any are left on it, are answered `reason`, unless `latest` already superseded it, which its
- * callers hear; or the call already releasing under a close in flight, kept as it was.
+ * callers hear.
  */
 const releasingOf = (
   phase: Phase,
   reason: InterruptReason,
   close: number
 ): Releasing | undefined => {
-  if (phase._tag === "Closing" || phase._tag === "Disposed") {
-    return phase.releasing;
-  }
   if (phase._tag !== "Running") {
     return undefined;
   }
@@ -82,7 +78,10 @@ const holding = <P extends Phase>(phase: P, releasing: Releasing | undefined): P
 const answerReleasing = (releasing: Releasing | undefined, orders: Orders): void => {
   if (releasing !== undefined) {
     orders.push({ _tag: "Released", job: releasing.job });
-    answerCallers(orders, releasing.callers, { _tag: "Interrupted", reason: releasing.reason });
+    answerCallers(orders, idsOf(releasing.callers), {
+      _tag: "Interrupted",
+      reason: releasing.reason,
+    });
   }
 };
 
@@ -97,39 +96,37 @@ const endFailed = (phase: Phase, reason: InterruptReason, orders: Orders): void 
 };
 
 /**
- * Ends the incarnation: what waits on it answers `reason`, and its scope closes. R50: a close for
- * `Withdrawn` cascades nothing, since it ends an acquire no demand holds, so no dependent waits on
- * it; a dependent linked to it is the one whose leaving withdrew it, and answers on its own.
+ * Ends the incarnation: what waits on it answers `reason`, its scope closes, and its dependents go.
  */
-export const close = (cell: Cell, reason: InterruptReason, orders: Orders): Cell => {
-  const job = cell.jobs + 1;
+export const close = (cell: Cell, reason: InterruptReason, orders: Orders, mint: Mint): Cell => {
+  const job = mint();
   const { phase } = cell;
   orders.push({ _tag: "Ended", reason });
   answerWaiting(phase, reason, orders);
   orders.push({ _tag: "Close", job });
-  if (reason !== "Withdrawn") {
-    orders.push({ _tag: "Cascade" });
-  }
-  return { ...cell, phase: holding(closingPhase(job), releasingOf(phase, reason, job)), jobs: job };
+  orders.push({ _tag: "Cascade" });
+  return { ...cell, phase: holding(closingPhase(job), releasingOf(phase, reason, job)) };
 };
 
-const dispose = (cell: Cell, orders: Orders): Cell => {
-  const job = cell.jobs + 1;
+const dispose = (cell: Cell, orders: Orders, mint: Mint): Cell => {
+  const { phase } = cell;
   // One reason for the answers and the end, so a stop's readers and its trace say the same.
   const reason = "Stopped";
-  answerWaiting(cell.phase, reason, orders);
-  if (cell.phase._tag === "Acquiring" || hasValue(cell.phase)) {
+  answerWaiting(phase, reason, orders);
+  endFailed(phase, reason, orders);
+  if (phase._tag === "Acquiring" || hasValue(phase)) {
+    const job = mint();
     orders.push({ _tag: "Ended", reason }, { _tag: "Close", job });
+    return { ...cell, phase: holding({ _tag: "Disposed" }, releasingOf(phase, reason, job)) };
   }
-  endFailed(cell.phase, reason, orders);
+  // No incarnation to close: a call already releasing under a close in flight is kept as it was.
   return {
     ...cell,
-    phase: holding({ _tag: "Disposed" }, releasingOf(cell.phase, reason, job)),
-    jobs: job,
+    phase: holding({ _tag: "Disposed" }, phase._tag === "Closing" ? phase.releasing : undefined),
   };
 };
 
-export const onEvict: Handler<"Evict"> = (cell, intent, orders) => {
+export const onEvict: Handler<"Evict"> = (cell, intent, orders, mint) => {
   if (intent.incarnation !== undefined && intent.incarnation !== cell.incarnation) {
     return cell; // R52 a stamped evict of an ended incarnation
   }
@@ -138,7 +135,7 @@ export const onEvict: Handler<"Evict"> = (cell, intent, orders) => {
     case "Acquiring":
     case "Ready":
     case "Running":
-      return close(cell, intent.reason, orders); // R13 → Closing
+      return close(cell, intent.reason, orders, mint); // R13 → Closing
     case "Failed":
       endFailed(phase, intent.reason, orders);
       orders.push({ _tag: "Cascade" }); // R14, R14c
@@ -146,7 +143,7 @@ export const onEvict: Handler<"Evict"> = (cell, intent, orders) => {
         // R14c Failed{closing} + Evict → Closing: the close in flight is kept
         return { ...cell, phase: closingPhase(phase.closing) };
       }
-      return toEmpty(cell, { waiters: noWaiters, inbox: [] }, orders); // R14 Failed + Evict → Empty
+      return { ...cell, phase: { _tag: "Empty" } }; // R14 Failed + Evict → Empty
     case "Empty":
       orders.push({ _tag: "Cascade" });
       return cell; // R15
@@ -157,7 +154,7 @@ export const onEvict: Handler<"Evict"> = (cell, intent, orders) => {
   }
 };
 
-export const onRetry: Handler<"Retry"> = (cell, _intent, orders) => {
+export const onRetry: Handler<"Retry"> = (cell, intent, orders, mint) => {
   const { phase } = cell;
   // A Retry ends the Failed incarnation, so it takes that incarnation's dependents
   if (phase._tag !== "Failed") {
@@ -166,15 +163,18 @@ export const onRetry: Handler<"Retry"> = (cell, _intent, orders) => {
   endFailed(phase, "Evicted", orders);
   orders.push({ _tag: "Cascade" }); // R17, R18c
   if (phase.closing !== undefined) {
-    // R18c Failed{closing} + Retry → Closing, as R14c: the failed attempt's
-    // close keeps running, and the next demand acquires once it settles
-    return { ...cell, phase: closingPhase(phase.closing) };
+    // R18c Failed{closing} + Retry → Closing with the retry's demand: the failed attempt's
+    // close keeps running, and the acquire starts once it ends
+    return {
+      ...cell,
+      phase: { ...closingPhase(phase.closing), waiters: waitersOf(intent.waiter) },
+    };
   }
   // R17 Failed + Retry → Acquiring: the Cascade went out before the Acquire
-  return acquire(cell, { waiters: noWaiters, inbox: [] }, orders);
+  return acquire(cell, { waiters: noWaiters, inbox: [] }, orders, mint);
 };
 
-export const onDispose: Handler<"Dispose"> = (cell, _intent, orders) => {
+export const onDispose: Handler<"Dispose"> = (cell, _intent, orders, mint) => {
   const { phase } = cell;
   if (phase._tag === "Disposed") {
     return cell; // R19
@@ -182,17 +182,17 @@ export const onDispose: Handler<"Dispose"> = (cell, _intent, orders) => {
   // R20 Closing, R20f Failed{closing}, R21 any other state → Disposed. A close already in flight
   // keeps running: the runtime waits for every close it started, and the stamp refuses its
   // `Closed` (R38)
-  return dispose(cell, orders);
+  return dispose(cell, orders, mint);
 };
 
-export const onClosed: Handler<"Closed"> = (cell, { job }, orders) => {
+export const onClosed: Handler<"Closed"> = (cell, { job }, orders, mint) => {
   const { phase } = cell;
   if (phase._tag === "Closing" && phase.job === job) {
     // R39 Closing + its close ended → Empty; demand acquires again through P2. R55: a call still
     // releasing means the close gave up at its limit, so its callers answer now, as the close
     // goes on in the background
     answerReleasing(phase.releasing, orders);
-    return toEmpty(cell, phase, orders);
+    return toEmpty(cell, phase, orders, mint);
   }
   if (phase._tag === "Disposed" && phase.releasing?.close === job) {
     // R56 Disposed + the close a releasing call waits under ended at its limit → its callers
@@ -223,21 +223,4 @@ export const settleReleasing = (cell: Cell, job: number, orders: Orders): Cell |
   answerReleasing(phase.releasing, orders);
   const { releasing: _released, ...rest } = phase;
   return { ...cell, phase: rest };
-};
-
-/**
- * R54 a caller of a releasing call leaves: it is answered at once and leaves the call, whose body
- * is already being interrupted. Answers whether the caller was one.
- */
-export const leaveReleasing = (cell: Cell, caller: number, orders: Orders): Cell | undefined => {
-  const { phase } = cell;
-  if (
-    (phase._tag !== "Closing" && phase._tag !== "Disposed") ||
-    phase.releasing?.callers.includes(caller) !== true
-  ) {
-    return undefined;
-  }
-  answerCallers(orders, [caller], aborted);
-  const callers = phase.releasing.callers.filter((other) => other !== caller);
-  return { ...cell, phase: { ...phase, releasing: { ...phase.releasing, callers } } };
 };

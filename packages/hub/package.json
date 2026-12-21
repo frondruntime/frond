@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@frondruntime/core": "workspace:*",
-    "@frondruntime/sorus": "0.4.0",
+    "@frondruntime/sorus": "1.0.0-beta.0",
     "@types/bun": "1.3.14"
   }
 }

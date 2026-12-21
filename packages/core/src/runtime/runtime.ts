@@ -1,26 +1,22 @@
-// The runtime: one realm, one scheduler, and one instance per node class and key, made on first use
-// in a scope of its own inside the runtime's. Two keys name the same instance when their canonical
-// forms are equal; a node without a key has one instance. An instance an evict ended is destroyed in
-// the job that brings it back to `Empty` with nothing waiting and no request held on it, which a
-// withdrawn acquire never does:
-// the runtime forgets it and closes its scope, and the class and key's next use makes a new one,
-// with the next ordinal, at its first incarnation and its key's first params. A handle is an
-// address, the class and key: taking one makes no instance, and neither does reading or watching
-// its state, which reads `Idle` while the key has none. Its read, call or refresh makes the key's
-// instance, and its state follows the key to whichever instance the key has, however it was made.
-// The runtime holds a key's handle weakly, so a key nobody holds a handle to, and that has no
-// instance, costs nothing; while someone holds it, the key answers that handle. Ordinals are
-// never reused. A read, call or refresh resolves the key's instance in the step that registers it
-// there, and holds that instance until its job runs, so no request ever meets a destroyed one.
-// The first act of `stop` posts every instance's
-// dispose and interrupts its unstarted acquire, in one synchronous act, before any finalizer runs:
-// from then on `handle` never touches the scope, a read or an evict answers before it reaches the
+// The runtime: one realm, one scheduler, and one record per node class and key, made on first use.
+// Two keys name the same record when their canonical forms are equal; a node without a key has one.
+// A handle is a view of its key's record: taking one makes no instance. The first use of a member
+// that needs the instance, its state included, makes it, once, and the record keeps it for good;
+// only a read, a call or a refresh acquires, so a state reads `Idle` until then. A record is resident while
+// its instance's cell is not `Empty`, and the runtime holds it then; an evict that brings the cell
+// back to `Empty` with nothing waiting puts it at rest, with its key's first params and nothing of
+// the life before, and the runtime holds it no longer. A record at rest that nobody holds is
+// collected, and a later use of its key makes a new one; one still held answers its key again, and
+// its next read acquires a new incarnation. An incarnation is named by its node, its key text and
+// its number, which the runtime's one job count hands out, so no two incarnations in a runtime
+// share one. The first act of `stop` posts every instance's dispose and interrupts its unstarted
+// acquire, in one synchronous act: from then on a read or an evict answers before it reaches the
 // kernel, and a read already posted meets its instance's dispose and answers `Stopped`.
 // An operation called after `stop` began answers `Stopped` the same way, unless its input is not
 // plain data: that dies with its `TypeError`, as it would before `stop`.
-// `stop` then closes the scope, whose finalizers wait for each instance's closes. Each close runs in
-// a fiber of its own, so the closes of different nodes run concurrently, in no promised order, but
-// a dependency's close waits for its dependents'.
+// `stop` then waits for each dispose and for every close in the runtime's one set of close fibers.
+// Each close runs in a fiber of its own, so the closes of different nodes run concurrently, in no
+// promised order, but a dependency's close waits for its dependents'.
 //
 // A node's dependencies are resolved in each acquire's fiber, before its body: the declaration is
 // evaluated with the instance's key, a cycle through it dies with `DependencyCycle` before any body
@@ -40,25 +36,26 @@
 //
 // A workflow's run belongs to the runtime, one at a time; `workflows.ts` says how. The first act of
 // `stop` turns every later run into `Stopped`, and the shutdown interrupts every run and waits for
-// it before the scope closes.
+// it before it waits for the closes.
 //
 // The runtime's events ride a channel of their own, read by `events` and by the sinks it was
 // started with, each sink attached before the first job. They outlast the app's channels: `stop`
-// stops them last, once the scope has closed, so every end its closes emit reaches every reader,
+// stops them last, once every close has ended, so every end its closes emit reaches every reader,
 // then ends each stream and each sink's queue, and waits on no consumer here either.
 //
-// `inspect` reads every instance in the order it was made, from what the runtime already keeps,
-// and answers none once `stop` began, since every instance is then being disposed.
-import { Box, Computed, Realm } from "@frondruntime/sorus-effect";
+// `inspect` reads every resident record's instance, in the order each left rest, from what the
+// runtime already keeps, and answers none once `stop` began, since every instance is then being
+// disposed.
+import { Box, Computed, type Realm } from "@frondruntime/sorus-effect";
 import {
   Cause,
   Clock,
   Context,
+  Deferred,
   type Duration,
   Effect,
   Exit,
   Fiber,
-  Scope,
   type Stream,
   Tracer,
 } from "effect";
@@ -83,10 +80,9 @@ import type { Workflow } from "../workflow";
 import type { ReadError } from "./answer";
 import { makeChannels } from "./channels";
 import { makeEvents } from "./events";
-import { type Inspection, inspect, type Made } from "./inspection";
-import { type Instance, makeInstance, type ResolvedDependency } from "./instance";
-import { fork, settled } from "./instanceState";
-import type { Commits } from "./job";
+import { type Inspection, inspect } from "./inspection";
+import { type Instance, newInstance, type ResolvedDependency } from "./instance";
+import { settled } from "./instanceState";
 import { idle, type Projection } from "./projection";
 import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
@@ -270,16 +266,15 @@ export interface Runtime {
     ...input: undefined extends I ? [input?: I] : [input: I]
   ) => Effect.Effect<A, F | ReadError<never>>;
   /**
-   * Every instance the runtime made and has not destroyed, in the order it was made, as it stands
-   * now: its node, ordinal,
-   * key, incarnation, state, params, refresh state, the call it runs, whether its live body runs,
-   * and the instances its current incarnation is linked to. Unlike an event, an entry holds the
+   * Every instance not at rest, in the order it last left rest, as it stands now: its node, key,
+   * incarnation, state, params, refresh state, the call it runs, whether its live body runs, and
+   * the instances its current incarnation is linked to; an `Idle` instance is not listed. Unlike an event, an entry holds the
    * application's values as they are. Runs no author code and never throws; none once `stop`
    * began.
    */
   readonly inspect: () => Inspection;
-  /** The node class of the instance with this ordinal; `undefined` for none, or once destroyed. */
-  readonly [nodeAtKey]: (ordinal: number) => unknown;
+  /** The node class this runtime knows under `name`; `undefined` for none. */
+  readonly [nodeAtKey]: (name: string) => unknown;
 }
 
 export interface RuntimeOptions {
@@ -330,6 +325,18 @@ export interface RuntimeHost extends RuntimeOptions {
 const closeTimeoutOf = (limit: CloseLimit): { readonly closeTimeout?: Duration.Duration } =>
   limit === unbounded ? {} : { closeTimeout: limit };
 
+/**
+ * How far a runtime is from its end: `Running`, `Stopping` while the shutdown `stop` began runs,
+ * with what its end completes, and `Stopped` once it ended.
+ */
+type StopPhase =
+  | { readonly _tag: "Running" }
+  | { readonly _tag: "Stopping"; readonly shutdown: Deferred.Deferred<void> }
+  | { readonly _tag: "Stopped" };
+
+const running: StopPhase = { _tag: "Running" };
+const stoppedPhase: StopPhase = { _tag: "Stopped" };
+
 const stoppedRead: Effect.Effect<never, ReadError> = Effect.fail({
   _tag: "Interrupted",
   reason: "Stopped",
@@ -346,24 +353,6 @@ interface Named {
   readonly text: string;
   readonly key: unknown;
 }
-
-/**
- * A class and key's handle as the runtime keeps it; the box holding the instance it reads, which
- * holds none while the key has no instance, and is absent for a handle first taken after `stop`;
- * and the key's first params, which every instance made for the key starts from.
- */
-interface Kept {
-  readonly handle: AnyHandle;
-  /** The class and key the handle names. */
-  readonly instance: Named;
-  readonly first: Canonical;
-  /** The box of the instance the handle reads, made with its first computed; none before. */
-  bound: Box<Instance<unknown> | undefined> | undefined;
-}
-
-// Each class's handles by key text, each held weakly: a handle nobody holds is collected, and its
-// entry is swept once enough have gone. What the runtime keeps of a handle is held by the handle.
-type HandleMap = Map<object, Map<string, WeakRef<AnyHandle>>>;
 
 // Writes `value` at an instance's class and key text.
 const setAt = <V>(byClass: Map<object, Map<string, V>>, instance: Named, value: V): void => {
@@ -455,10 +444,14 @@ export const makeRuntime = ({
     // An app that installed no tracer has nowhere to send a span, so it opens none and pays for
     // none: Effect's own default tracer still builds each span it is asked for.
     const traced = Context.get(context, Tracer.Tracer) !== Tracer.nativeTracer;
-    const scope = Scope.makeUnsafe();
-    const channels = makeChannels(context);
+    // How far the runtime is from its end: `Running`, then `Stopping` once `stop` began, with the
+    // shutdown's end every caller of `stop` awaits, then `Stopped`, set as the shutdown's last act
+    // but the events' end, before any caller of `stop` resumes. The app's channels stop as the
+    // runtime starts stopping, and its events once it has stopped.
+    let phase: StopPhase = running;
+    const channels = makeChannels(context, () => phase._tag !== "Running");
     const clock = yield* Clock.clockWith((current) => Effect.succeed(current));
-    const events = makeEvents(context, clock);
+    const events = makeEvents(context, clock, () => phase._tag === "Stopped");
     for (const sink of sinks) {
       events.attach(sink);
     }
@@ -476,56 +469,46 @@ export const makeRuntime = ({
         )
       );
     });
-    // Each class's handles and instances by the canonical text of their key, `""` for a node
-    // without one. An instance is made on its key's first read, call or refresh,
-    // through a handle or a dependent's acquire, and again on the first use after it was destroyed.
-    const handles: HandleMap = new Map();
-    const byNode = new Map<object, Map<string, Instance<unknown>>>();
-    // Every instance not destroyed, in the order it was made, with its ordinal and its node's
-    // name, which its events carry too, and the class and key it was made for, so a retry can walk
-    // its declarations. Ordinals count every instance made, from 1.
-    const instances = new Map<
-      Instance<unknown>,
-      Made & { readonly instance: Instance<unknown>; readonly named: Named }
-    >();
-    let ordinals = 0;
-    let closing: Fiber.Fiber<void> | undefined;
-    // Set as the shutdown's last act, before any caller of `stop` resumes.
-    let stopped = false;
+    // The weak index: each class's records by the canonical text of their key, `""` for a node
+    // without one. Each is held weakly, so a record nobody holds is collected and its entry is
+    // swept once enough have gone. Whatever can still reach a record keeps it answering here, so a
+    // key never has two.
+    const handles = new Map<object, Map<string, WeakRef<Following>>>();
+    // The resident records: each one whose instance's cell is not `Empty`, in the order it left
+    // rest. The set holds them, so a record at work outlives its last handle, and one at rest is
+    // held only by whoever holds it.
+    const resident = new Set<Following>();
+    // The close fibers of every instance, the one set `stop` waits on.
+    const closes = new Set<Fiber.Fiber<void>>();
+    // The runtime's one job count: every instance's steps take their job ids from it, so a job id,
+    // and the incarnation the job that acquired it names, is unique in the runtime.
+    let minted = 0;
+    const mint = (): number => {
+      minted += 1;
+      return minted;
+    };
     const workflows = makeWorkflows({
       context,
-      stopping: () => closing !== undefined,
+      stopping: () => phase._tag !== "Running",
       trace: events.workflows,
       spans: traced ? workflowSpansOf(id) : noWorkflowSpans,
       reports: reports.workflows,
     });
-    let stoppedState: Computed<Projection<never>> | undefined;
-    let stoppedRefreshState: Computed<RefreshState> | undefined;
-    let stoppedBusy: Computed<boolean> | undefined;
-    let stoppedLandedAt: Computed<number | undefined> | undefined;
-    let stoppedValidity: Computed<ValidityState> | undefined;
 
-    // The instance a key's handle reads: the one its box holds once a computed of the handle made
-    // the box, and else the one the key has now, since a box is bound in the job that makes or
-    // destroys its instance and the key's map changes in the same job.
-    const boundOf = (kept: Kept): Box<Instance<unknown> | undefined> => {
-      kept.bound ??= Box.make<Instance<unknown> | undefined>(
-        realm,
-        byNode.get(kept.instance.node)?.get(kept.instance.text)
-      );
-      return kept.bound;
-    };
-
-    // A class and key's handle while the runtime runs. Its computeds read the instance its key's
-    // box holds, and the empty state while it holds none, so reading or watching it makes no
-    // instance. The box and each computed are made on first read, so a handle only read, called or
-    // evicted, as a key used once is, keeps none. Its members are written once, on the class, and
-    // each Effect and the operations are made on first use, so a handle holds only what was used.
-    // A read, a call or a refresh goes to the key's instance now, made if there is none, and
-    // answers `Stopped` once `stop` began; an evict or a retry reaches only an instance there is.
+    // A class and key's record, which every handle of the key is. It makes the key's one instance
+    // on first need and keeps it for its whole life: nothing else makes one for the key. Each
+    // computed holds the instance, and the instance its record, so whoever holds a computed holds
+    // the record.
+    // The instance is made by the record's first computed or request, so a handle only taken makes
+    // none. Its members are written once, on the class, and each Effect and computed is made on
+    // first use, so a handle holds only what was used. A read, a call or a refresh answers `Stopped`
+    // once `stop` began; an evict or a retry reaches only an instance already made. A record that
+    // made no instance before `stop` began never makes one, and its computeds read the empty state.
     class Following {
-      readonly #kept: Kept;
+      readonly #named: Named;
+      readonly #first: Canonical;
       readonly #definition: Definition<unknown, unknown>;
+      #instance: Instance<unknown> | undefined = undefined;
       #state: Computed<Projection<unknown>> | undefined = undefined;
       #params: Computed<unknown> | undefined = undefined;
       #refreshState: Computed<RefreshState> | undefined = undefined;
@@ -538,67 +521,138 @@ export const makeRuntime = ({
       #operations: AnyHandle["operations"] | undefined = undefined;
       #validity: ErasedValidity | undefined = undefined;
 
-      constructor(kept: Kept) {
-        this.#kept = kept;
-        this.#definition = definitionOf(kept.instance.node);
+      constructor(named: Named, first: Canonical) {
+        this.#named = named;
+        this.#first = first;
+        this.#definition = definitionOf(named.node);
       }
 
-      #through<V>(none: V, field: (each: Instance<unknown>) => Computed<V>): Computed<V> {
-        const bound = boundOf(this.#kept);
-        return Computed.make(realm, (read) => {
-          const each = read(bound);
-          return each === undefined ? none : read(field(each));
-        });
+      /** The class and key the record answers. */
+      address(): Named {
+        return this.#named;
       }
 
+      /** The key's instance, made now unless `stop` began. */
+      instanceOf(): Instance<unknown> | undefined {
+        if (this.#instance === undefined && phase._tag === "Running") {
+          this.#instance = this.#make();
+        }
+        return this.#instance;
+      }
+
+      /** The key's instance once made, whether or not `stop` began. */
+      made(): Instance<unknown> | undefined {
+        return this.#instance;
+      }
+
+      // The key's instance once made, and none once `stop` began: an evict or a retry then reaches
+      // nothing, since every instance is being disposed.
       #present(): Instance<unknown> | undefined {
-        const { instance } = this.#kept;
-        return closing !== undefined ? undefined : byNode.get(instance.node)?.get(instance.text);
+        return phase._tag === "Running" ? this.#instance : undefined;
+      }
+
+      // The instance starts from the key's first params, read once, when the record was made. Its
+      // residency, told as its cell leaves and comes back to `Empty`, puts the record in the
+      // resident set and takes it out. It forks its work in the runtime's own context, so its
+      // bodies run on the scheduler of the caller that started the runtime.
+      #make(): Instance<unknown> {
+        const named = this.#named;
+        const {
+          acquire,
+          closeTimeout: ownCloseLimit,
+          operations,
+          dependencies,
+          refresh,
+          live,
+          name,
+          resultValidity,
+          constructs,
+        } = this.#definition;
+        const where = whereOf(id, name);
+        return newInstance(
+          {
+            realm,
+            scheduler,
+            key: named.key,
+            params: this.#first,
+            acquire,
+            ...closeTimeoutOf(ownCloseLimit ?? closeLimit),
+            node: constructs ?? named.node,
+            name,
+            operations,
+            resultValidity,
+            channels,
+            trace: events.traceOf(name, named.text),
+            spans: traced ? spansOf(where) : noSpans,
+            where,
+            reports: reports.instanceOf(name),
+            retryTargets: () => retryFrom(this),
+            resident: (now) => {
+              if (now) {
+                resident.add(this);
+              } else {
+                resident.delete(this);
+              }
+            },
+            closes,
+            mint,
+            stopped: () => phase._tag === "Stopped",
+            ...(refresh === undefined ? {} : { refresh }),
+            ...(live === undefined ? {} : { live }),
+            ...(dependencies === undefined
+              ? {}
+              : { dependencies: () => resolveDependencies(named) }),
+          },
+          context
+        );
+      }
+
+      // A computed of the key's instance, which holds the record through its options, so whoever
+      // holds the computed holds both. It holds `empty` for good when the record has no instance
+      // and never will.
+      #through<V>(field: (each: Instance<unknown>) => Computed<V>, empty: V): Computed<V> {
+        const made = this.instanceOf();
+        return made === undefined
+          ? Box.make(realm, empty)
+          : Computed.make(realm, (read) => read(field(made)));
       }
 
       // A read, call or refresh reaches the key's instance, made if there is none, resolved in
-      // the step that registers the request on it; the key keeps this handle while it is held, so
-      // making the instance binds it. Once `stop` began it posts nothing: a job posted after its
-      // instance's dispose and closes have run is one `stop` would not wait for, and it would
-      // write the realm after `stop` answered.
+      // the step that registers the request on it. Once `stop` began it posts nothing: a job
+      // posted after its instance's dispose and closes have run is one `stop` would not wait for,
+      // and it would write the realm after `stop` answered.
       protected using<X>(
         request: (each: Instance<unknown>) => Request<X>
       ): Effect.Effect<X, ReadError> {
         return requestOn(
-          () => {
-            const each = closing === undefined ? instanceOf(this.#kept.instance) : undefined;
-            if (each !== undefined && this.#kept.bound !== undefined) {
-              bindLater(this.#kept.bound, each);
-            }
-            return each;
-          },
+          () => (phase._tag === "Running" ? this.instanceOf() : undefined),
           request,
           stoppedRead
         );
       }
 
       get state(): Computed<Projection<unknown>> {
-        this.#state ??= this.#through<Projection<unknown>>(idle, (each) => each.state);
+        this.#state ??= this.#through<Projection<unknown>>((each) => each.state, idle);
         return this.#state;
       }
 
       get params(): Computed<unknown> {
-        this.#params ??= this.#through<unknown>(this.#kept.first.value, (each) => each.params);
+        this.#params ??= this.#through<unknown>((each) => each.params, this.#first.value);
         return this.#params;
       }
 
       get refreshState(): Computed<RefreshState> {
-        this.#refreshState ??= this.#through<RefreshState>(settled, (each) => each.refreshState);
+        this.#refreshState ??= this.#through<RefreshState>((each) => each.refreshState, settled);
         return this.#refreshState;
       }
 
       get busy(): Computed<boolean> {
-        this.#busy ??= this.#through(false, (each) => each.busy);
+        this.#busy ??= this.#through((each) => each.busy, false);
         return this.#busy;
       }
 
       get landedAt(): Computed<number | undefined> {
-        this.#landedAt ??= this.#through<number | undefined>(undefined, (each) => each.landedAt);
+        this.#landedAt ??= this.#through<number | undefined>((each) => each.landedAt, undefined);
         return this.#landedAt;
       }
 
@@ -618,7 +672,7 @@ export const makeRuntime = ({
       get retry(): Effect.Effect<void> {
         this.#retry ??= Effect.suspend(() => {
           const each = this.#present();
-          return each === undefined ? Effect.void : each.retry(() => retryFrom(each));
+          return each === undefined ? Effect.void : each.retry(() => retryFrom(this));
         });
         return this.#retry;
       }
@@ -641,8 +695,8 @@ export const makeRuntime = ({
         if (this.#validity === undefined) {
           const state = (): Computed<ValidityState> => {
             this.#validityState ??= this.#through<ValidityState>(
-              current,
-              (each) => each.validity().state
+              (each) => each.validity().state,
+              current
             );
             return this.#validityState;
           };
@@ -666,15 +720,15 @@ export const makeRuntime = ({
       }
     }
 
-    // A handle of a node that declares a refresh. Its refresh is made on first use and kept, so it
-    // works taken off the handle too. The params are taken now, so a later write to the caller's
-    // object changes nothing the refresh aims at.
+    // A record of a node that declares a refresh. Its refresh is made on first use and kept, so
+    // it works taken off the handle too. The params are taken now, so a later write to the
+    // caller's object changes nothing the refresh aims at.
     class Refreshing extends Following {
       readonly #declares: boolean;
       #refresh: ((params?: unknown) => Effect.Effect<void, ReadError>) | undefined = undefined;
 
-      constructor(kept: Kept, declares: boolean) {
-        super(kept);
+      constructor(named: Named, first: Canonical, declares: boolean) {
+        super(named, first);
         this.#declares = declares;
       }
 
@@ -720,41 +774,24 @@ export const makeRuntime = ({
       ...membersOf(Refreshing.prototype, ["refresh"]),
     };
 
-    const follow = (instance: Named, first: Canonical): Kept => {
-      const definition = definitionOf(instance.node);
-      const kept: { -readonly [Field in keyof Kept]: Kept[Field] } = {
-        handle: undefined as unknown as AnyHandle,
-        instance,
-        first,
-        bound: undefined,
-      };
-      kept.handle =
-        definition.refresh === undefined
-          ? Object.defineProperties(new Following(kept), followingMembers)
-          : Object.defineProperties(
-              new Refreshing(kept, declaresParams(definition)),
-              refreshingMembers
-            );
-      return kept;
-    };
+    // The record the weak index holds for a class and key, if anyone still holds it.
+    const recordAt = (instance: Named): Following | undefined =>
+      handles.get(instance.node)?.get(instance.text)?.deref();
 
-    // What the runtime keeps of each handle, for as long as the handle lives.
-    const keptOf = new WeakMap<AnyHandle, Kept>();
-    const keptAt = (instance: Named): Kept | undefined => {
-      const handle = handles.get(instance.node)?.get(instance.text)?.deref();
-      return handle === undefined ? undefined : keptOf.get(handle);
-    };
-
-    // How many handle entries the map holds, and how many it may hold before the dead are swept.
+    // How many entries the weak index holds, and how many it may hold before the dead are swept.
+    // A swept key's cycle walk goes too, so a key used once costs nothing once it is collected.
     let entries = 0;
     let sweepAt = 64;
-    const remember = (instance: Named, kept: Kept): void => {
+    const remember = (instance: Named, record: Following): void => {
       if (handles.get(instance.node)?.get(instance.text) === undefined) {
         entries += 1;
       }
-      keptOf.set(kept.handle, kept);
-      setAt(handles, instance, new WeakRef(kept.handle));
+      setAt(handles, instance, new WeakRef(record));
       if (entries > sweepAt) {
+        // A walk can reach a key that never gets a handle when a demand is
+        // interrupted. No per-handle sweep can find those keys. Forget the
+        // whole cycle cache here and let the next acquire rebuild what it uses.
+        acyclic = new WeakMap();
         for (const [node, byKey] of handles) {
           for (const [text, ref] of byKey) {
             if (ref.deref() === undefined) {
@@ -770,72 +807,29 @@ export const makeRuntime = ({
       }
     };
 
-    // Forgets the key's handle entry once nobody holds its handle.
-    const forgetDead = (instance: Named): void => {
-      const byKey = handles.get(instance.node);
-      if (byKey?.get(instance.text)?.deref() === undefined && byKey?.delete(instance.text)) {
-        entries -= 1;
-        if (byKey.size === 0) {
-          handles.delete(instance.node);
-        }
+    // A class and key's record, made on its first use and answered for every later one while
+    // anyone holds it. It makes no instance: its first computed or request does. Its first params
+    // are read from its key now, so first params that are not plain data throw from here.
+    const recordOf = (instance: Named): Following => {
+      const known = recordAt(instance);
+      if (known !== undefined) {
+        return known;
       }
-    };
-
-    // Binds a handle's box to `made` in a job posted now, so it lands before any job the instance
-    // posts later; nothing once the box already holds it, or once `made` was destroyed.
-    const bindLater = (
-      bound: Box<Instance<unknown> | undefined>,
-      made: Instance<unknown>
-    ): void => {
-      if (Realm.untracked(realm, (read) => read(bound)) === made) {
-        return;
-      }
-      scheduler.post("Bind", () => {
-        if (instances.has(made)) {
-          Realm.update(realm, (_read, write) => {
-            write(bound, made);
-            return undefined;
-          });
-        }
-        return [];
-      });
-    };
-
-    // A class and key first taken after `stop` have no instance and never will. Its handle is cached
-    // like any other, so the key still has one handle.
-    // Its params are the first params its key names, as an instance's would have been.
-    const stoppedHandle = (instance: Named, first: Canonical): AnyHandle => {
       const definition = definitionOf(instance.node);
-      stoppedState ??= Box.make<Projection<never>>(realm, idle);
-      stoppedRefreshState ??= Box.make<RefreshState>(realm, settled);
-      stoppedBusy ??= Box.make(realm, false);
-      stoppedLandedAt ??= Box.make<number | undefined>(realm, undefined);
-      stoppedValidity ??= Box.make<ValidityState>(realm, current);
-      return {
-        state: stoppedState,
-        read: stoppedRead,
-        evict: Effect.void,
-        retry: Effect.void,
-        operations: callsOf(definition.operations.keys(), () => stoppedRead),
-        params: Box.make(realm, first.value),
-        refreshState: stoppedRefreshState,
-        busy: stoppedBusy,
-        landedAt: stoppedLandedAt,
-        validity:
-          definition.resultValidity.policy === "static"
-            ? { state: stoppedValidity }
-            : { state: stoppedValidity, invalidate: Effect.void },
-        ...(definition.refresh === undefined
-          ? {}
-          : {
-              refresh: (params?: unknown) =>
-                takingParams(declaresParams(definition), params, () => stoppedRead),
-            }),
-      };
+      const first = firstParamsOf(instance);
+      const record =
+        definition.refresh === undefined
+          ? Object.defineProperties(new Following(instance, first), followingMembers)
+          : Object.defineProperties(
+              new Refreshing(instance, first, declaresParams(definition)),
+              refreshingMembers
+            );
+      remember(instance, record);
+      return record;
     };
 
     // The keys of each class whose declared dependencies were walked and reach no cycle.
-    const acyclic = new WeakMap<object, Set<string>>();
+    let acyclic = new WeakMap<object, Set<string>>();
 
     // Walks the declarations from `instance`, depth first. A class met again with the same key on
     // the walk's own path closes a cycle, named by class from that instance back to itself.
@@ -863,114 +857,6 @@ export const makeRuntime = ({
       return undefined;
     };
 
-    // A class's instance at a key, made in a scope of its own inside the runtime's on first use;
-    // none once `stop` began. It starts from `first`, or else the first params its key's handle
-    // kept, so its key's params are read once. A handle the key already has is bound to it in a
-    // job posted before any the instance posts, so the handle reads its first commit.
-    const instanceOf = (instance: Named, first?: Canonical): Instance<unknown> | undefined => {
-      const known = byNode.get(instance.node)?.get(instance.text);
-      if (known !== undefined) {
-        return known;
-      }
-      if (closing !== undefined) {
-        return undefined;
-      }
-      const kept = keptAt(instance);
-      const params = first ?? kept?.first ?? firstParamsOf(instance);
-      const {
-        acquire,
-        closeTimeout: ownCloseLimit,
-        operations,
-        dependencies,
-        refresh,
-        live,
-        name,
-        resultValidity,
-        constructs,
-      } = definitionOf(instance.node);
-      ordinals += 1;
-      const ordinal = ordinals;
-      const where = whereOf(id, name, ordinal);
-      const own = Scope.forkUnsafe(scope);
-      // Making an instance in an open scope is synchronous: it makes a box and adds a finalizer. The
-      // instance forks every acquire and close in the runtime's captured context.
-      const made: Instance<unknown> = Effect.runSyncWith(context)(
-        Scope.provide(
-          makeInstance({
-            realm,
-            scheduler,
-            key: instance.key,
-            params,
-            acquire,
-            ...closeTimeoutOf(ownCloseLimit ?? closeLimit),
-            node: constructs ?? instance.node,
-            name,
-            operations,
-            resultValidity,
-            channels,
-            trace: events.traceOf(name, ordinal, instance.text),
-            spans: traced ? spansOf(where) : noSpans,
-            where,
-            reports: reports.instanceOf(name, ordinal),
-            retryTargets: () => retryFrom(made),
-            destroyed: (commits) => {
-              forget(instance, made, own, commits);
-            },
-            stopped: () => stopped,
-            ...(refresh === undefined ? {} : { refresh }),
-            ...(live === undefined ? {} : { live }),
-            ...(dependencies === undefined
-              ? {}
-              : { dependencies: () => resolveDependencies(instance) }),
-          }),
-          own
-        )
-      );
-      instances.set(made, {
-        node: name,
-        ordinal,
-        keyText: instance.text,
-        instance: made,
-        named: instance,
-      });
-      setAt(byNode, instance, made);
-      if (kept?.bound !== undefined) {
-        bindLater(kept.bound, made);
-      }
-      return made;
-    };
-
-    // Forgets a destroyed instance in the job that destroyed it: the key's handle, if anyone holds
-    // it, reads no instance from the job's commit, and the key's next use makes a new instance. The
-    // instance's scope closes in a fiber of its own, and owes no close, since its incarnation ended
-    // with its close.
-    const forget = (
-      instance: Named,
-      made: Instance<unknown>,
-      own: Scope.Closeable,
-      commits: Commits
-    ): void => {
-      const byKey = byNode.get(instance.node);
-      if (byKey?.get(instance.text) === made) {
-        byKey.delete(instance.text);
-      }
-      instances.delete(made);
-      acyclic.get(instance.node)?.delete(instance.text);
-      const kept = keptAt(instance);
-      forgetDead(instance);
-      if (byKey?.size === 0) {
-        byNode.delete(instance.node);
-      }
-      const bound = kept?.bound;
-      if (bound !== undefined) {
-        commits.add((write) => {
-          write(bound, undefined);
-          return undefined;
-        });
-      }
-      fork(context, Scope.close(own, Exit.void));
-    };
-
     // Evaluating the declarations may throw the `TypeError` of a key that is not plain data, which
     // `Effect.suspend` turns into a defect of the acquire.
     const resolveDependencies = (
@@ -983,15 +869,15 @@ export const makeRuntime = ({
         }
         const resolved: Array<ResolvedDependency> = [];
         for (const [declaredAs, dependency] of declaredBy(instance)) {
-          const made = instanceOf(dependency);
-          if (made === undefined) {
+          const record = recordOf(dependency);
+          if (record.instanceOf() === undefined) {
             return Effect.interrupt; // the runtime stopped
           }
           const definition = definitionOf(dependency.node);
           resolved.push({
             declaredAs,
             name: definition.name,
-            instance: () => instanceOf(dependency),
+            instance: () => record.instanceOf(),
             operations: [...definition.operations.keys()],
             refreshes: definition.refresh !== undefined,
             declaresParams: declaresParams(definition),
@@ -1000,46 +886,20 @@ export const makeRuntime = ({
         return Effect.succeed(resolved);
       });
 
-    // The instances a retry of `instance` restarts, read in the retry's job. A dependency is one
-    // its declarations name that has an instance: one never made never failed. The walk reaches a
-    // dependency only below a node that failed with `DependencyFailed`, whose declarations were
-    // already evaluated without a throw.
-    const retryFrom = (instance: Instance<unknown>): ReadonlyArray<Instance<unknown>> =>
+    // The instances a retry of `record`'s instance restarts, read in the retry's job. A dependency
+    // is one its declarations name whose record made an instance: one never made never failed.
+    // The walk reaches a dependency only below a node that failed with `DependencyFailed`, whose
+    // declarations were already evaluated without a throw.
+    const retryFrom = (record: Following): ReadonlyArray<Instance<unknown>> =>
       retryTargets(
-        instance,
-        (each) => each.fault(),
-        (each) => {
-          const named = instances.get(each)?.named;
-          if (named === undefined) {
-            return [];
-          }
-          return declaredBy(named).flatMap(([, dependency]) => {
-            const made = byNode.get(dependency.node)?.get(dependency.text);
-            return made === undefined ? [] : [made];
-          });
-        }
-      );
-
-    // A class and key's handle, made on its first `handle` and answered for every later one while
-    // someone holds it. It makes no instance: it reads the one its key has, if any. The cache is
-    // read again by the text of the read that named it, which a key read twice through a getter
-    // can make differ from the text `handle` looked up.
-    const handleOf = (instance: Named): AnyHandle => {
-      const cached = keptAt(instance);
-      if (cached !== undefined) {
-        return cached.handle;
-      }
-      const first = firstParamsOf(instance);
-      // A stopped runtime still holds the instances it made, so a handle taken after `stop` reads
-      // the key's instance when it has one, and the stopped state only when it has none.
-      const made = byNode.get(instance.node)?.get(instance.text);
-      const kept: Kept =
-        closing !== undefined && made === undefined
-          ? { handle: stoppedHandle(instance, first), instance, bound: undefined, first }
-          : follow(instance, first);
-      remember(instance, kept);
-      return kept.handle;
-    };
+        record,
+        (each) => each.made()?.fault(),
+        (each) =>
+          declaredBy(each.address()).flatMap(([, dependency]) => {
+            const found = recordAt(dependency);
+            return found?.made() === undefined ? [] : [found];
+          })
+      ).flatMap((each) => each.made() ?? []);
 
     const handle = <
       A,
@@ -1058,8 +918,8 @@ export const makeRuntime = ({
       // The key is walked once for its text; only a handle not made yet walks it again for its
       // canonical form.
       const text = textOf(node as AnyNode, key[0]);
-      const answered =
-        handles.get(node)?.get(text)?.deref() ?? handleOf(named(node as AnyNode, key[0]));
+      const answered: AnyHandle =
+        handles.get(node)?.get(text)?.deref() ?? recordOf(named(node as AnyNode, key[0]));
       // Every handle is made from its class's own definition: its instance answers `A`, its params
       // are `P`, its operations are the declared ones, and it has a `refresh` exactly when `R` is a
       // refresh. Each failure it answers or holds is one its acquire, a call's body or the refresh
@@ -1070,32 +930,59 @@ export const makeRuntime = ({
       return answered as Handle<I, E, Ops, P, R, V>;
     };
 
-    // Post each dispose before interrupting its unstarted acquire and body: its observer can post Settled
-    // synchronously, which must land behind Dispose so readers answer Stopped. Started bodies are
-    // interrupted by their close fibers, so no author cleanup runs on this stack. Every dispose is
-    // posted before the scope closes in its own fiber, which a waiting caller cannot interrupt.
-    const begin = (): Fiber.Fiber<void> => {
+    // Waits for every dispose to be stepped, which starts every close its instance still owes,
+    // then for the closes, which each wait for their dependents' as they run, and may start more
+    // as they end.
+    const settle = (disposes: ReadonlyArray<Fiber.Fiber<void>>): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        yield* Effect.forEach(disposes, Fiber.await, { discard: true });
+        while (closes.size > 0) {
+          yield* Effect.forEach([...closes], Fiber.await, { discard: true });
+        }
+      });
+
+    // Post each dispose before interrupting its unstarted acquire and body: its observer can post
+    // Settled synchronously, which must land behind Dispose so readers answer Stopped. Started
+    // bodies are interrupted by their close fibers, so no author cleanup runs on this stack. Every
+    // instance any record made is disposed, at rest or not, so a request posted before `stop` on
+    // one at rest meets its dispose. The wait runs in a fiber of its own, which a waiting caller
+    // cannot interrupt. It completes `shutdown` as it ends.
+    const begin = (shutdown: Deferred.Deferred<void>): void => {
       channels.stop();
-      for (const { instance } of instances.values()) {
-        // A dispose posts its intent as it starts, so every one is posted when the loop ends.
-        Effect.runForkWith(context)(instance.dispose);
-        instance.interruptUnstarted();
+      const disposes: Array<Fiber.Fiber<void>> = [];
+      for (const byKey of handles.values()) {
+        for (const ref of byKey.values()) {
+          const made = ref.deref()?.made();
+          if (made !== undefined) {
+            // A dispose posts its intent as it starts, so every one is posted when the loop ends.
+            disposes.push(Effect.runForkWith(context)(made.dispose));
+            made.interruptUnstarted();
+          }
+        }
       }
-      // The workflow runs end before the scope closes, and the events stop once it has closed, so
-      // the ends both emit are read.
-      return Effect.runForkWith(context)(
+      // The workflow runs end before the closes are waited for, and the events stop once they
+      // have ended, so the ends both emit are read.
+      Effect.runForkWith(context)(
         Effect.ensuring(
-          Effect.andThen(workflows.stop, Scope.close(scope, Exit.void)),
+          Effect.andThen(workflows.stop, settle(disposes)),
           Effect.sync(() => {
+            resident.clear();
+            phase = stoppedPhase;
             events.stop();
-            stopped = true;
+            Deferred.doneUnsafe(shutdown, Exit.void);
           })
         )
       );
     };
-    const stop: Effect.Effect<void> = Effect.gen(function* () {
-      closing ??= begin();
-      yield* Fiber.await(closing);
+    // The runtime is `Stopping` before the shutdown begins, so a caller that anything the shutdown
+    // does answers, such as a workflow run it interrupts, meets a runtime that admits no new work.
+    const stop: Effect.Effect<void> = Effect.suspend(() => {
+      if (phase._tag === "Running") {
+        const shutdown = Deferred.makeUnsafe<void>();
+        phase = { _tag: "Stopping", shutdown };
+        begin(shutdown);
+      }
+      return phase._tag === "Stopping" ? Deferred.await(phase.shutdown) : Effect.void;
     });
 
     const runtime: Runtime = {
@@ -1116,15 +1003,19 @@ export const makeRuntime = ({
           runtime,
           input[0]
         ) as Effect.Effect<A, F | ReadError<never>>,
-      inspect: () => (closing !== undefined ? [] : inspect([...instances.values()])),
-      [nodeAtKey]: (ordinal) => {
-        for (const entry of instances.values()) {
-          if (entry.ordinal === ordinal) {
-            return entry.named.node;
-          }
-        }
-        return undefined;
-      },
+      inspect: () =>
+        phase._tag !== "Running"
+          ? []
+          : inspect(
+              [...resident].flatMap((record) => {
+                const made = record.made();
+                const { node, text } = record.address();
+                return made === undefined
+                  ? []
+                  : [{ node: definitionOf(node).name, keyText: text, instance: made }];
+              })
+            ),
+      [nodeAtKey]: (name) => classByName.get(name),
     };
     return runtime;
   });
@@ -1134,7 +1025,7 @@ export const makeRuntime = ({
  * as a live body's, a finalizer's, or a throwing Sorus watcher's, is logged at the error level
  * through the loggers of that context, so the app's logger sees it and nothing throws at the host.
  * The line is annotated with the runtime's id and, for a defect a node's work reported, the node,
- * the instance's ordinal and the incarnation, under the names the work's spans carry.
+ * and the incarnation, under the names the work's spans carry.
  */
 export const start = (options: RuntimeOptions): Effect.Effect<Runtime> =>
   Effect.gen(function* () {

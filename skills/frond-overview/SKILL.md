@@ -106,7 +106,7 @@ Open a file under `references/` when its condition holds.
 | [why.md](references/why.md) | Read when deciding whether to use Frond, to see what each design choice buys and what it costs. |
 | [skills.md](references/skills.md) | Read when an agent writes code on Frond. Install the agent skills, see which skill covers each task, and point an agent without skills at llms.txt. |
 | [vocabulary.md](references/vocabulary.md) | Look up a public Frond term, what it means, and the page that owns it. |
-| [changelog.md](references/changelog.md) | Read when moving to a newer 1.0 alpha, to see what changed since the version installed and which changes break code. |
+| [changelog.md](references/changelog.md) | Read when moving to a newer 1.0 prerelease, to see what changed since the version installed and which changes break code. |
 
 ## Another skill applies
 

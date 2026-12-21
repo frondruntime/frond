@@ -10,8 +10,9 @@
 // run. Detaching an owner stops its queues receiving and is safe on a job's stack. Ending it also
 // ends its queues, which resumes their consumers, so it runs only in a fiber of its own: each
 // consumer drains what its queue accepted, then completes. A subscription the host makes registers
-// when its stream runs and is released when that run ends. `stop` turns publish into a no-op
-// first, then ends every queue from a fiber of its own, and waits on no consumer.
+// when its stream runs and is released when that run ends. Publish is a no-op, and a new
+// subscription empty, once the owner of the channels says they have stopped; `stop`, called then,
+// ends every queue from a fiber of its own, and waits on no consumer.
 import { type Cause, type Context, Effect, Queue, Stream } from "effect";
 import {
   type Channel,
@@ -50,7 +51,7 @@ export interface Channels {
   readonly end: (owner: Owner) => void;
   /** Whether a publish on `channel` now reaches a queue: false once stopped. */
   readonly has: (channel: AnyChannel) => boolean;
-  /** Turns publish into a no-op, then ends every queue from a fiber of its own. */
+  /** Ends every queue from a fiber of its own, once `stopped` answers true. */
   readonly stop: () => void;
 }
 
@@ -63,13 +64,15 @@ const capacityOf = (options: SubscribeOptions | undefined): number => {
   return capacity;
 };
 
-/** Makes the channels of a runtime whose fibers run in `context`. */
-export const makeChannels = (context: Context.Context<never>): Channels => {
+/**
+ * Makes the channels of a runtime whose fibers run in `context`, stopped once `stopped` answers
+ * true.
+ */
+export const makeChannels = (context: Context.Context<never>, stopped: () => boolean): Channels => {
   const registry = new Map<AnyChannel, Set<Subscriber>>();
-  let stopped = false;
 
   const publish: Publish = (channel, value) => {
-    if (stopped) {
+    if (stopped()) {
       return;
     }
     const subscribers = registry.get(channel);
@@ -126,7 +129,7 @@ export const makeChannels = (context: Context.Context<never>): Channels => {
     return Stream.unwrap(
       Effect.map(
         Effect.acquireRelease(
-          Effect.sync(() => (stopped ? undefined : attach(channel, capacity))),
+          Effect.sync(() => (stopped() ? undefined : attach(channel, capacity))),
           (subscriber) =>
             Effect.sync(() => {
               if (subscriber !== undefined) {
@@ -145,7 +148,7 @@ export const makeChannels = (context: Context.Context<never>): Channels => {
     (owned: Owner): Subscribe =>
     <A>(channel: Channel<A>, options?: SubscribeOptions) => {
       const capacity = capacityOf(options);
-      if (stopped || owned.detached) {
+      if (stopped() || owned.detached) {
         return Stream.empty;
       }
       const subscriber = attach(channel, capacity);
@@ -176,10 +179,6 @@ export const makeChannels = (context: Context.Context<never>): Channels => {
   };
 
   const stop = (): void => {
-    if (stopped) {
-      return;
-    }
-    stopped = true;
     const subscribers = Array.from(registry.values(), (each) => Array.from(each)).flat();
     registry.clear();
     Effect.runForkWith(context)(

@@ -68,10 +68,17 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   or a dispose ends is releasing, whether callers remain or every one left: `Closing` or `Disposed` holds its job, its callers, and the
   reason it was ended for, and its own `Settled`, posted once its fiber has exited and its
   finalizers ran, answers them with that reason, whatever its exit. A call `latest` superseded
-  first answers `Superseded`. A caller that leaves meanwhile is answered at once. When the close
+  first answers `Superseded`. A caller that leaves meanwhile hears nothing. When the close
   gives up at its limit before the call ends, its `Closed` answers them, since a caller must not
   outlive `stop`. Why: the close used to answer them in its own step while their body was still
   being interrupted, so a caller could resume before what its body held was released.
+- Whoever owns work decides when it ends, and the kernel holds the ownership. A node owns its
+  acquires and refreshes, so they run to their end and a reader's leave never reaches the kernel;
+  an operation's callers own its call, so the last one to leave drops it from the lane or interrupts
+  it; the runtime owns a workflow run. A leave counts until the call's settle runs. Why: while a
+  reader could cancel an acquire or a refresh, the kernel, the runtime and the registry each kept a
+  count of who still waited, and each disagreement between them was a bug. A read that gives up
+  now leaves the load running, and its entry in the cell until the load ends.
 - Releasing ends at one of those two points, and the step names it with a `Released` order: the
   interpreter drops the call's stage and records its end there, and `busy` holds until then. A
   `Settled` that arrives after the close gave up does nothing. Why: the drop used to wait on that
@@ -139,24 +146,46 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   300 ms fallback throttle, not the hop, is the delay an app sees. A hybrid wake is the candidate
   if this changes; `docs/research/browser-scheduler.md` holds the measurements and what adopting it
   would take.
+- An instance forks its work in the context the runtime captured when it started, so a body, its
+  timeout and its cleanup run on that caller's scheduler, as its jobs do. A context made for each
+  instance gave it a scheduler of its own, woken by microtasks: a body that yields as it works kept
+  the host from its turns, so its own timeout fired late. Only a fork's first step, the one that
+  leaves the job's stack, is a microtask, so starting work waits for no turn of the host. A close
+  that runs several finalizers takes more host turns than it did.
 - The kernel's step and the interpreter are plain synchronous code; Effect runs author code and is
   the face every runtime operation is written once on. A caller waits through `Effect.callback`,
   whose cleanup is installed in the step that posts the intent, so no interruption mask is needed.
 
 ## Runtime
 
-- `stop` interrupts each instance's forked acquire and call body as it posts its dispose, and a
+- `stop` interrupts each node's forked acquire and call body as it posts its dispose, and a
   `Close` interrupts them on the job's stack, instead of fencing them on a stopped flag; only a
   body that has not started is interrupted synchronously, so author cleanup runs in the close
   fiber.
 - A call's body runs in a fiber of its own and never outlives its incarnation: the close
   interrupts and awaits the body before it closes the incarnation's scope. A body is interrupted when an
-  evict or `stop` ends its incarnation, when a `latest` call supersedes it, and when its last
-  caller stops waiting. A `stop` awaited from inside the shutdown is outside normal use.
+  evict or `stop` ends its incarnation, when a `latest` call supersedes it, and, for an operation,
+  when its last caller stops waiting. A `stop` awaited from inside the shutdown is outside normal use.
+- A running call has one record, which holds its fiber, its stage and its validity word, and ends in
+  one place, whether its body settled or its close gave up on it.
+- A call is placed when its job runs. A caller that left before then starts nothing, unless its
+  call would only join the one already running, of its name and input: that call hears the late
+  caller arrive and leave. Why: dropped there, a caller who arrived and left while another took over
+  left the call with nobody, and its body was interrupted under a caller still waiting. Anywhere
+  else, a late caller's call would queue, be refused, or supersede, each of which starts something.
+  Every operation caller's leave reaches the kernel: the runtime posts the late call marked as
+  left, then its `Abort`, and the kernel alone decides whether it joins (R57); an `Abort` for a
+  caller it does not know does nothing (R47).
+- A settle hears first the leave of every caller that left the call it ends or a call queued behind
+  it: the runtime steps their `Abort` before the settle, and the kernel drops a queued call no
+  caller is left on (R49) before the settle could start it. Why: a caller's resume is gone the
+  moment it leaves, while its `Abort` is a job behind it, so a settle in between started a queued
+  body for nobody, behind an operation, an acquire or a refresh alike.
 - An operation's or a refresh's body runs in a scope of its call's own, which closes as the body
   ends, before its callers are answered: a resource or a fiber the body adds to its scope ends
-  with the call, and a finalizer that dies there ends the call as a defect, as a cleanup that dies
-  in the body does. The call's timeout bounds the body, not its finalizers. Why: in the
+  with the call, and a finalizer that dies there after the body succeeded ends the call as a defect.
+  After a body that failed, the callers are answered with the body's failure, which is what they can
+  act on, and the finalizer's error is logged. A defect no caller is left to hear is logged too. The call's timeout bounds the body, not its finalizers. Why: in the
   incarnation's scope each call left its finalizers behind until the evict, so a node that lives
   as long as the session grew with every call and every refresh. What must outlive a call belongs
   to the acquire or the live body; an operation that has to start it adds it to a scope the
@@ -166,7 +195,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   refresh with the same params or none, which answers its failure. A retry of a
   node that failed with `DependencyFailed` restarts, in one job, each failed node under it, through
   its declared dependencies, that has no failed dependency of its own; their cascade returns the
-  failed dependents to `Idle`. A retry of the named node alone would meet its dependency's standing
+  failed dependents to `Idle`. A retry that meets the failed attempt's close waits in the closing
+  node as a reader does, so the new attempt starts as the close ends. A retry of the named node alone would meet its dependency's standing
   failure again, which leaves a dependent's retry dead.
 - An instance at rest with a value, with its handle held, costs about 5.1 KB on Bun, and a handle
   alone about 1.4 KB; this is accepted for 1.0. Every box, table and Effect beyond the state record
@@ -231,33 +261,36 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   with another input queues behind and runs with its own. Under `latest` a call made with the input
   of the newest call in flight joins it instead of restarting it, so a `latest` operation that takes
   no input behaves as `join`. A running call every caller left is not in flight: a `latest` call
-  made with its input supersedes it, so its late result is ignored, and runs anew; the same holds
-  for a refresh aiming at the params of an abandoned one.
+  made with its input supersedes it, so its late result is ignored, and runs anew. A refresh is
+  always in flight until it ends, so one aimed at the same params joins it.
 - Admission reads the lane's inbox for each call it places, so a call costs time in the calls
   already queued on its node. An indexed inbox is deferred: it adds kernel state, and only a node
   with many calls queued at once would feel it.
 - An operation body writes the result's boxes with `ctx.update(recipe)` into a hidden Sorus stage
   of the call's own, as a refresh body does. The stage lands inside the job's update that settles
   the call, with the validity the body marked, so a call that succeeds shows its writes whole; a
-  call that fails, times out, is interrupted or superseded, that every caller left, or whose
-  incarnation ends drops it, so it leaves no half-written value. One check, whether the call may
+  call that fails, times out, is interrupted or superseded, that every caller left before it settled,
+  or whose incarnation ends drops it, so it leaves no half-written value. One check, whether the call may
   still commit, decides both the stage and the `confirm`, so the two never disagree; a
-  surviving joiner keeps the right to commit. A refresh keeps it when its callers leave, since it
-  serves the value: reads that found it stale count on it landing, or on its failure holding. A recipe that throws as it lands ends the call in that defect
+  surviving joiner keeps the right to commit. A refresh needs no caller to commit, since the node
+  owns it. A recipe that throws as it lands ends the call in that defect
   with nothing landed. The stage is opened at the body's first `ctx.update`, so a body that writes
   none costs none. A method on the result stays a plain `Realm.update` and is not staged, since
   staging it would need an ambient stage in Sorus; a body that wants its progress seen uses one.
   An operation declared `optimistic: true` opens its stage visible instead, an optimistic change:
   its writes show to every read at rest while its body runs, and still land or drop as above.
-  A recipe, the body's own `ctx.update`, a refresh's or a `Realm.update`, reads the values the
-  realm holds, under only its own stage's earlier writes, never another call's guess, as Sorus
-  runs every recipe, so nothing landed derives from another's guess. Why: bodies
-  are mostly waiting on I/O, so a guess written before the first request is the whole feature,
+  Visible stages compose in the order they open in the realm, so a dependent can show a
+  change based on a dependency's pending write. Keep an operation hidden if its recipe must
+  check confirmed values. A hidden stage, a refresh, a `Realm.update` and a stage replayed
+  at commit read confirmed values with their own earlier writes.
+  Bodies are mostly waiting on I/O, so a guess written before the first request is the whole feature,
   with no `guess` option beside the body. Defaults kept until a use asks otherwise: a call waiting
   for the lane shows nothing until its body runs; a guess is dropped when every caller leaves, as
   any stage is, and at the latest at the close limit, before `stop` answers; a computed or a
   watcher reads a guess at rest and follows it back as it drops; no event tells a guess shown or dropped; a refresh takes no `optimistic` option. The option is named for
   what the app means, `optimistic`, not for Sorus's `visible` stage it opens.
+- When a recipe throws as the realm changes under a visible stage, the call answers with that
+  defect and its one matching report, even if the body also fails before the call settles.
 - A consumer calls `handle.operations.name(input)`, an `Effect<Output, ReadError<E>>` whose `E` is
   the operation's failure and the node's. A call on an `Idle` node acquires first, a call on a
   failed node answers the failure without running a body, and a call after `stop` began answers
@@ -342,23 +375,20 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   operation's input share, also refuses `any`, `object` and `{}`, which may hold a `Date` or a
   function, and a type parameter such as `T extends { id: string }`, whose fields stay unknown
   where it is checked.
-- An instance an evict ends is destroyed once its close ends with nothing waiting and no request
-  issued to it still to run, as 0.x deletes an evicted node's cell: an evicted node is no longer
-  part of the graph. The key's next instance is made on the next read, call, refresh or
-  dependent's acquire issued after that, at a new ordinal. Ordinals are never reused. An evict
-  holds until a value lands again, so an acquire a request began on the evicted instance, then
-  withdrew, leaves it destroyed as that acquire's close ends. Why: the request that kept the
-  instance left, and nothing else would ever destroy it.
-- A request belongs to the instance it was issued to: a read, an unpinned call or an unpinned
-  refresh resolves its instance and registers on it in one step, holds it until its job runs, and
-  acquires it again if an evict emptied it meanwhile, same ordinal, next incarnation, params kept;
-  pinned work holds nothing. Why: a request re-posted on the key's next instance ran behind
-  requests issued after it, so an older refresh's params beat a newer one's.
-- A handle is an address, node and key, resolved whenever it is used: `handle` makes no instance,
-  its state follows the key to whichever instance the key has, however made, and the key answers
-  the same handle while someone holds it. The runtime holds handles weakly. Why: a list that takes
-  a handle per row must cost nothing before it reads, and a held handle that stayed bound to a
-  destroyed instance read `Idle` for good. Eviction stays explicit for 1.0, and the app owns it: the code that knows the navigation, a
+- A key has one record for the runtime's whole life: its handle, its cell, its lane and its boxes.
+  A node that comes to rest `Idle`, however it got there, forgets its incarnation, params, validity
+  and refresh state, and starts again from its key's first params, as 0.x deletes an evicted node's
+  cell. Why: with a second instance object per key, whether a request met the old one or a new one
+  turned on when it was issued against the close, and requests crossed between the two out of order.
+  The cost: params do not outlive a rest, so a dependent that a failed dependency's retry returns to
+  `Idle` acquires with its first params unless its reader hands it others.
+- A read, a call or a refresh that meets a closing node waits in that node's lane and is served in
+  the order issued, at the next incarnation, with the params the node holds; pinned work answers
+  `Evicted`.
+- A handle is an address, node and key: `handle` starts nothing, and the key answers the same handle
+  while someone holds it or its node is not at rest. The runtime holds a node at rest weakly and any
+  other strongly, and sweeps the key text of collected ones as entries double. Why: a list that takes
+  a handle per row must cost nothing that outlives the row. Eviction stays explicit for 1.0, and the app owns it: the code that knows the navigation, a
   screen or a route, evicts what it showed, and the runtime and the React adapter never evict by
   themselves, on unmount or on a timer. Why: 0.x keeps a node until it is evicted, so an eviction
   on unmount would lose a migrating app the state it left in a node, and a retention option per
@@ -464,12 +494,13 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   on one whose close runs, or on one still acquiring, aimed at the params that acquire fetches
   with, with no refresh in flight, waits for that acquire whatever waits on it; aimed at other
   params, on an `Idle` or closing node that no earlier read, call or refresh waits on, it sets the
-  params at once and acquires with them, one fetch, and they stay however that acquire ends;
+  params at once and acquires with them, one fetch, and they stay whether that acquire lands or
+  fails;
   behind an earlier request it is a call in the lane, run once the acquire lands; on a failed node
   it answers the failure. Why: params set at once ran a request issued before the refresh with
   params issued after it, while a refresh aimed at the params already fetched reorders nothing.
-- One params value per instance: it ends when the instance is destroyed or at `stop`, and the key's
-  next instance starts from its first params.
+- One params value per node: it goes back to the key's first params when the node comes to rest
+  `Idle`, and at `stop`.
 - `handle.params` is a read-only Sorus computed of the landed params, and `handle.refreshState` is
   `Settled`, `Running`, `Failed` with the last failure, or `Defect` with the last defect, which
   stays until the next landing or the end of the incarnation. The params of a refresh still in
@@ -493,10 +524,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   one, a second beside a watching component included. A watched value is decided as each job on
   its instance ends: one left stale, not held, with no refresh in flight starts its refresh then.
   So a mark while a refresh waits in the lane, not yet begun, starts nothing more, since that
-  refresh runs after the mark and lands it current, and one whose caller leaves before it begins
-  leaves the next to start; one already running fetched before the mark, so the next starts once
-  it lands. Why: deciding at the mark alone ran a second refresh after a queued one landed, and
-  started none once the queued one's caller left. A failed stale refresh holds
+  refresh runs after the mark and lands it current; one already running, from the job that ordered
+  its body, fetched before the mark, so the next starts once it lands; it knows by the count of
+  marks it began with. Why: deciding at the mark alone ran a second refresh after a queued one landed. A failed stale refresh holds
   until the next `invalidate`, or until `staleAfter` has passed since it failed, so a render loop
   cannot hammer a failing fetch. `handle.validity.state` is a Sorus computed of `Current` or
   `Stale` with `staleAt`; `invalidate` is on `handle.validity`, on a dependency view's `validity`,
@@ -566,10 +596,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - A sink's failure is dropped where it is read, and the sink reads on: it never dies of its own
   failure, never fails the runtime, and nothing new reaches the scheduler's reporter.
 - An event carries ids, declared names, and the instance's key text: the node's and an
-  operation's names, a runtime-local instance ordinal, the instance's `keyText`, the
-  incarnation, the job, and a live run's ordinal. Params, inputs, channel values, failures and
+  operation's names, the instance's `keyText`, the incarnation, the job, and a live run's ordinal.
+  An incarnation is named by the job that acquired it, and jobs are counted once per runtime, so
+  the number names one life of one node and needs no second id; it skips as other work takes jobs. Params, inputs, channel values, failures and
   defect messages do not appear. Why: devtools are not run on production data, so what they read
-  is test data, and the key text names an instance across an evict where an ordinal does not.
+  is test data, and the key text names an instance across an evict where a number does not.
   The field is `keyText`, not `identity`: identity means object reference elsewhere, as an
   opaque input joins by identity, and a key is exactly what is not compared that way.
 - The tags are a work trace and a value's validity, nothing else: `AcquireStarted` and `AcquireEnded`, `CallStarted`
@@ -584,7 +615,10 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `at` reads the runtime's Effect `Clock`, so a test clock moves it. An end is the exit
   of the fiber that ran the work: `Defect` when it died, `Failure` for a declared failure, and
   `Interrupted` for an interruption alone, a body's own included, though its caller is answered a
-  defect. A close ends as `Defect` when a finalizer it ran died or it ran past its time limit, and
+  defect. Work a close gives up on at its time limit ends `Interrupted` as the close gives up,
+  whatever its fiber's exit later; a defect its cleanup then dies with is reported. Why: the events
+  end once every close has ended or been given up on, so a later end would come after them. A
+  close ends as `Defect` when a finalizer it ran died or it ran past its time limit, and
   as `Success` otherwise; a live
   run's finalizer that dies when a refresh replaces the run is reported and marks no end. An end is
   emitted for a settle the kernel refuses too. A call body that succeeded holding staged writes or
@@ -592,6 +626,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `ValidityChanged` its word makes always comes before its `CallEnded`. Why: a call with only a
   word ended before its landing and one with a write after it, so the order told which it was.
 - Events are plain objects, with no Schema until a transport needs one.
+- `runtime.inspect` lists the nodes that are not at rest, in the order each left rest: one at rest
+  has nothing but its key to show.
 - With no reader, an emit site costs one lookup and builds no event.
 
 ## Spans
@@ -724,7 +760,7 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   input the agent chooses, each through the instance's handle and only on node classes the app
   offers at attach. Each answers the outcome and where to read what it did from. Each names the
   runtime by its `runtimeId` as well as its attachment name, and the hub refuses an action whose
-  runtime another has replaced under that name, since ordinals restart; the hub's read cursor is its
+  runtime another has replaced under that name, since incarnation numbers restart; the hub's read cursor is its
   own record index, which keeps counting across such a replacement, never an event's `seq`.
 - `expected`-class failure reports reach the devtools log: the tap's reporter asks for them, and a
   reporter that does not ask, as a production tracker does not, still receives `report`-class
@@ -734,3 +770,16 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   in a row that never opened it doubles the wait, up to 16 times `reconnectDelay`, with no option
   of its own. Why: the browser prints a line for every refused dial and no script can silence it,
   so dialing less is the only way to keep the app's console readable while no hub runs.
+- `frond-hub --record <file>` has the owner write a header line with the format, the protocol
+  version and its ring size, then every `Observed`, requests and the snapshot, Sorus and action
+  answers included, one per line. Why: the header lets a replay refuse a recording of another
+  version and gives it the ring size its counts depend on, and keeping every line leaves no filter
+  that could drift from what the hub applies. Only the owner records: it opens the file once its
+  port is bound, empties it and sets it to mode 0600, and a follower given the file leaves it alone
+  and says so on stderr. Why: every session shares one MCP entry, so a later session must keep its
+  tools and must not truncate the owner's file, and only the owner sees frames.
+- `frond-hub --replay <file>` binds no port and serves the recording on stdio only; its state
+  reads and write tools answer `RuntimeDetached` with the hub's own message, and it drops only a
+  last line cut short, failing on any other line that does not read. Why: a replay on a port would
+  make the next live session its follower, and a kill can cut only the last line, while skipping
+  another would answer differently from the owner.

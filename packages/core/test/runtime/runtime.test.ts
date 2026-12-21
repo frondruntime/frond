@@ -1,6 +1,18 @@
+import { heapStats } from "bun:jsc";
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Logger, References, Scope } from "effect";
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Logger,
+  References,
+  Scheduler,
+  Scope,
+} from "effect";
 import { Frond } from "../../src/index";
 import { makeScheduler } from "../../src/kernel/scheduler";
 import { makeRuntime } from "../../src/runtime/runtime";
@@ -16,6 +28,15 @@ const stateOf = <A>(realm: Realm, handle: Frond.Handle<A>): Frond.State<unknown>
 /** Signals once the scope it runs in closes. */
 const released = (signal: Deferred.Deferred<void>): Effect.Effect<void, never, Scope.Scope> =>
   Effect.addFinalizer(() => Deferred.succeed(signal, undefined));
+
+/** Lets the host's timers run and collects garbage, a few rounds, so unreachable objects go. */
+const collectGarbage = async (): Promise<void> => {
+  for (let round = 0; round < 8; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    Bun.gc(true);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 2));
+};
 
 describe("a node on a runtime", () => {
   test("its state goes Idle, Pending, Ready, and a read answers the value", async () => {
@@ -188,7 +209,7 @@ describe("retry", () => {
     expect(failures).toEqual([]);
   });
 
-  test("a retry while the failed attempt still closes leaves the node Idle, and the next read acquires", async () => {
+  test("a retry while the failed attempt still closes acquires once the close ends", async () => {
     const { realm, runtime, failures } = host();
     const closeGate = Deferred.makeUnsafe<void>();
     let attempts = 0;
@@ -217,13 +238,14 @@ describe("retry", () => {
       Exit.fail({ _tag: "Failed", failure: "no desk" })
     );
     await run(desk.retry);
-    expect(stateOf(realm, desk)).toEqual({ _tag: "Idle" });
-    const reader = Effect.runFork(desk.read);
     await run(turns);
-    // No attempt starts while the failed one's scope is still open.
+    // No attempt starts while the failed one's scope is still open, and a closing node shows Idle.
+    expect(stateOf(realm, desk)).toEqual({ _tag: "Idle" });
     expect(attempts).toBe(1);
     Deferred.doneUnsafe(closeGate, Exit.void);
-    expect((await run(Fiber.join(reader))).result).toBe(2);
+    await run(turns);
+    expect(stateOf(realm, desk)).toEqual({ _tag: "Ready", value: 2 });
+    expect(attempts).toBe(2);
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
@@ -481,6 +503,90 @@ describe("a handle", () => {
     await run(runtime.stop);
     expect(failures).toEqual([]);
   });
+  // The real clock and Bun.gc: the handle must be collected for its key to lose it.
+  test("whose state a watcher holds follows its key after the handle is collected", async () => {
+    const { realm, runtime, failures } = host();
+    class Row extends Frond.Node(
+      {
+        name: "Row",
+        key: Frond.Key.structure<{ readonly id: string }>(),
+        result: Frond.Result.type<string>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.key.id);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    const key = { id: "a" };
+    const state = runtime.handle(Row, key).state;
+    const seen: Array<string> = [];
+    const unwatch = Realm.watch(
+      realm,
+      (read) => read(state)._tag,
+      (tag) => {
+        seen.push(tag);
+      }
+    );
+    try {
+      await collectGarbage();
+      await run(runtime.handle(Row, key).read);
+      expect(seen).toEqual(["Pending", "Ready"]);
+    } finally {
+      unwatch();
+      await run(runtime.stop);
+    }
+    expect(failures).toEqual([]);
+  });
+
+  // The real clock and Bun.gc: what the runtime keeps of a handle goes only once it is collected.
+  test("of a key read, evicted and dropped leaves the runtime keeping no more than its sweep allows", async () => {
+    const { runtime, failures } = host();
+    class Row extends Frond.Node(
+      {
+        name: "Row",
+        key: Frond.Key.structure<{ readonly id: number }>(),
+        result: Frond.Result.type<number>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.key.id);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    // The runtime keeps a weak reference per key it handed a handle for, and sweeps the dead ones
+    // once it holds more than twice the live ones it kept at the last sweep, and never fewer
+    // than 64. Each round holds at most `round` handles alive at once, so what it keeps stays
+    // under the 64 a sweep always allows, plus twice a round, plus the round being taken.
+    const round = 100;
+    const bound = 64 + 3 * round;
+    const weakReferences = () => heapStats().objectTypeCounts["WeakRef"] ?? 0;
+    await collectGarbage();
+    const baseline = weakReferences();
+    let most = 0;
+    for (let at = 0; at < 30; at += 1) {
+      const rows = Array.from({ length: round }, (_, offset) =>
+        runtime.handle(Row, { id: at * round + offset })
+      );
+      await run(Effect.forEach(rows, (row) => row.read, { discard: true }));
+      await run(Effect.forEach(rows, (row) => row.evict, { discard: true }));
+      rows.length = 0;
+      await collectGarbage();
+      most = Math.max(most, weakReferences() - baseline);
+    }
+    expect(runtime.inspect()).toEqual([]);
+    expect(most).toBeLessThanOrEqual(bound);
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+    // Thirty rounds of a full collection on the real clock take 3.5 to 5 seconds on CI, at
+    // Bun's default limit of 5.
+  }, 30_000);
 });
 
 describe("a keyed node", () => {
@@ -1202,8 +1308,9 @@ describe("stop", () => {
     unwatch();
     expect(exit).toEqual(Exit.fail({ _tag: "Interrupted", reason: "Stopped" }));
     expect(acquires).toBe(0);
-    // Interrupting the fiber on its first yield posts Settled synchronously, behind Dispose.
-    expect(postedDuringStop).toEqual(["Dispose", "Settled", "Dispose"]);
+    // Interrupting the fiber on its first yield posts Settled synchronously, behind Dispose, and
+    // the instance is disposed once.
+    expect(postedDuringStop).toEqual(["Dispose", "Settled"]);
     expect(failures).toEqual([]);
   });
 
@@ -1586,7 +1693,7 @@ describe("Frond.Runtime.start", () => {
     await run(runtime.stop);
   });
 
-  test("annotates a defect no call answers with the runtime, node, instance and incarnation", async () => {
+  test("annotates a defect no call answers with the runtime, node and incarnation", async () => {
     const lines: Array<Readonly<Record<string, unknown>>> = [];
     const second = Promise.withResolvers<void>();
     const logger = Logger.make(({ fiber }) => {
@@ -1638,16 +1745,69 @@ describe("Frond.Runtime.start", () => {
     await run(runtime.handle(Ticker).evict);
     expect((await run(runtime.handle(Ticker).read)).result).toBe("ticker");
     await second.promise;
-    const at = (instance: number, incarnation: number) => ({
+    const at = (incarnation: number) => ({
       "frond.runtime.id": runtime.id,
       "frond.node": "Ticker",
-      "frond.instance": instance,
       "frond.incarnation": incarnation,
     });
-    // The read was issued before the evict's close ended, so it kept Ticker's instance: the second
-    // defect is that instance's next incarnation's.
-    expect(lines).toEqual([at(2, 1), at(2, 2)]);
+    // An incarnation is numbered by the job that acquired it: Clock's took the first, Ticker's the
+    // second, and the second defect is the next incarnation's, acquired by the read after the
+    // evict.
+    expect(lines).toEqual([at(2), at(4)]);
     await run(runtime.stop);
+  });
+  test("runs an operation body on the caller's scheduler, which lets the host take turns", async () => {
+    const { runtime, scheduler } = await run(
+      Effect.gen(function* () {
+        const scheduler = yield* Scheduler.Scheduler;
+        const runtime = yield* Frond.Runtime.start({
+          realm: Realm.make(),
+          closeTimeout: "5 seconds",
+        });
+        return { runtime, scheduler };
+      })
+    );
+    // A workload that yields many times: on the caller's scheduler, the host's own task runs
+    // between its turns.
+    const workload = Effect.gen(function* () {
+      const running = yield* Scheduler.Scheduler;
+      let hostTurn = false;
+      setImmediate(() => {
+        hostTurn = true;
+      });
+      for (let turn = 0; turn < 250; turn += 1) {
+        yield* Effect.yieldNow;
+      }
+      return { mode: running.executionMode, same: running === scheduler, hostTurn };
+    });
+    class Chart extends Frond.Node(
+      { name: "Chart", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "5 seconds" }
+        ),
+        operations: {
+          draw: Frond.Operation(
+            function* () {
+              return yield* workload;
+            },
+            { timeout: "5 seconds", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    try {
+      const chart = runtime.handle(Chart);
+      await run(chart.read);
+      const direct = await run(workload);
+      expect(direct.same).toBe(true);
+      expect(await run(chart.operations.draw())).toEqual(direct);
+    } finally {
+      await run(runtime.stop);
+    }
   });
 });
 

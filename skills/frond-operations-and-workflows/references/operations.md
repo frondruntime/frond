@@ -96,10 +96,9 @@ export function sendFromHost(runtime: Frond.Runtime, text: string, signal: Abort
 
 ## Rules
 
-- Write a result's boxes with `context.update`. Its writes land together once the body succeeds, before the caller is answered, so a reader never sees `$joined` without `$viewers`.
-- A call that fails, times out, is interrupted or superseded, or whose incarnation ends lands none of its `context.update` writes. The boxes stay as the call found them.
-- A `context.update` recipe runs when called and again as the stage lands, over the realm's values then. Keep it a function of its `read`: a value captured outside it is stale by landing.
-- Declare `optimistic: true` to show the body's `context.update` writes while it runs, as an optimistic change: write before the first request, and they land if the call succeeds or are taken back if it ends any other way.
+- Write a result's boxes with `context.update` so they land together before the caller hears success and roll back on failure, timeout, interruption, supersession or the end of the incarnation.
+- Compute each write from the recipe's `read` because the recipe runs when called and again at commit, over the confirmed values then and the call's own earlier writes.
+- Omit `optimistic` on the reading operation when a guard needs confirmed values, because with both operations optimistic the guard can throw on a dependency's pending write even if that write later rolls back.
 - A write through `Realm.update` outside `context.update` shows at once and stays after a failed call. Use it for progress a reader should see, and for UI state such as a draft, from a method of the node class.
 - A body names its own class in `context.self<Room>()`, because the call answers the body's own instance whatever class it names, and another class of the same shape compiles.
 - A node runs one call at a time across all its operations. Admission compares only calls of one operation name, so `send` never supersedes `join`.
@@ -112,7 +111,7 @@ export function sendFromHost(runtime: Frond.Runtime, text: string, signal: Abort
 | `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
 | `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `optimistic: true` shows the body's staged writes while it runs. |
 | `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `update`, `publish` ([Live work](live.md)), `validity` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
-| `context.update(recipe)` | Stages the writes `recipe(read, write)` makes and returns nothing. Another call adds to the same stage. `read` answers the realm's values under this call's earlier writes, never another call's optimistic writes. |
+| `context.update(recipe)` | Adds the writes of `recipe(read, write)` to this call's stage and returns nothing. An optimistic recipe sees its own earlier writes over any visible stages opened before it in the same realm. |
 | `Admission` `"queue"` | A later call waits its turn. |
 | `Admission` `"reject"` | A later call is refused while a call of its name runs or waits. It answers `Interrupted` with reason `Rejected`. |
 | `Admission` `"join"` | A later call with the same input joins the call of its name, running or queued, and shares its answer. Another input queues. |

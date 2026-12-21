@@ -64,17 +64,15 @@ export const noSpans: Spans = {
 export type Where = (incarnation: number) => {
   readonly "frond.runtime.id": string;
   readonly "frond.node": string;
-  readonly "frond.instance": number;
   readonly "frond.incarnation": number;
 };
 
-/** The ids of the `instance`th instance of the runtime `runtimeId`, made of the node `node`. */
+/** The ids of an instance of the node `node` in the runtime `runtimeId`; spans carry no key. */
 export const whereOf =
-  (runtimeId: string, node: string, instance: number): Where =>
+  (runtimeId: string, node: string): Where =>
   (incarnation) => ({
     "frond.runtime.id": runtimeId,
     "frond.node": node,
-    "frond.instance": instance,
     "frond.incarnation": incarnation,
   });
 

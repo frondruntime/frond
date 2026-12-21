@@ -60,7 +60,7 @@ export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
 - Attach in local builds only. Nothing checks the environment, the names carry the warning, and snapshots hold keys, params, values, and failures. `Frond.Sensitive` values encode as `"<redacted>"`.
 - Actions run only on node classes passed in `actions.nodes`. Without it every action is refused, so a read-only hub needs no list.
 - Create the tap before the runtime. A runtime takes its reporters and loggers at start, so an attachment made later cannot read them.
-- Take `runtimeId` from `list_runtimes` and `instance` from `read_state`. An action aimed at a runtime that replaced the attachment's name is refused.
+- Take `runtimeId` from `list_runtimes`, and `node` and `keyText` from `read_state`. An action aimed at a runtime that replaced the attachment's name is refused.
 - The first `frond-hub` on a port owns it and later ones follow it, so agent sessions share one hub. Restart a follower once its owner exits; its reads say so. `--port <n>` picks a port, 0 any free one.
 
 ## Answers
@@ -78,6 +78,8 @@ export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
 | `evict`, `retry`, `invalidate`, `refresh`, `call_operation` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. |
 | `start(options?)` | From `@frondruntime/hub`: an Effect that starts a hub on 127.0.0.1 and answers a `Started` (`port`, `attachUrl`, `readUrl`) once it listens. Closing its scope stops it. Fails with `PortTaken`. |
 | `StartOptions` | `port` (default `Protocol.defaultPort`, 0 for any free port), `ringSize` (events kept per runtime, default 10,000), `answerTimeout` (default 5 seconds), `observe` (sees every frame and connection close, in order). |
+| `frond-hub --record <file>` | The owner writes its session to the file as JSON Lines, mode 0600; a follower writes nothing. The file holds the app's values with only `Frond.Sensitive` redacted, so keep it out of version control. |
+| `frond-hub --replay <file>` | Serves a recording's tools on stdio and binds no port. Reads answer as the owner did when it ended, every runtime detached; reads that ask a runtime and actions answer `RuntimeDetached`. |
 | `follow(readUrl)` | An Effect answering the `HubReads` of the hub whose read routes start at `readUrl`. It never fails: a hub it cannot reach or read shows in each read. |
 
 ## See also

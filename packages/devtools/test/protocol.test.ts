@@ -7,7 +7,6 @@ const started: Frond.RuntimeEvent = {
   seq: 1,
   at: 1_700_000_000_000,
   node: "Desk",
-  instance: 1,
   keyText: "",
   incarnation: 1,
   job: 1,
@@ -21,7 +20,7 @@ const report: Frond.Report = {
   recovery: "retry",
   report: "report",
   runtime: "runtime_1_000000",
-  node: { name: "Till", instance: 1, incarnation: 1 },
+  node: { name: "Till", incarnation: 1 },
   work: { kind: "acquire", call: null, run: null, job: 1 },
   workflow: null,
   cause: [{ name: "Error", message: "drawer jammed", frames: [] }],
@@ -33,7 +32,7 @@ const report: Frond.Report = {
 
 describe("the protocol", () => {
   test("names the default port, path and url a hub listens on", () => {
-    expect(Protocol.version).toBe(1);
+    expect(Protocol.version).toBe(2);
     expect(Protocol.defaultPort).toBe(17391);
     expect(Protocol.attachPath).toBe("/attach");
     expect(Protocol.defaultAttachUrl).toBe("ws://127.0.0.1:17391/attach");
@@ -65,7 +64,7 @@ describe("the protocol", () => {
       {
         _tag: "SnapshotAnswer",
         requestId: "r1",
-        entries: [{ node: "Desk", instance: 1, value: { _tag: "EncodedBigInt", value: "1" } }],
+        entries: [{ node: "Desk", keyText: "", value: { _tag: "EncodedBigInt", value: "1" } }],
       },
     ];
     for (const message of messages) {
@@ -77,12 +76,26 @@ describe("the protocol", () => {
     const requests: ReadonlyArray<Protocol.HubMessage> = [
       { _tag: "SnapshotRequest", requestId: "r2" },
       { _tag: "SnapshotRequest", requestId: "r3", values: "full" },
-      { _tag: "ActionRequest", requestId: "a1", action: { _tag: "Evict", instance: 1 } },
-      { _tag: "ActionRequest", requestId: "a2", action: { _tag: "Refresh", instance: 2 } },
+      {
+        _tag: "ActionRequest",
+        requestId: "a1",
+        action: { _tag: "Evict", node: "Desk", keyText: "" },
+      },
+      {
+        _tag: "ActionRequest",
+        requestId: "a2",
+        action: { _tag: "Refresh", node: "Shop", keyText: '{"id":"a"}' },
+      },
       {
         _tag: "ActionRequest",
         requestId: "a3",
-        action: { _tag: "Call", instance: 3, operation: "book", input: { seats: 2 } },
+        action: {
+          _tag: "Call",
+          node: "Desk",
+          keyText: "",
+          operation: "book",
+          input: { seats: 2 },
+        },
       },
     ];
     for (const request of requests) {
@@ -118,15 +131,21 @@ describe("the protocol", () => {
       JSON.stringify({ _tag: "SnapshotAnswer", requestId: "r", entries: {} }),
       JSON.stringify({ _tag: "SnapshotRequest", requestId: 1 }),
       JSON.stringify({ _tag: "ActionRequest", requestId: "a", action: { _tag: "Evict" } }),
+      // An action of the first version, which named the instance by a number.
       JSON.stringify({
         _tag: "ActionRequest",
         requestId: "a",
-        action: { _tag: "Call", instance: 1 },
+        action: { _tag: "Evict", instance: 1 },
       }),
       JSON.stringify({
         _tag: "ActionRequest",
         requestId: "a",
-        action: { _tag: "Drop", instance: 1 },
+        action: { _tag: "Call", node: "Desk", keyText: "" },
+      }),
+      JSON.stringify({
+        _tag: "ActionRequest",
+        requestId: "a",
+        action: { _tag: "Drop", node: "Desk", keyText: "" },
       }),
       JSON.stringify({ _tag: "ActionAnswer", requestId: "a", outcome: { _tag: "Maybe" } }),
       JSON.stringify({ _tag: "SnapshotRequest", requestId: "r", values: "everything" }),

@@ -3,7 +3,7 @@ import { Box, Realm } from "@frondruntime/sorus-effect";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { makeScheduler, type Scheduler } from "../../src/kernel/scheduler";
-import { type Instance, makeInstance } from "../../src/runtime/instance";
+import { type Instance, type InstanceOptions, newInstance } from "../../src/runtime/instance";
 import type { Projection } from "../../src/runtime/projection";
 import { readyResult } from "../readyResult";
 import { turns } from "./runtimeTestFixtures";
@@ -12,6 +12,34 @@ interface Host {
   readonly realm: Realm;
   readonly scheduler: Scheduler;
 }
+
+/**
+ * Makes an instance with a close set and a job count of its own in the caller's scope, standing in
+ * for the runtime that owns an instance. Closing that scope disposes it and waits for every close
+ * it ordered, so no acquire's finalizer outlives the scope.
+ */
+const makeInstance = <A, E>(
+  options: Omit<InstanceOptions<A, E>, "closes" | "mint">
+): Effect.Effect<Instance<A>, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const context = yield* Effect.context<never>();
+    const closes = new Set<Fiber.Fiber<void>>();
+    let minted = 0;
+    const mint = (): number => {
+      minted += 1;
+      return minted;
+    };
+    const instance = newInstance<A, E>({ ...options, closes, mint }, context);
+    // The dispose job starts every close the instance still owes, so once it has run, `closes`
+    // holds each one: the finalizer waits for its own job and its own closes, nothing wider.
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        yield* instance.dispose;
+        yield* Effect.forEach([...closes], Fiber.await, { discard: true });
+      })
+    );
+    return instance;
+  });
 
 /**
  * Runs `body` with one realm and one scheduler, in a scope that disposes every instance the body
@@ -119,28 +147,29 @@ describe("acquire and read", () => {
       })
     ));
 
-  test("the last reader leaving abandons the attempt, which returns to Idle", () =>
+  test("the last reader leaving leaves the attempt running, and its value lands", () =>
     withHost(({ realm, scheduler }) =>
       Effect.gen(function* () {
         const started = Deferred.makeUnsafe<void>();
-        const closed = Deferred.makeUnsafe<void>();
+        const gate = Deferred.makeUnsafe<void>();
         const instance = yield* makeInstance({
           realm,
           scheduler,
           acquire: () =>
             Effect.gen(function* () {
-              yield* released(closed);
               yield* Deferred.succeed(started, undefined);
-              return yield* Effect.never;
+              yield* Deferred.await(gate);
+              return 7;
             }),
         });
         const reader = yield* Effect.forkChild(instance.read);
         yield* Deferred.await(started);
-        expect(stateOf(realm, instance)).toEqual({ _tag: "Pending" });
         yield* Fiber.interrupt(reader);
-        yield* Deferred.await(closed);
         yield* settled(scheduler);
-        expect(stateOf(realm, instance)).toEqual({ _tag: "Idle" });
+        expect(stateOf(realm, instance)).toEqual({ _tag: "Pending" });
+        yield* Deferred.succeed(gate, undefined);
+        yield* settled(scheduler);
+        expect(stateOf(realm, instance)).toEqual({ _tag: "Ready", value: 7 });
       })
     ));
 
@@ -372,9 +401,9 @@ describe("acquire and read", () => {
     );
   });
 
-  // The reader posts its Demand and installs its withdraw in one step, then suspends: interrupted
-  // there, before the Demand job has run, it still withdraws.
-  test("a reader interrupted right after its Demand is posted still withdraws it", () =>
+  // The reader posts its Demand and installs its cleanup in one step, then suspends: interrupted
+  // there, before the Demand job has run, its demand starts nothing.
+  test("a reader interrupted after its Demand is posted, before its job runs, starts nothing", () =>
     withHost(({ realm, scheduler: host }) =>
       Effect.gen(function* () {
         let demandPosted = false;

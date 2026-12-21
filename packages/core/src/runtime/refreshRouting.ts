@@ -19,12 +19,12 @@ import type { Canonical } from "../key";
 import { refreshName } from "../node";
 import type { ReadError } from "./answer";
 import {
-  abortCaller,
   addCall,
   addWaiter,
   type InstanceState,
+  leaveCall,
   newestRefresh,
-  withdrawWaiter,
+  newId,
 } from "./instanceState";
 import type { Commits, Jobs } from "./job";
 import type { Request } from "./request";
@@ -50,13 +50,12 @@ export const takingParams = <A, E>(
 export const paramsOf = (call: Call): Canonical => ({ text: call.text, value: call.input });
 
 // The params the newest refresh in flight aims at, or the instance's own when none is.
-const baseParams = <A>(shared: InstanceState<A>): Canonical => {
+export const baseParams = <A>(shared: InstanceState<A>): Canonical => {
   const newest = newestRefresh(shared.cell.phase);
   return newest === undefined ? shared.params : paramsOf(newest);
 };
 
-// A refresh made where `parent` was the current span, which a refresh in the lane hangs off. An
-// unpinned refresh holds the instance until its job runs, as a read does.
+// A refresh made where `parent` was the current span, which a refresh in the lane hangs off.
 const refreshFrom =
   <A>(
     shared: InstanceState<A>,
@@ -92,10 +91,10 @@ const refreshFrom =
           return asDemand();
         }
         // Jobs run in the order their requests were issued, so every request issued before this
-        // refresh has stepped by now: one still waiting on the next acquire is the cell's demand.
-        // With none, the params land at once and the next acquire fetches with them; with some,
-        // the refresh is a call in the lane behind them, so they see the params they were issued
-        // under.
+        // refresh has stepped by now: one still waiting on the next acquire, or a retry's, is the
+        // cell's demand. With none, the params land at once and the next acquire fetches with them;
+        // with some, the refresh is a call in the lane behind them, so they see the params they
+        // were issued under.
         if ((phase._tag === "Empty" || phase._tag === "Closing") && demandOf(shared.cell) === 0) {
           shared.params = target;
           return asDemand();
@@ -103,18 +102,20 @@ const refreshFrom =
         // A Failed node fetches again when it is handed other params: they may be the ones
         // that work. It restarts what a retry would, so one that failed with
         // `DependencyFailed` restarts the failed dependency, whose cascade returns it to
-        // `Idle`, held by this refresh, which then acquires it. The same params answer its
-        // failure.
+        // `Idle`, where this refresh's demand acquires it. The same params answer its failure.
+        // The params are set before the retries, since a retry of the node itself acquires with
+        // them at once, and again after, since a cascade that brings it to rest forgets them.
         if (phase._tag === "Failed" && aimed !== undefined && aimed.text !== shared.params.text) {
           shared.params = aimed;
           const targets = shared.options.retryTargets?.();
           if (targets === undefined) {
-            jobs.apply({ _tag: "Retry" }, commits);
+            jobs.apply({ _tag: "Retry", waiter: newId(shared) }, commits);
           } else {
             for (const target of targets) {
               target.applyRetry(commits);
             }
           }
+          shared.params = aimed;
           return asDemand();
         }
       }
@@ -130,18 +131,14 @@ const refreshFrom =
       caller = placed.call.id;
       return placed;
     };
-    if (incarnation === undefined) {
-      jobs.postHeld(refreshName, build);
-    } else {
-      jobs.postBuilt(refreshName, build);
-    }
+    jobs.postBuilt(refreshName, build);
     return Effect.sync(() => {
       left = true;
       if (waiter !== undefined) {
-        withdrawWaiter(shared, jobs, waiter);
+        shared.waiting?.delete(waiter);
       }
       if (caller !== undefined) {
-        abortCaller(shared, jobs, caller);
+        leaveCall(shared, jobs, caller);
       }
     });
   };

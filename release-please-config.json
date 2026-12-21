@@ -3,23 +3,27 @@
   "release-type": "node",
   "versioning": "prerelease",
   "prerelease": true,
-  "prerelease-type": "alpha",
+  "prerelease-type": "beta",
   "packages": {
     "packages/core": {
       "package-name": "@frondruntime/core",
-      "component": "core"
+      "component": "core",
+      "release-as": "1.0.0-beta.0"
     },
     "packages/react": {
       "package-name": "@frondruntime/react",
-      "component": "react"
+      "component": "react",
+      "release-as": "1.0.0-beta.0"
     },
     "packages/devtools": {
       "package-name": "@frondruntime/devtools",
-      "component": "devtools"
+      "component": "devtools",
+      "release-as": "1.0.0-beta.0"
     },
     "packages/hub": {
       "package-name": "@frondruntime/hub",
-      "component": "hub"
+      "component": "hub",
+      "release-as": "1.0.0-beta.0"
     }
   },
   "plugins": [

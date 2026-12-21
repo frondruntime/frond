@@ -10,13 +10,21 @@
 // of which forks and yields first, so no author code runs inside a job.
 import { Realm, type Write } from "@frondruntime/sorus-effect";
 import { Effect } from "effect";
-import { type Intent, type Order, step } from "../kernel/cell";
+import { type Intent, type Exit as JobExit, type Order, step } from "../kernel/cell";
 import type { Output } from "../kernel/scheduler";
 import { hasValue } from "../kernel/value";
-import { deliver, deliverCall } from "./answer";
+import { idsOf } from "../kernel/waiters";
+import { answeredIn, deliver, deliverCalls, logUnlessHeard, unheard } from "./answer";
 import { interruptCall, startCall } from "./call";
-import { startAcquire, startClose, startLive, unlinkEnded } from "./incarnation";
-import { commitBoxes, type InstanceState, settled, stampLanding } from "./instanceState";
+import { endCurrent, startAcquire, startClose, startLive } from "./incarnation";
+import {
+  commitBoxes,
+  type InstanceState,
+  reportDefect,
+  rest,
+  settled,
+  stampLanding,
+} from "./instanceState";
 import { land, release } from "./landing";
 import { owedRefresh } from "./validity";
 
@@ -45,26 +53,20 @@ export interface Jobs {
    * one that steps nothing writes nothing.
    */
   readonly postSteps: (label: string, steps: (commits: Commits) => void, done?: Output) => void;
-  /**
-   * Posts a read's, an unpinned call's or an unpinned refresh's job as `postBuilt` does, holding the
-   * instance from now until the job has built its intent, so the job acts on the instance the
-   * request was issued to; see `InstanceState.held`. A job that steps nothing checks whether the
-   * instance it no longer holds is destroyed now.
-   */
-  readonly postHeld: (
-    label: string,
-    build: (commits: Commits) => Intent | undefined,
-    done?: Output
-  ) => void;
   /** Steps the cell inside a job already running, owing its projection write to `commits`. */
   readonly apply: (intent: Intent, commits: Commits) => void;
+  /**
+   * Steps the settle of `job`, work of incarnation `incarnation` that ended with `exit`, inside a
+   * job already running, and logs each defect of the exit the step answers nobody with.
+   */
+  readonly settle: (job: number, exit: JobExit, incarnation: number, commits: Commits) => void;
   /** Owes the instance's projection write to `commits`, for a job that changed it but no cell. */
   readonly touch: (commits: Commits) => void;
   /**
    * Answers once the intent's job has run, and never waits for a close it ordered: the close runs
-   * on in its own fiber, and the instance's scope waits for it.
+   * on in its own fiber, and the instance's scope waits for it. `before` runs first in the job.
    */
-  readonly stepped: (intent: Intent) => Effect.Effect<void>;
+  readonly stepped: (intent: Intent, before?: () => void) => Effect.Effect<void>;
 }
 
 /**
@@ -73,16 +75,11 @@ export interface Jobs {
  */
 export class InstanceJobs<A> implements Jobs {
   readonly #shared: InstanceState<A>;
-  // Tells the runtime, in the job that destroys the instance, with that job's writes; none for an
-  // instance made without a runtime, which nothing destroys: its next read acquires again.
-  readonly #destroyed: ((commits: Commits) => void) | undefined;
   // The projection this instance's boxes hold is written from its fields as the job ends. It is
   // one function per instance, so a job that steps the instance twice still writes it once.
   readonly #commit: (write: Write) => undefined;
-
-  constructor(shared: InstanceState<A>, destroyed: ((commits: Commits) => void) | undefined) {
+  constructor(shared: InstanceState<A>) {
     this.#shared = shared;
-    this.#destroyed = destroyed;
     this.#commit = (write) => {
       commitBoxes(shared, write);
       // A job that leaves a watched value stale, not held, with no refresh in flight starts its
@@ -98,33 +95,70 @@ export class InstanceJobs<A> implements Jobs {
   // dependent the same way, inside the job, so the whole cascade commits in the job's one write.
   // A refresh that lands other params restarts the live body with them, once the orders are
   // carried.
-  // An evict marks the instance evicted until a value lands again, whatever phase it meets. A step
-  // that then leaves it `Empty`, with nothing waiting and no request held on it, destroys it: the
-  // runtime is told once its orders are carried, in the same job, so it forgets the instance before
-  // any later job could reach it by its key. So an acquire a request began after the evict, then
-  // withdrew, destroys it as its close ends; a withdrawn acquire with no evict before it leaves the
-  // instance `Empty`, and destroys nothing until an evict.
+  // A step that leaves the cell `Empty` brings the instance to rest: it forgets everything one life
+  // left, so the key's next acquire starts as its first did, and the runtime is told the instance
+  // is no longer resident, as it is told again when the cell leaves `Empty`. A step that leaves it
+  // `Disposed`, at `stop`, forgets the same, so a handle kept past `stop` reads the key's first
+  // params. This is the one place the cell is assigned, so no other part has to tell a rest or a
+  // stop from a life.
   apply(intent: Intent, commits: Commits): void {
+    this.#step(intent, commits);
+  }
+
+  // Whatever ended the work, its settle is read once, here, against the answers its step ordered:
+  // a defect the step answers someone with is theirs, and every other is logged, so a defect is
+  // lost neither when nobody waits, as for a refresh no caller placed, nor when its settle is
+  // stale. A reader or caller may leave before its answer is delivered: callers' delivery logs a
+  // body's defect it reaches none of, and an acquire's defect, answered to each reader and queued
+  // caller in a job of its own, is logged by a job posted behind those answers when none heard it.
+  // A caller that left before the settle has left its call, though its own `Abort` is queued behind
+  // it: the step hears every such leave first, so the settle neither answers a running call for
+  // nobody nor starts a queued call none of whose callers still waits.
+  settle(job: number, exit: JobExit, incarnation: number, commits: Commits): void {
+    const shared = this.#shared;
+    for (const caller of leftCallers(shared, job)) {
+      this.#step({ _tag: "Abort", caller }, commits);
+    }
+    const [landed, orders] = this.#step({ _tag: "Settled", job, exit }, commits);
+    if (landed._tag !== "Settled") {
+      return;
+    }
+    for (const defect of unheard(landed.exit, answeredIn(landed.exit, orders))) {
+      reportDefect(shared, defect, incarnation);
+    }
+    logUnlessHeard(shared, landed.exit, orders, incarnation);
+  }
+
+  // Steps `intent` as `apply` does, answering the intent the step read and the orders it gave.
+  #step(intent: Intent, commits: Commits): readonly [Intent, ReadonlyArray<Order>] {
     const shared = this.#shared;
     const before = shared.params;
     // A settled call lands or drops everything it holds before the step reads its settle: its
     // stage, a refresh's params, and its body's validity word, which a stage that throws as it
     // lands drops, as a body that failed does.
     const landed = land(shared, intent);
-    const [next, orders] = step(shared.cell, landed);
-    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value. A value
-    // that lands ends the evict before it: the instance is in use again.
+    const [next, orders] = step(shared.cell, landed, shared.options.mint);
+    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value.
     if (shared.cell.phase._tag === "Acquiring" && hasValue(next.phase)) {
-      stampLanding(shared);
       // Each incarnation's value lands current, a state of its own and no transition, so no
       // event: a mark of the incarnation before it was a mark of a value that is gone.
-      shared.staleAt = undefined;
-      shared.evicted = false;
+      shared.validity = { _tag: "Current", from: stampLanding(shared) };
     }
-    if (intent._tag === "Evict") {
-      shared.evicted = true;
-    }
+    const resting = shared.cell.phase._tag === "Empty";
+    // An evict ends a failed incarnation whether or not its close still runs: a dependent a
+    // retry's cascade returns from failure starts again from its first params, as at rest, though
+    // a read issued with the retry waits through that close.
+    const evictedFailed =
+      shared.cell.phase._tag === "Failed" &&
+      landed._tag === "Evict" &&
+      next.phase._tag === "Closing";
     shared.cell = next;
+    if (next.phase._tag === "Empty" || next.phase._tag === "Disposed" || evictedFailed) {
+      rest(shared);
+    }
+    if (resting !== (next.phase._tag === "Empty")) {
+      shared.options.resident?.(resting);
+    }
     for (const order of orders) {
       this.#carry(order, commits);
     }
@@ -132,23 +166,7 @@ export class InstanceJobs<A> implements Jobs {
       startLive(shared);
     }
     commits.add(this.#commit);
-    this.#destroyIfDone(commits);
-  }
-
-  // Destroys the instance once an evict has left it `Empty` and no request holds it; see `apply`.
-  #destroyIfDone(commits: Commits): void {
-    const shared = this.#shared;
-    if (
-      this.#destroyed !== undefined &&
-      !shared.gone &&
-      shared.evicted &&
-      shared.held === 0 &&
-      shared.cell.phase._tag === "Empty"
-    ) {
-      shared.gone = true;
-      commits.add(this.#commit);
-      this.#destroyed(commits);
-    }
+    return [landed, orders];
   }
 
   // The watchers run as the job's update returns: the orders are already carried out when a
@@ -208,29 +226,9 @@ export class InstanceJobs<A> implements Jobs {
     );
   }
 
-  // The hold ends once `build` has run, so a cascade `build` steps, such as a refresh's retry,
-  // destroys nothing the request still acts on.
-  postHeld(label: string, build: (commits: Commits) => Intent | undefined, done?: Output): void {
-    const shared = this.#shared;
-    shared.held += 1;
-    this.postSteps(
-      label,
-      (commits) => {
-        const intent = build(commits);
-        shared.held -= 1;
-        if (intent === undefined) {
-          this.#destroyIfDone(commits);
-        } else {
-          this.apply(intent, commits);
-        }
-      },
-      done
-    );
-  }
-
-  stepped(intent: Intent): Effect.Effect<void> {
+  stepped(intent: Intent, before?: () => void): Effect.Effect<void> {
     return Effect.callback<void>((resume) => {
-      this.post(intent, () => resume(Effect.void));
+      this.post(intent, () => resume(Effect.void), before);
     });
   }
 
@@ -243,7 +241,6 @@ export class InstanceJobs<A> implements Jobs {
         startAcquire(shared, this, order.job);
         return;
       case "Close":
-        shared.lastRefresh = settled;
         startClose(shared, this, order.job);
         return;
       case "AnswerWaiter":
@@ -255,15 +252,10 @@ export class InstanceJobs<A> implements Jobs {
         startLive(shared);
         return;
       case "Ended":
+        // A refresh fault belongs to the incarnation it failed on. Every close of a value comes
+        // after its end; a failed acquire's close comes before its end, with no refresh to forget.
         shared.lastRefresh = settled;
-        // The ended incarnation's links stop cascading; its dependencies' closes still wait for
-        // its close.
-        if (shared.unended !== undefined) {
-          shared.unended.lifetime.ended = true;
-          unlinkEnded(shared.unended.lifetime);
-          shared.trace.incarnationEnded(shared.unended.lifetime.number, order.reason);
-          shared.unended = undefined;
-        }
+        endCurrent(shared, order.reason);
         return;
       case "Cascade":
         for (const link of Array.from(shared.dependents ?? [])) {
@@ -278,8 +270,8 @@ export class InstanceJobs<A> implements Jobs {
       case "Interrupt":
         interruptCall(shared, order.job);
         return;
-      case "AnswerCaller":
-        shared.scheduler.post("Answer", () => deliverCall(shared, order.to, order.answer));
+      case "AnswerCallers":
+        shared.scheduler.post("Answer", () => deliverCalls(shared, order.to, order.answer));
         return;
       case "Released":
         release(shared, order.job);
@@ -291,3 +283,24 @@ export class InstanceJobs<A> implements Jobs {
     commits.add(this.#commit);
   }
 }
+
+// The callers whose resume is gone that the settle of `job` would reach: those of the operation it
+// runs, and those of every queued operation the settle may start. A refresh's callers own nothing,
+// so they leave it with no step. A stale settle starts nothing, so it reaches none.
+const leftCallers = <A>(shared: InstanceState<A>, job: number): ReadonlyArray<number> => {
+  const { phase } = shared.cell;
+  if ((phase._tag !== "Running" && phase._tag !== "Acquiring") || phase.job !== job) {
+    return [];
+  }
+  // Only leaveCall removes a live caller before the cell hears about it. Once every
+  // posted Abort has run, settling needs no walk of the inbox.
+  if (shared.pendingAborts === 0) {
+    return [];
+  }
+  const calls = phase._tag === "Running" ? [phase.call, ...phase.inbox] : phase.inbox;
+  return calls.flatMap((call) =>
+    call.kind === "operation"
+      ? idsOf(call.callers).filter((caller) => shared.calling?.has(caller) !== true)
+      : []
+  );
+};

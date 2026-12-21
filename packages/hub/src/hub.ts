@@ -12,7 +12,9 @@
 // The state is built from the frames alone: what a connection's frames say, in order, and when it
 // closed. An observer the hub is made with sees exactly that, every frame received and sent as
 // its text and every close, each with the connection's number and the time, so a recorder can
-// write a session to a file and a reader can later build the same state from it.
+// write a session to a file and a reader can later build the same state from it. Both change the
+// state through the one `apply`: a live connection observes each frame and close and applies it
+// right after, with nothing between, and a replay applies the lines a recorder wrote, in order.
 import { type Encoded, Protocol } from "@frondruntime/devtools";
 import { Clock, Deferred, Duration, Effect, Exit, Schema } from "effect";
 import { Socket } from "effect/socket";
@@ -44,7 +46,7 @@ export class SorusNotDeclared extends Schema.TaggedError<SorusNotDeclared>()("So
   message: Schema.String,
 }) {}
 
-/** The runtime's snapshot has no instance with that ordinal. */
+/** The runtime's snapshot has no instance of that node and key text. */
 export class NodeNotFound extends Schema.TaggedError<NodeNotFound>()("NodeNotFound", {
   message: Schema.String,
 }) {}
@@ -88,16 +90,21 @@ export interface StoredLog {
 /**
  * One thing that happened on a connection, as the hub's observer sees it: a frame received or
  * sent, as its text, whether it decodes or not, or the connection's close. `connection` counts
- * the hub's connections from 1, and `at` is in epoch milliseconds from the Effect `Clock`.
+ * the hub's connections from 1, and `at` is in epoch milliseconds from the Effect `Clock`. A
+ * schema, so a line a recorder wrote decodes back to the value it was written from.
  */
-export type Observed =
-  | {
-      readonly _tag: "Received" | "Sent";
-      readonly connection: number;
-      readonly at: number;
-      readonly frame: string;
-    }
-  | { readonly _tag: "Closed"; readonly connection: number; readonly at: number };
+export const Observed = Schema.Union([
+  Schema.Struct({
+    _tag: Schema.Literals(["Received", "Sent"]),
+    connection: Schema.Int,
+    at: Schema.Number,
+    frame: Schema.String,
+  }),
+  Schema.Struct({ _tag: Schema.Literal("Closed"), connection: Schema.Int, at: Schema.Number }),
+]);
+
+/** One thing that happened on a connection; see the schema. */
+export type Observed = typeof Observed.Type;
 
 /** What a hub is made with. */
 export interface HubOptions {
@@ -146,6 +153,12 @@ export interface Hub {
   ) => Effect.Effect<Acted, RuntimeNotFound | RuntimeDetached | AnswerTimedOut>;
   /** Serves one attachment's socket until it closes. */
   readonly serve: (socket: Socket.Socket) => Effect.Effect<void>;
+  /**
+   * Changes the state by one frame received or one close, as `serve` does right after it observes
+   * it; a frame sent changes nothing. A frame on a connection the hub has not seen opens one with
+   * no socket, so a request on it answers `RuntimeDetached`.
+   */
+  readonly apply: (observed: Observed) => void;
 }
 
 interface Connection {
@@ -155,6 +168,24 @@ interface Connection {
 }
 
 type Answer = Protocol.SnapshotAnswer | Protocol.ActionAnswer | Protocol.SorusAnswer;
+
+// One connection the hub has seen open and not yet close, by its number.
+interface Link {
+  readonly connection: Connection;
+  // The runtime its `Hello` named; none before one.
+  runtime: string | undefined;
+  // Whether a frame was read that ends the connection: a `Hello` of another version.
+  refused: boolean;
+}
+
+// What a connection with no socket, one a replay opens, answers to a send: the send failed.
+const offline = (): Connection => ({
+  send: () =>
+    Effect.fail(
+      new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause: "replayed" }) })
+    ),
+  pending: new Map(),
+});
 
 interface Entry {
   readonly ring: Ring<LogRecord>;
@@ -200,6 +231,7 @@ const actionTimedOut = (runtime: string, timeout: Duration.Duration, afterIndex:
 /** Makes an empty hub. */
 export const makeHub = (options: HubOptions): Hub => {
   const entries = new Map<string, Entry>();
+  const links = new Map<number, Link>();
   let requests = 0;
   let connections = 0;
 
@@ -298,6 +330,104 @@ export const makeHub = (options: HubOptions): Hub => {
       );
     });
 
+  const receive = (link: Link, frame: string): void => {
+    // A frame that does not decode is ignored, as the attachment ignores one of the hub's.
+    const message = Protocol.decodeAttachFrame(frame);
+    if (message === undefined) {
+      return;
+    }
+    if (message._tag === "Hello") {
+      if (message.version !== Protocol.version) {
+        link.refused = true;
+      } else if (link.runtime === undefined) {
+        const runtime = idFor(message.name);
+        link.runtime = runtime;
+        const entry = entries.get(runtime);
+        if (entry === undefined) {
+          entries.set(runtime, {
+            ring: makeRing(options.ringSize),
+            indexed: 0,
+            connection: link.connection,
+            runtimeId: message.runtimeId,
+            values: message.values,
+            actions: message.actions,
+          });
+        } else {
+          entry.connection = link.connection;
+          entry.runtimeId = message.runtimeId;
+          entry.values = message.values;
+          entry.actions = message.actions;
+        }
+      }
+      return;
+    }
+    // Nothing but a `Hello` counts before the runtime is named.
+    const entry = link.runtime === undefined ? undefined : entries.get(link.runtime);
+    if (entry === undefined) {
+      return;
+    }
+    if (
+      message._tag === "SnapshotAnswer" ||
+      message._tag === "ActionAnswer" ||
+      message._tag === "SorusAnswer"
+    ) {
+      const answer = link.connection.pending.get(message.requestId);
+      if (answer !== undefined) {
+        Deferred.doneUnsafe(answer, Exit.succeed(message));
+      }
+      return;
+    }
+    entry.indexed += 1;
+    const index = entry.indexed;
+    entry.ring.push(
+      message._tag === "Event"
+        ? { index, kind: "event", event: message.event }
+        : message._tag === "Reported"
+          ? { index, kind: "report", report: message.report }
+          : { index, kind: "log", log: message.log }
+    );
+    entry.ring.lose(message.dropped);
+  };
+
+  const apply = (observed: Observed): void => {
+    switch (observed._tag) {
+      case "Received": {
+        let link = links.get(observed.connection);
+        if (link === undefined) {
+          link = { connection: offline(), runtime: undefined, refused: false };
+          links.set(observed.connection, link);
+        }
+        // A live connection reads nothing after the frame that refused it.
+        if (!link.refused) {
+          receive(link, observed.frame);
+        }
+        return;
+      }
+      case "Sent":
+        return;
+      case "Closed": {
+        const link = links.get(observed.connection);
+        links.delete(observed.connection);
+        const runtime = link?.runtime;
+        const entry = runtime === undefined ? undefined : entries.get(runtime);
+        if (link === undefined || runtime === undefined || entry === undefined) {
+          return;
+        }
+        entry.connection = undefined;
+        for (const answer of link.connection.pending.values()) {
+          Deferred.doneUnsafe(answer, Exit.fail(detached(runtime)));
+        }
+      }
+    }
+  };
+
+  // The only way a live connection changes the state: what is observed is applied at once, with
+  // no wait between, so the observer sees each change in the order it is made.
+  const step = (observed: Observed): void => {
+    observe(observed);
+    apply(observed);
+  };
+
   const serve = (socket: Socket.Socket): Effect.Effect<void> =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -305,99 +435,31 @@ export const makeHub = (options: HubOptions): Hub => {
         const writer = yield* socket.writer;
         connections += 1;
         const number = connections;
-        const connection: Connection = {
-          send: (message) =>
-            Effect.gen(function* () {
-              const frame = Protocol.encodeFrame(message);
-              const at = yield* Clock.currentTimeMillis;
-              observe({ _tag: "Sent", connection: number, at, frame });
-              yield* writer.write(frame);
-            }),
-          pending: new Map(),
+        const link: Link = {
+          connection: {
+            send: (message) =>
+              Effect.gen(function* () {
+                const frame = Protocol.encodeFrame(message);
+                const at = yield* Clock.currentTimeMillis;
+                observe({ _tag: "Sent", connection: number, at, frame });
+                yield* writer.write(frame);
+              }),
+            pending: new Map(),
+          },
+          runtime: undefined,
+          refused: false,
         };
-        let runtime: string | undefined;
-        // Whether a frame was read that ends the connection: a `Hello` of another version.
-        let refused = false;
+        links.set(number, link);
         yield* Effect.addFinalizer(() =>
-          Effect.gen(function* () {
-            observe({ _tag: "Closed", connection: number, at: yield* Clock.currentTimeMillis });
-            const entry = runtime === undefined ? undefined : entries.get(runtime);
-            if (runtime === undefined || entry === undefined) {
-              return;
-            }
-            entry.connection = undefined;
-            for (const answer of connection.pending.values()) {
-              yield* Deferred.fail(answer, detached(runtime));
-            }
-          })
+          Effect.map(Clock.currentTimeMillis, (at) =>
+            step({ _tag: "Closed", connection: number, at })
+          )
         );
-        const receive = (frame: string): void => {
-          // A frame that does not decode is ignored, as the attachment ignores one of the hub's.
-          const message = Protocol.decodeAttachFrame(frame);
-          if (message === undefined) {
-            return;
-          }
-          if (message._tag === "Hello") {
-            if (message.version !== Protocol.version) {
-              refused = true;
-            } else if (runtime === undefined) {
-              runtime = idFor(message.name);
-              const entry = entries.get(runtime);
-              if (entry === undefined) {
-                entries.set(runtime, {
-                  ring: makeRing(options.ringSize),
-                  indexed: 0,
-                  connection,
-                  runtimeId: message.runtimeId,
-                  values: message.values,
-                  actions: message.actions,
-                });
-              } else {
-                entry.connection = connection;
-                entry.runtimeId = message.runtimeId;
-                entry.values = message.values;
-                entry.actions = message.actions;
-              }
-            }
-            return;
-          }
-          // Nothing but a `Hello` counts before the runtime is named.
-          const entry = runtime === undefined ? undefined : entries.get(runtime);
-          if (entry === undefined) {
-            return;
-          }
-          if (
-            message._tag === "SnapshotAnswer" ||
-            message._tag === "ActionAnswer" ||
-            message._tag === "SorusAnswer"
-          ) {
-            const answer = connection.pending.get(message.requestId);
-            if (answer !== undefined) {
-              Deferred.doneUnsafe(answer, Exit.succeed(message));
-            }
-            return;
-          }
-          entry.indexed += 1;
-          const index = entry.indexed;
-          entry.ring.push(
-            message._tag === "Event"
-              ? { index, kind: "event", event: message.event }
-              : message._tag === "Reported"
-                ? { index, kind: "report", report: message.report }
-                : { index, kind: "log", log: message.log }
-          );
-          entry.ring.lose(message.dropped);
-        };
-        while (!refused) {
+        while (!link.refused) {
           for (const frame of yield* pull) {
-            observe({
-              _tag: "Received",
-              connection: number,
-              at: yield* Clock.currentTimeMillis,
-              frame,
-            });
-            receive(frame);
-            if (refused) {
+            const at = yield* Clock.currentTimeMillis;
+            step({ _tag: "Received", connection: number, at, frame });
+            if (link.refused) {
               break;
             }
           }
@@ -436,5 +498,6 @@ export const makeHub = (options: HubOptions): Hub => {
     act,
     sorus,
     serve,
+    apply,
   };
 };
