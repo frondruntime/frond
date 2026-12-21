@@ -37,7 +37,9 @@ class OfflineDirectory extends Frond.Node(
   {
     acquire: Frond.Acquire(
       function* (context) {
-        return yield* Effect.succeed({ $rooms: Box.make(context.realm, ["general"]) });
+        return yield* Effect.succeed({
+          $rooms: Box.make<ReadonlyArray<string>>(context.realm, ["general"]),
+        });
       },
       { timeout: "unbounded" }
     ),

@@ -347,6 +347,22 @@ describe("a replaced node", () => {
     }
   ) {}
 
+  class Member2 extends Frond.Node(
+    {
+      name: "Member2",
+      key: Frond.Key.structure<{ readonly room: string }>(),
+      result: Frond.Result.type<string>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed("fake");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
   const refused = (fake: string) =>
     new TypeError(
       `frond: Client was replaced by ${fake}; a fake has no dependencies, so transport cannot be read`
@@ -447,6 +463,37 @@ describe("a replaced node", () => {
     expect(failure).toBeInstanceOf(NodeConstructionFailed);
     const { cause } = failure as NodeConstructionFailed;
     expect((cause as Error).message).toBe(refused("a ready fake").message);
+  });
+
+  test("a keyed original declares its refused names from the instance's key", async () => {
+    class Member extends Frond.Node(
+      {
+        name: "Member",
+        key: Frond.Key.structure<{ readonly room: string }>(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies((key: { readonly room: string }) =>
+          key.room === "lobby" ? { transport: Frond.Dependency.on(Transport) } : {}
+        ),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("member");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    for (const [replacement, fake] of [
+      [Testing.replace(Member, Member2), "Member2"],
+      [Testing.ready(Member, () => "ready"), "a ready fake"],
+    ] as const) {
+      await using runtime = await run(Testing.start({ replace: [replacement] }));
+      const member = await run(runtime.handle(Member, { room: "lobby" }).read);
+      expect(() => (member.dependencies as { readonly transport: unknown }).transport).toThrow(
+        `frond: Member was replaced by ${fake}; a fake has no dependencies, so transport cannot be read`
+      );
+    }
   });
 
   test("a fake that declares dependencies is refused", () => {
