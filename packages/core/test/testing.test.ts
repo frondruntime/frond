@@ -375,8 +375,10 @@ describe("a replaced node", () => {
     );
     const client = await run(runtime.handle(Client).read);
     expect(() => client.dependencies.transport).toThrow(refused("FakeClient"));
-    // Printing the instance reads nothing through the record.
+    // Printing or matching the instance reads nothing through the record.
     expect(() => Bun.inspect(client)).not.toThrow();
+    expect(client).toEqual(client);
+    expect(client).toMatchObject({ result: "offline" });
   });
 
   test("a dependent reading through a replaced node's view dies with that error", async () => {
@@ -492,6 +494,7 @@ describe("a replaced node", () => {
         expect(() => list(views), name).toThrow(`${because} they cannot be listed`);
       }
       expect(() => ({ ...views })["transport"]?.result).toThrow(because);
+      expect(() => expect(views).toEqual({})).toThrow(because);
       expect(() => JSON.stringify(views)).toThrow(`${because} toJSON cannot be read`);
       expect(() => JSON.stringify(client)).toThrow(because);
       // A proxy cannot be cloned, so this one fails with the platform's own error.

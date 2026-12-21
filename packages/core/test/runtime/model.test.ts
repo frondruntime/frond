@@ -30,7 +30,7 @@
 // its path, before any body runs, or answered `Stopped` once stop reached it. The run checks that
 // no scope a dependent read closes before the dependent's own, and that no dependent is ever
 // committed `Ready` over a dependency incarnation other than the one it read, until `stop` begins. In a third of the seeds
-// some classes are replaced by a fake of the same shape, as a test replaces them: every check above
+// some classes are replaced by a fake without dependencies, as a test replaces them: every check above
 // holds through the fake, and the run checks that a replaced class only ever runs its fake's
 // bodies, and an unreplaced class only its own. Every acquire and live run subscribes to one
 // channel, which the host and the operation bodies publish an increasing count on: the run checks
@@ -1044,7 +1044,7 @@ const runModel = async (seed: number): Promise<void> => {
   const instanceOf = (index: number, key: Shard): number => index * shardCount + key.shard;
   // Whether each class is replaced by its fake.
   const replaced: Array<boolean> = [];
-  // A class, or the fake that replaces it: the same declaration, as a class of its own.
+  // A class, or the fake that replaces it: the same shape without dependencies, as a class of its own.
   const nodeOf = (index: number, fake = false) =>
     class extends Frond.Node(
       {

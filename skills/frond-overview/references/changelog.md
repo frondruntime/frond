@@ -12,7 +12,7 @@ pages it links show the current API, with no migration guide.
 
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
   node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
-  makes an entry from the main entry, and `Testing.replace` is the same function.
+  on the main entry makes one item of that list; it is the same function as `Testing.replace`.
   A fake takes no dependencies and stands in for everything under the original.
   [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
 - **Breaking.** On a replaced node whose original declares dependencies, `dependencies` now throws a
