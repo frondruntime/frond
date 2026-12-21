@@ -4,8 +4,8 @@
   "public_key": "pk_YnJUgMU7CjMfMiBrsBcgZ",
   "projectTitle": "Frond",
   "description": "A runtime of nodes for TypeScript apps, built on Effect and Sorus: nodes load, hold, refresh and change state, with operations, workflows, live data and React hooks.",
-  "folders": ["docs/public", "skills", "packages", "examples"],
-  "excludeFolders": ["skills/**/references", "test", "src"],
+  "folders": ["skills", "packages", "examples"],
+  "excludeFolders": ["test", "src"],
   "excludeFiles": ["CHANGELOG.md", "changelog.md", "AGENTS.md", "CLAUDE.md", "LICENSE.md"],
   "rules": [
     "Start one runtime per host with Frond.Runtime.start({ realm, closeTimeout }), passing the host's Sorus realm.",
