@@ -294,9 +294,9 @@ own, and lands its writes one by one with nothing to take them back.
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
-- `replace` refuses, at the type check, an original that declares
-  dependencies, since its handle types a view for each: replace the nodes it
-  depends on that declare none, or provide the service its body reads.
+- One fake stands in for everything under the original: none of the nodes it
+  depends on is made. Reading another node's dependencies from outside is an
+  antipattern, and on a replaced node it throws a `TypeError`.
 - `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
   or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
   values, the same function as `Testing.replace`.

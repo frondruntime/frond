@@ -35,42 +35,49 @@ test("a ready Room keeps its join operation", async () => {
 });
 ```
 
-`Testing.replace` runs a fake class in `Session`'s place, so the name store is never read. The event for the acquire carries the original name.
+`Testing.replace` runs a fake class in a node's place, and one fake stands in for the whole subgraph under it. `Directory` declares `Transport`, which declares `Session` ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)). With `Directory` replaced, neither is made and their setup is not needed. The events carry the original name.
 
 ```ts
 import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
+import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
-import { Session } from "./session";
+import { Directory } from "./dependencies";
 
-class SignedIn extends Frond.Node(
+class OfflineDirectory extends Frond.Node(
   {
-    name: "SignedIn",
+    name: "OfflineDirectory",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ token: Frond.Sensitive<string> }>(),
+    result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
   },
   {
     acquire: Frond.Acquire(
-      function* () {
-        return yield* Effect.succeed({ token: Frond.Sensitive.seal("token-test") });
+      function* (context) {
+        return yield* Effect.succeed({ $rooms: Box.make(context.realm, ["general"]) });
       },
       { timeout: "unbounded" }
     ),
   }
 ) {}
 
-test("a replacement runs under the original's name", async () => {
+// No name store and no socket is provided: nothing under `Directory` is made.
+test("one fake stands in for Directory and everything under it", async () => {
   await using runtime = await Effect.runPromise(
-    Testing.start({ replace: [Testing.replace(Session, SignedIn)] })
-  );
-  const ended = Effect.runPromise(
-    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Session")
+    Testing.start({ replace: [Testing.replace(Directory, OfflineDirectory)] })
   );
 
-  const { result } = await Effect.runPromise(runtime.handle(Session).read);
-  expect(Frond.Sensitive.unseal(result.token)).toBe("token-test");
-  expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
+  const directory = await Effect.runPromise(runtime.handle(Directory).read);
+  expect(Realm.untracked(runtime.realm, (read) => read(directory.result.$rooms))).toEqual([
+    "general",
+  ]);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(
+    runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
+  ).toEqual(["Directory"]);
+  expect(() => directory.dependencies.transport).toThrow(
+    "Directory was replaced by OfflineDirectory"
+  );
 });
 ```
 
@@ -79,8 +86,9 @@ test("a replacement runs under the original's name", async () => {
 - Hold the runtime with `await using`, so `stop` runs even when an assertion throws. `stop` dies with an `AggregateError` when the scheduler reported defects.
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
-- An original that declares dependencies takes no `Testing.replace` fake, and the type check says so: a fake takes none, and the original's handle types `dependencies` as holding a view for each. Replace the nodes it depends on that declare none, or provide the service its body reads. `Testing.ready` still takes it, and its instance holds no view either: a test that reads `dependencies` through that handle finds nothing.
-- A fake typed as a union fits only when every member does, and so does a union of originals. A function that wraps `Testing.replace` states the same constraint: `fake: Fake & Frond.ReplacementFits<Original, Fake>`, with both types extending `Frond.Replaceable`.
+- A fake takes no dependencies, whatever the original declares: the runtime makes none of the nodes under it, so their acquires and live bodies never run. A `Testing.ready` fake is the same.
+- Reading another node's dependencies from outside, through `handle.read`'s instance or a view's `node`, is an antipattern. On a replaced node it throws a `TypeError` naming the original, the fake, and the name read: `frond: Directory was replaced by OfflineDirectory; a fake has no dependencies, so transport cannot be read`. A kept operation of a `ready` fake that reads `context.dependencies` dies with the same error.
+- A fake typed as a union fits only when every member does, and so does a union of originals.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that starts the runtime, and move time with `TestClock.adjust`: work waiting on that clock holds `Testing.settle` until time moves.
 - `Frond.Runtime.start` takes `replace` too, for a demo or offline mode. App code makes each `Replacement` with `Frond.Runtime.replace`, the same function as `Testing.replace`, so it imports nothing from `@frondruntime/core/testing` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)).
 - Pass a `TestRuntime` to `FrondProvider` ([React](https://frondruntime.dev/docs/react/react)) to render against it. The test still disposes the runtime, after unmounting the tree.

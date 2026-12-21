@@ -65,7 +65,6 @@ export type {
   RefreshState,
 } from "./refresh";
 export { Refresh } from "./refresh";
-export type { Defined as Replaceable, Fits as ReplacementFits } from "./replacement";
 export type { ResultType } from "./result";
 export type { ReadError } from "./runtime/answer";
 export type { Inspected, Inspection } from "./runtime/inspection";

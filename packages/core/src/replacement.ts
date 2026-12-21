@@ -1,8 +1,11 @@
 // A replacement runs a fake class's bodies for an original class, for a test or for an app's demo
 // or offline mode. The original stays the instance's identity: its handle, its dependents and its
 // `DependencyFailed` name the original, and the fake keeps the original's name and key text. A fake
-// declares no dependencies of its own, so the type check refuses it for an original whose instance
-// exposes some: a read of them through the original's handle would find nothing there.
+// declares no dependencies of its own and stands in for everything under the original, none of
+// which the runtime makes. The original's type still promises its views, so reading one throws an
+// error that names the replacement.
+
+import type { ErasedViews } from "./dependency";
 import { type Definition, definitionKey, type NodeClass } from "./node";
 import type { NodeBase } from "./nodeBase";
 import type { Operation, Shaped } from "./operation";
@@ -34,7 +37,6 @@ type OperationShapes<Ops> = {
 };
 
 type InstanceOf<Node> = Node extends new () => infer I ? I : never;
-type DependenciesOf<Node> = InstanceOf<Node> extends { readonly dependencies: infer D } ? D : never;
 
 // The members a node class declares beyond its base's, which a fake's class must declare too.
 type Members<I> = Omit<I, keyof NodeBase>;
@@ -74,9 +76,7 @@ type Misfits<Original, Fake> =
                       Handle<A, E, Ops, P, R, V>,
                     ]
                   ? [InstanceOf<Fake>] extends [Members<InstanceOf<Original>>]
-                    ? [DependenciesOf<Fake>] extends [DependenciesOf<Original>]
-                      ? never
-                      : Misfit<"it takes no dependencies and the original's class exposes some">
+                    ? never
                     : Misfit<"its class lacks a member the original's declares">
                   : Misfit<"its handle does not serve where the original's does">
       : Misfit<"it is not a node class">
@@ -87,13 +87,43 @@ type Misfits<Original, Fake> =
  * inputs and outputs, a refresh exactly when the original has one, and a handle that serves
  * wherever the original's does, so its failures are the same or narrower and it can be marked
  * stale wherever the original can. Its class declares every member the original's declares, since
- * a handle of the original answers the fake's instance. That instance's `dependencies` must hold
- * what the original's type says they do, and a fake takes none, so an original that declares
- * dependencies takes no fake. A union fits only when every member does.
+ * a handle of the original answers the fake's instance. The original may declare dependencies. A
+ * union fits only when every member does.
  */
 export type Fits<Original, Fake> = [Misfits<Original, Fake>] extends [never]
   ? unknown
   : Misfits<Original, Fake>;
+
+/**
+ * What a replaced node's definition adds for an original that declares dependencies: the record its
+ * instance holds in their place. Each declared name is a getter that throws, and none is enumerable,
+ * so what prints, compares or encodes the instance reads none of them.
+ */
+export const refusingDependencies = (
+  original: Definition<unknown, unknown>,
+  fake: string
+): Pick<Definition<unknown, unknown>, "withoutDependencies"> => {
+  const declare = original.dependencies;
+  if (declare === undefined) {
+    return {};
+  }
+  const refuse = (name: string): PropertyDescriptor => ({
+    get: () => {
+      throw new TypeError(
+        `frond: ${original.name} was replaced by ${fake}; a fake has no dependencies, so ${name} cannot be read`
+      );
+    },
+  });
+  return {
+    withoutDependencies: (key) =>
+      Object.freeze(
+        Object.defineProperties(
+          {},
+          Object.fromEntries(Object.keys(declare(key)).map((name) => [name, refuse(name)]))
+        )
+      ) as ErasedViews,
+  };
+};
 
 /**
  * The definition a replaced class runs: the fake's bodies under the original's name and key text,
@@ -106,6 +136,7 @@ export const replacing = (node: Defined, fake: Defined): Definition<unknown, unk
     name: original.name,
     key: original.key,
     constructs: fake as unknown as new () => object,
+    ...refusingDependencies(original, fake[definitionKey].name),
   };
 };
 

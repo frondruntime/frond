@@ -4,6 +4,7 @@ import { Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyFailed } from "../src/dependency";
 import { Frond } from "../src/index";
+import { NodeConstructionFailed } from "../src/nodeBase";
 import { Testing } from "../src/testing";
 import { readyResult } from "./readyResult";
 import { turns } from "./runtime/runtimeTestFixtures";
@@ -261,6 +262,191 @@ describe("a replaced node", () => {
       _tag: "Failed",
       failure: new DependencyFailed({ dependency: "Quote", failure: "offline" }),
     });
+  });
+
+  /** How often each body under `Client` ran; a fake of `Client` leaves them all at zero. */
+  const ran = { env: 0, transport: 0, live: 0 };
+
+  class Env extends Frond.Node(
+    { name: "Env", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          ran.env += 1;
+          return yield* Effect.succeed("wss://example.test");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  class Transport extends Frond.Node(
+    {
+      name: "Transport",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+      dependencies: Frond.Dependencies(() => ({ env: Frond.Dependency.on(Env) })),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          ran.transport += 1;
+          return yield* Effect.succeed(ctx.dependencies.env.result);
+        },
+        { timeout: "unbounded" }
+      ),
+      live: Frond.Live(function* () {
+        ran.live += 1;
+        yield* Effect.void;
+      }),
+    }
+  ) {}
+
+  class Client extends Frond.Node(
+    {
+      name: "Client",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+      dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(ctx.dependencies.transport.result);
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        url: Frond.Operation(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.dependencies.transport.result);
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+    }
+  ) {}
+
+  class FakeClient extends Frond.Node(
+    { name: "FakeClient", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed("offline");
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        url: Frond.Operation(
+          function* () {
+            return yield* Effect.succeed("offline");
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+    }
+  ) {}
+
+  const refused = (fake: string) =>
+    new TypeError(
+      `frond: Client was replaced by ${fake}; a fake has no dependencies, so transport cannot be read`
+    );
+
+  test("one fake stands in for the whole subgraph under it", async () => {
+    Object.assign(ran, { env: 0, transport: 0, live: 0 });
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    const client = runtime.handle(Client);
+    expect((await run(client.read)).result).toBe("offline");
+    expect(await run(client.operations.url())).toBe("offline");
+    await run(Testing.settle(runtime));
+    expect(ran).toEqual({ env: 0, transport: 0, live: 0 });
+    expect(
+      runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
+    ).toEqual(["Client"]);
+    expect(runtime.inspect().map((entry) => entry.node)).toEqual(["Client"]);
+  });
+
+  test("reading a replaced node's dependency names the replacement", async () => {
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    const client = await run(runtime.handle(Client).read);
+    expect(() => client.dependencies.transport).toThrow(refused("FakeClient"));
+    // Only a read of a name throws, so whatever prints or compares the instance still works.
+    expect(Object.keys(client.dependencies)).toEqual([]);
+    expect(() => Bun.inspect(client)).not.toThrow();
+    expect(client).toEqual(client);
+  });
+
+  test("a dependent reading through a replaced node's view dies with that error", async () => {
+    class Screen extends Frond.Node(
+      {
+        name: "Screen",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ client: Frond.Dependency.on(Client) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            const { node } = ctx.dependencies.client;
+            return yield* Effect.succeed(node.dependencies.transport.result);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    expect(await run(Effect.flip(runtime.handle(Screen).read))).toEqual({
+      _tag: "Defect",
+      defect: refused("FakeClient"),
+    });
+  });
+
+  test("a ready fake refuses the same read, from its instance and from a kept operation", async () => {
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.ready(Client, () => "ready")] })
+    );
+    const client = runtime.handle(Client);
+    const instance = await run(client.read);
+    expect(() => instance.dependencies.transport).toThrow(refused("a ready fake"));
+    expect(await run(Effect.flip(client.operations.url()))).toEqual({
+      _tag: "Defect",
+      defect: refused("a ready fake"),
+    });
+  });
+
+  test("a ready fake of a class whose body reads a dependency fails to construct", async () => {
+    class Eager extends Frond.Node(
+      {
+        name: "Client",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("eager");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {
+      readonly url = this.dependencies.transport.result;
+    }
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.ready(Eager, () => "ready")] })
+    );
+    const error = await run(Effect.flip(runtime.handle(Eager).read));
+    const failure = error._tag === "Failed" ? error.failure : undefined;
+    expect(failure).toBeInstanceOf(NodeConstructionFailed);
+    const { cause } = failure as NodeConstructionFailed;
+    expect((cause as Error).message).toBe(refused("a ready fake").message);
   });
 
   test("a fake that declares dependencies is refused", () => {
@@ -1024,22 +1210,10 @@ export const fits = () => {
   const oneOriginal = (original: typeof Quote | typeof TextQuote) =>
     // @ts-expect-error the fake fits every member of a union of originals
     Testing.replace(original, SureQuote);
-  // @ts-expect-error a fake takes no dependencies, so it cannot serve a class that exposes some
-  const dependencies = Testing.replace(Desk, TextQuote);
-  const wrapped = <O extends Frond.Replaceable, F extends Frond.Replaceable>(
-    original: O,
-    fake: F & Frond.ReplacementFits<O, F>
-  ) => Frond.Runtime.replace<O, F>(original, fake);
-  // @ts-expect-error a wrapper states the same constraint, so it refuses what replace refuses
-  const refused = wrapped(Quote, TextQuote);
-
   return [
-    wrapped(Quote, SureQuote),
-    refused,
     everyMember(SureQuote),
     oneMember(SureQuote),
     oneOriginal(Quote),
-    dependencies,
     members,
     fullMembers,
     narrower,

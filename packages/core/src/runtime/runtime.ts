@@ -601,6 +601,7 @@ export const makeRuntime = ({
           closeTimeout: ownCloseLimit,
           operations,
           dependencies,
+          withoutDependencies,
           refresh,
           live,
           name,
@@ -641,6 +642,9 @@ export const makeRuntime = ({
             ...(dependencies === undefined
               ? {}
               : { dependencies: () => resolveDependencies(named) }),
+            ...(withoutDependencies === undefined
+              ? {}
+              : { withoutDependencies: () => withoutDependencies(named.key) }),
           },
           context
         );

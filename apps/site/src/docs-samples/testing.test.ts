@@ -4,7 +4,7 @@ import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
-import { Session } from "./session";
+import { Directory } from "./dependencies";
 import { Room } from "./start";
 
 // #region ready
@@ -28,32 +28,38 @@ test("a ready Room keeps its join operation", async () => {
 // #endregion
 
 // #region replace
-class SignedIn extends Frond.Node(
+class OfflineDirectory extends Frond.Node(
   {
-    name: "SignedIn",
+    name: "OfflineDirectory",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ token: Frond.Sensitive<string> }>(),
+    result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
   },
   {
     acquire: Frond.Acquire(
-      function* () {
-        return yield* Effect.succeed({ token: Frond.Sensitive.seal("token-test") });
+      function* (context) {
+        return yield* Effect.succeed({ $rooms: Box.make(context.realm, ["general"]) });
       },
       { timeout: "unbounded" }
     ),
   }
 ) {}
 
-test("a replacement runs under the original's name", async () => {
+// No name store and no socket is provided: nothing under `Directory` is made.
+test("one fake stands in for Directory and everything under it", async () => {
   await using runtime = await Effect.runPromise(
-    Testing.start({ replace: [Testing.replace(Session, SignedIn)] })
-  );
-  const ended = Effect.runPromise(
-    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Session")
+    Testing.start({ replace: [Testing.replace(Directory, OfflineDirectory)] })
   );
 
-  const { result } = await Effect.runPromise(runtime.handle(Session).read);
-  expect(Frond.Sensitive.unseal(result.token)).toBe("token-test");
-  expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
+  const directory = await Effect.runPromise(runtime.handle(Directory).read);
+  expect(Realm.untracked(runtime.realm, (read) => read(directory.result.$rooms))).toEqual([
+    "general",
+  ]);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(
+    runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
+  ).toEqual(["Directory"]);
+  expect(() => directory.dependencies.transport).toThrow(
+    "Directory was replaced by OfflineDirectory"
+  );
 });
 // #endregion

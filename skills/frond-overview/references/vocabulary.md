@@ -110,7 +110,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | --- | --- | --- |
 | test runtime, `Testing.start`, `TestRuntime`, `TestingOptions` | A runtime for one test that collects its events and reports. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | fake | A node class that stands in for an original. `Testing.replace` runs one of the original's shape, and `Testing.ready` makes one ready with a value. | [Testing](https://frondruntime.dev/docs/tools/testing) |
-| `Testing.replace`, `Testing.ready`, `Replacement`, `ReadyContext` | Declare a fake, and the context a ready fake's `make` receives. `Frond.Runtime.replace` is `Testing.replace` from the main entry; `Frond.Replaceable` and `Frond.ReplacementFits` name its constraint. | [Testing](https://frondruntime.dev/docs/tools/testing) |
+| `Testing.replace`, `Testing.ready`, `Replacement`, `ReadyContext` | Declare a fake, and the context a ready fake's `make` receives. `Frond.Runtime.replace` is `Testing.replace` from the main entry. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `Testing.settle` | Answers when no job waits and every acquire, call, close, and workflow run has ended. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `runtime.collected`, `runtime.reported`, `runtime.awaitEvent` | The events and reports a test runtime collected, and a wait for one event. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 

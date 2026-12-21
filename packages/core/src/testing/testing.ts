@@ -24,6 +24,7 @@ import { Effect, Scheduler as EffectScheduler } from "effect";
 import type { RuntimeEvent } from "../event";
 import { makeScheduler, type Scheduler } from "../kernel/scheduler";
 import { type Definition, definitionKey, type NodeClass } from "../node";
+import { refusingDependencies } from "../replacement";
 import type { Report, Reporter } from "../report";
 import {
   makeRuntime,
@@ -118,8 +119,8 @@ export interface ReadyContext<K, P> {
  * dependencies and runs no live body; it keeps the original's operations, run against the value
  * it made, and its refresh, when the original has one, changes nothing. A `make` that throws is a
  * defect of the acquire. It
- * constructs the original's class, whose `this.dependencies` holds no view: a class whose body
- * reads one fails with `NodeConstructionFailed`, and takes no `ready` fake.
+ * constructs the original's class, whose `this.dependencies` holds no view: reading one throws, so
+ * a class whose body reads one fails with `NodeConstructionFailed`, and takes no `ready` fake.
  */
 export const ready = <A, E, Ops, K, P, R>(
   node: NodeClass<A, E, Ops, K, P, R>,
@@ -133,6 +134,7 @@ export const ready = <A, E, Ops, K, P, R>(
     acquire: (ctx) => Effect.sync(() => make(ctx as unknown as ReadyContext<K, P>)),
     operations: original.operations,
     resultValidity: original.resultValidity,
+    ...refusingDependencies(original, "a ready fake"),
     ...(original.params === undefined ? {} : { params: original.params }),
     ...(original.refresh === undefined ? {} : { refresh: { body: () => Effect.void } }),
   };

@@ -38,8 +38,9 @@ on the node classes the app offered at attach, and which records the owner's ses
 `Testing.start`, `Testing.replace` and `Testing.ready` from `@frondruntime/core/testing`
 (`packages/core/src/testing.ts`, `packages/core/src/testing/`), whose replacements
 `Frond.Runtime.start` takes too, and `Frond.Runtime.replace`, the same function as
-`Testing.replace` (`packages/core/src/replacement.ts`), which takes no fake, at the type check,
-for a class that declares dependencies.
+`Testing.replace` (`packages/core/src/replacement.ts`). A
+fake declares no dependencies, so the runtime makes none of the original's, and reading one from
+the replaced instance throws a `TypeError`.
 
 ## One change at a time
 
