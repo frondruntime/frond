@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Box, Realm } from "@frondruntime/sorus-effect";
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Equal, Exit, Fiber, Hash, HashSet } from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyFailed } from "../src/dependency";
 import { Frond } from "../src/index";
@@ -457,6 +457,58 @@ describe("a replaced node", () => {
 
   type Views = Readonly<Record<string, { readonly result: string }>>;
 
+  for (const [form, make] of forms) {
+    test(`${form} can be hashed and put in a HashSet`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const client = await run(runtime.handle(Client).read);
+
+      expect(Hash.hash(client)).toBeNumber();
+      expect(HashSet.has(HashSet.make(client), client)).toBe(true);
+      expect(Hash.hash(client.dependencies)).toBeNumber();
+      expect(Equal.equals(client.dependencies, {})).toBe(false);
+    });
+
+    test(`${form} can be compared across incarnations and written to a box`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const handle = runtime.handle(Client);
+      const first = await run(handle.read);
+      const $client = Box.make(runtime.realm, first, { equals: Equal.equals });
+      await run(handle.evict);
+      const second = await run(handle.read);
+
+      expect(second).not.toBe(first);
+      expect(Equal.equals(first, second)).toBe(false);
+      Realm.update(runtime.realm, (_read, write) => write($client, second));
+      expect(Realm.untracked(runtime.realm, (read) => read($client))).toBe(second);
+    });
+
+    test(`${form} can be copied and serialized as an instance`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const client = await run(runtime.handle(Client).read);
+
+      expect(JSON.parse(JSON.stringify(client))).toMatchObject({ result: client.result });
+      expect(JSON.parse(JSON.stringify({ client }))).toMatchObject({
+        client: { result: client.result },
+      });
+      expect(Reflect.ownKeys(client)).not.toContain("dependencies");
+      expect(Object.keys(client)).not.toContain("dependencies");
+      expect({ ...client }).not.toHaveProperty("dependencies");
+    });
+  }
+
+  test("comparing two different fakes produces an ordinary assertion failure", async () => {
+    await using replaced = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    await using ready = await run(
+      Testing.start({ replace: [Testing.ready(Client, () => "ready")] })
+    );
+    const first = await run(replaced.handle(Client).read);
+    const second = await run(ready.handle(Client).read);
+
+    expect(() => expect(first).toEqual(second)).toThrow("expect(received).toEqual(expected)");
+  });
+
   // Every way to copy or list the record, none of which may answer an empty one.
   const listings: ReadonlyArray<readonly [string, (views: Views) => unknown]> = [
     ["spread", (views) => ({ ...views })],
@@ -496,7 +548,6 @@ describe("a replaced node", () => {
       expect(() => ({ ...views })["transport"]?.result).toThrow(because);
       expect(() => expect(views).toEqual({})).toThrow(because);
       expect(() => JSON.stringify(views)).toThrow(`${because} toJSON cannot be read`);
-      expect(() => JSON.stringify(client)).toThrow(because);
       // A proxy cannot be cloned, so this one fails with the platform's own error.
       expect(() => structuredClone(views)).toThrow(DOMException);
     });

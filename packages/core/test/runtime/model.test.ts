@@ -1582,6 +1582,10 @@ const runModel = async (seed: number): Promise<void> => {
         if (!(node instanceof Frond.NodeBase)) {
           faults.push(`instance ${instance} is Ready with no node class instance`);
         } else {
+          const hasDependenciesField = !replaced[Math.floor(instance / shardCount)];
+          if (Object.prototype.hasOwnProperty.call(node, "dependencies") !== hasDependenciesField) {
+            faults.push(`instance ${instance} lists the wrong dependency fields`);
+          }
           const shown = shownNode.get(instance);
           if (shown !== undefined && shown.result === node.result && shown.node !== node) {
             faults.push(`instance ${instance} constructed its class twice for one result`);

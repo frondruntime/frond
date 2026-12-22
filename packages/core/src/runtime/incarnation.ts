@@ -639,6 +639,7 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
                     params: paramsOf(shared),
                     result,
                     dependencies,
+                    hideDependencies: options.withoutDependencies !== undefined,
                     operations: ownOperations(shared, lifetime.number),
                     realm,
                     scope,
