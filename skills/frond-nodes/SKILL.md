@@ -87,7 +87,7 @@ while writing code.
    - A `Model.Schema` result takes a fetched value through
      `Model.decode` outside `context.update` and `write.restore` inside
      it. `Model.restore` inside the recipe throws, with
-     `sorus/made-in-recipe` when its decode makes boxes.
+     `sorus/made-in-recipe` when its decode makes a box or a collection.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 
