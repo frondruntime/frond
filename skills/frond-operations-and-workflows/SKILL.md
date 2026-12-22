@@ -406,6 +406,7 @@ Open a file under `references/` when its condition holds.
 | [live.md](references/live.md) | Read when a node keeps a poll, a socket, or a feed running while it is ready, or takes input the host publishes. |
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |
+| [recipes.md](references/recipes.md) | Read when paging a list, handling a write that did not answer, recording a protocol violation, confirming across two nodes, or clearing a node when its screen is left. |
 
 ## Another skill applies
 

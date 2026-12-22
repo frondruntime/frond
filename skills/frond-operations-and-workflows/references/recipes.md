@@ -1,0 +1,309 @@
+# Recipes
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/recipes.md.
+
+Sections: Load more by cursor, Pages by number, A write whose outcome is unknown, A protocol violation answered as a value, A confirmation over two nodes, Clear a node when its screen is left.
+
+## Load more by cursor
+
+The first page lands in the acquire, `loadMore` appends the next one, and the refresh of a stale list starts over from the first page. A node runs one call at a time, so a `loadMore` never interleaves with a refresh.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+class Feed extends Frond.Node(
+  {
+    name: "Feed",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $rows: Box<Page["rows"]>; $next: Box<Page["next"]> }>(),
+    resultValidity: { policy: "manual" },
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const first = yield* (yield* History).page(0);
+        return {
+          $rows: Box.make(context.realm, first.rows),
+          $next: Box.make(context.realm, first.next),
+        };
+      },
+      { timeout: "10 seconds" }
+    ),
+    // A stale list starts over from its first page.
+    refresh: Frond.Refresh(
+      function* (context) {
+        const first = yield* (yield* History).page(0);
+        context.update((_read, write) => {
+          write(context.result.$rows, first.rows);
+          write(context.result.$next, first.next);
+        });
+      },
+      { timeout: "10 seconds" }
+    ),
+    operations: {
+      loadMore: Frond.Operation(
+        function* (context) {
+          const cursor = Realm.untracked(context.realm, (read) => read(context.result.$next));
+          if (cursor === undefined) {
+            return;
+          }
+          const page = yield* (yield* History).page(cursor);
+          context.update((read, write) => {
+            write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
+            write(context.result.$next, page.next);
+          });
+        },
+        { admission: "join", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+
+// The read starts the refresh of a stale list, and `loadMore` waits behind it.
+const loadMore = (runtime: Frond.Runtime) => {
+  const feed = runtime.handle(Feed);
+  return Frond.runEffect(Effect.andThen(feed.read, feed.operations.loadMore()));
+};
+```
+
+A caller reads before `loadMore`: the read of a stale list starts its refresh, and `loadMore` waits behind it. With no read and no watcher no refresh starts, and `loadMore` appends to the old pages of a list that stays `Stale`; it does the same after a refresh that failed, until the next `invalidate` ([Validity](validity.md)).
+
+## Pages by number
+
+The page number is a param, so a refresh aimed at it replaces the rows, and a later page asked for while one loads supersedes it ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+
+class Archive extends Frond.Node(
+  {
+    name: "Archive",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $rows: Box<Page["rows"]> }>(),
+    params: Frond.Params(() => ({ page: 0 })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { rows } = yield* (yield* History).page(context.params.page);
+        return { $rows: Box.make(context.realm, rows) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const { rows } = yield* (yield* History).page(context.params.page);
+        context.update((_read, write) => write(context.result.$rows, rows));
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+
+const showPage = (runtime: Frond.Runtime, page: number) =>
+  Frond.runEffect(runtime.handle(Archive).refresh({ page }));
+```
+
+## A write whose outcome is unknown
+
+A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+class Outbox extends Frond.Node(
+  {
+    name: "Outbox",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $sent: Box<Page["rows"]> }>(),
+    resultValidity: { policy: "manual" },
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { rows } = yield* (yield* History).page(0);
+        return { $sent: Box.make(context.realm, rows) };
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const { rows } = yield* (yield* History).page(0);
+        context.update((_read, write) => write(context.result.$sent, rows));
+      },
+      { timeout: "10 seconds" }
+    ),
+    operations: {
+      send: Frond.Operation(
+        function* (context, text: string) {
+          const history = yield* History;
+          // Bounded inside the body: past the operation's own timeout the call fails and marks nothing.
+          return yield* Frond.timeout(history.post(text), "5 seconds").pipe(
+            Effect.as("sent" as const),
+            Effect.catchTag("TimedOut", () =>
+              Effect.as(context.validity.invalidate, "unknown" as const)
+            )
+          );
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+## A protocol violation answered as a value
+
+Frond reports only failures that leave a body. A body that folds an answer outside the protocol into a value records it first, in the app's own tracker.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Context, Effect } from "effect";
+
+// The app's tracker, for what a body answers as a value and Frond therefore never reports.
+const Violation = Context.Reference<(message: string) => Effect.Effect<void>>("app/Violation", {
+  defaultValue: () => (message) => Effect.logError(message),
+});
+
+class Delivery extends Frond.Node(
+  { name: "Delivery", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.succeed("courier");
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      parse: Frond.Operation(
+        function* (_context, status: string) {
+          if (status === "sent" || status === "queued") {
+            return status;
+          }
+          yield* (yield* Violation)("delivery status outside the protocol");
+          return "unknown";
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+## A confirmation over two nodes
+
+Each step is one node's operation, and `recover` puts right the step that landed ([Workflows](workflows.md)). A run of the same input joins one in flight.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+class Seats extends Frond.Node(
+  {
+    name: "Seats",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $held: Box<boolean> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({ $held: Box.make(context.realm, false) });
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      hold: Frond.Operation(
+        function* (context) {
+          yield* Effect.void;
+          context.update((_read, write) => write(context.result.$held, true));
+        },
+        { admission: "join", timeout: "10 seconds" }
+      ),
+      // Safe to run when the hold never landed.
+      release: Frond.Operation(
+        function* (context) {
+          yield* Effect.void;
+          context.update((_read, write) => write(context.result.$held, false));
+        },
+        { admission: "join", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+
+class Wallet extends Frond.Node(
+  {
+    name: "Wallet",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $balance: Box<number> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({ $balance: Box.make(context.realm, 10) });
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      charge: Frond.Operation(
+        function* (context, price: number) {
+          const balance = Realm.untracked(context.realm, (read) => read(context.result.$balance));
+          if (price > balance) {
+            return yield* Effect.fail("insufficient funds" as const);
+          }
+          context.update((_read, write) => write(context.result.$balance, balance - price));
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+
+const Book = Frond.Workflow.define({
+  name: "Book",
+  program: (runtime, price: number) =>
+    Effect.gen(function* () {
+      yield* runtime.handle(Seats).operations.hold();
+      yield* runtime.handle(Wallet).operations.charge(price);
+    }),
+  recover: (_cause, runtime) => runtime.handle(Seats).operations.release(),
+});
+```
+
+## Clear a node when its screen is left
+
+An effect cleanup evicts the node, and the next mount reads it again. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads. Under React's `StrictMode` the cleanup also runs once after the first mount, so development loads the node twice.
+
+```tsx
+import { Frond } from "@frondruntime/core";
+import { useHandle, useNode } from "@frondruntime/react";
+import { useValue } from "@frondruntime/sorus-react";
+import { useEffect } from "react";
+import { Feed } from "./recipes";
+
+const FeedScreen = () => {
+  const handle = useHandle(Feed);
+  // Leaving the screen ends the node, so the next visit loads it again.
+  useEffect(
+    () => () => {
+      void Frond.runEffect(handle.evict);
+    },
+    [handle]
+  );
+  const rows = useValue(useNode(Feed).result.$rows);
+  return (
+    <ul>
+      {rows.map((row) => (
+        <li key={row}>{row}</li>
+      ))}
+    </ul>
+  );
+};
+```

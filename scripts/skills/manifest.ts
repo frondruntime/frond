@@ -206,6 +206,7 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "live.md", page: "work/live.md" },
       { file: "validity.md", page: "work/validity.md" },
       { file: "workflows.md", page: "work/workflows.md" },
+      { file: "recipes.md", page: "work/recipes.md" },
     ],
     neighbors: [
       neighbor.overview,
