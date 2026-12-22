@@ -86,9 +86,9 @@ while writing code.
      superseded drops the writes and leaves the landed params.
    - A `Model.Schema` result takes a fetched value through
      `Model.decode` outside `context.update` and `write.restore` inside
-     it. Do not decode or restore new models inside the recipe: the refresh
-     ends in `Defect`, with a code that depends on what decoding reaches
-     first.
+     it. Do not call `Model.decode` or `Model.restore` inside the recipe. A
+     refresh whose recipe calls `Model.restore` ends in `Defect`, with a
+     code that depends on what decoding reaches first.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 
