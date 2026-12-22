@@ -132,12 +132,13 @@ class Outbox extends Frond.Node(
         function* (context, text: string) {
           const history = yield* History;
           // Bounded inside the body: past the operation's own timeout the call fails and marks nothing.
-          return yield* Frond.timeout(history.post(text), "5 seconds").pipe(
+          const answer = yield* Frond.timeout(history.post(text), "5 seconds").pipe(
             Effect.as("sent" as const),
-            Effect.catchTag("TimedOut", () =>
-              Effect.as(context.validity.invalidate, "unknown" as const)
-            )
+            Effect.catchTag("TimedOut", () => Effect.succeed("unknown" as const))
           );
+          // Answered or not, the server holds the list: the next read asks it.
+          yield* context.validity.invalidate;
+          return answer;
         },
         { admission: "queue", timeout: "10 seconds" }
       ),

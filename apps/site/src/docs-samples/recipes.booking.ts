@@ -8,28 +8,37 @@ class Seats extends Frond.Node(
   {
     name: "Seats",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ $held: Box<boolean> }>(),
+    result: Frond.Result.type<{ $held: Box<ReadonlyArray<string>> }>(),
   },
   {
     acquire: Frond.Acquire(
       function* (context) {
-        return yield* Effect.succeed({ $held: Box.make(context.realm, false) });
+        return yield* Effect.succeed({
+          $held: Box.make<ReadonlyArray<string>>(context.realm, []),
+        });
       },
       { timeout: "unbounded" }
     ),
     operations: {
       hold: Frond.Operation(
-        function* (context) {
+        function* (context, booking: string) {
           yield* Effect.void;
-          context.update((_read, write) => write(context.result.$held, true));
+          context.update((read, write) =>
+            write(context.result.$held, [...read(context.result.$held), booking])
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
-      // Safe to run when the hold never landed.
+      // Frees this booking's seat alone, and does nothing when its hold never landed.
       release: Frond.Operation(
-        function* (context) {
+        function* (context, booking: string) {
           yield* Effect.void;
-          context.update((_read, write) => write(context.result.$held, false));
+          context.update((read, write) =>
+            write(
+              context.result.$held,
+              read(context.result.$held).filter((held) => held !== booking)
+            )
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
@@ -67,12 +76,13 @@ class Wallet extends Frond.Node(
 
 const Book = Frond.Workflow.define({
   name: "Book",
-  program: (runtime, price: number) =>
+  // `id` is new for each booking, so a run's `recover` can name the seat that run held.
+  program: (runtime, booking: { readonly id: string; readonly price: number }) =>
     Effect.gen(function* () {
-      yield* runtime.handle(Seats).operations.hold();
-      yield* runtime.handle(Wallet).operations.charge(price);
+      yield* runtime.handle(Seats).operations.hold(booking.id);
+      yield* runtime.handle(Wallet).operations.charge(booking.price);
     }),
-  recover: (_cause, runtime) => runtime.handle(Seats).operations.release(),
+  recover: (_cause, runtime, booking) => runtime.handle(Seats).operations.release(booking.id),
 });
 
 // #endregion

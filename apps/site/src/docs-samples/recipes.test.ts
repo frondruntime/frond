@@ -58,12 +58,35 @@ test("load more appends, and on a stale list appends to the new first page", asy
   expect(peek(runtime, result.$rows)).toEqual(["new", "a", "b", "c"]);
 });
 
+test("load more on a stale list that nothing read repeats a row", async () => {
+  const history = server();
+  await using runtime = await startWith(history);
+  const feed = runtime.handle(Feed);
+  const { result } = await Effect.runPromise(feed.read);
+
+  history.rows.unshift("new");
+  await Effect.runPromise(feed.validity.invalidate);
+  await Effect.runPromise(feed.operations.loadMore());
+  expect(peek(runtime, result.$rows)).toEqual(["a", "b", "b", "c"]);
+});
+
 test("a page number is a param, and a refresh lands that page", async () => {
   await using runtime = await startWith();
   const { result } = await Effect.runPromise(runtime.handle(Archive).read);
 
   await showPage(runtime, 1);
   expect(peek(runtime, result.$rows)).toEqual(["c", "d"]);
+});
+
+test("an answered write shows at the next read", async () => {
+  await using runtime = await startWith();
+  const outbox = runtime.handle(Outbox);
+  const { result } = await Effect.runPromise(outbox.read);
+
+  expect(await Effect.runPromise(outbox.operations.send("hello"))).toBe("sent");
+  await Effect.runPromise(outbox.read);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(peek(runtime, result.$sent)).toEqual(["hello", "a"]);
 });
 
 test("an unanswered write is answered as unknown and marks the list stale", async () => {
@@ -101,16 +124,16 @@ test("a status outside the protocol is recorded and answered as a value", async 
   expect(runtime.reported).toEqual([]);
 });
 
-test("a booking whose charge fails releases the seat it held", async () => {
+test("a booking whose charge fails releases its own seat and no other", async () => {
   await using runtime = await startWith();
   const { result: seats } = await Effect.runPromise(runtime.handle(Seats).read);
   const { result: wallet } = await Effect.runPromise(runtime.handle(Wallet).read);
+  const book = (id: string, price: number) =>
+    Frond.runEffect(runtime.workflow(Book, { id, price }));
 
-  expect(await Frond.runEffect(runtime.workflow(Book, 100))).toMatchObject({ _tag: "Failure" });
+  expect(await book("first", 4)).toMatchObject({ _tag: "Success" });
+  expect(await book("second", 100)).toMatchObject({ _tag: "Failure" });
   await Effect.runPromise(Testing.settle(runtime));
-  expect(peek(runtime, seats.$held)).toBe(false);
-
-  expect(await Frond.runEffect(runtime.workflow(Book, 4))).toMatchObject({ _tag: "Success" });
-  expect(peek(runtime, seats.$held)).toBe(true);
+  expect(peek(runtime, seats.$held)).toEqual(["first"]);
   expect(peek(runtime, wallet.$balance)).toBe(6);
 });

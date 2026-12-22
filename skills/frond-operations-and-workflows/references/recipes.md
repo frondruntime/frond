@@ -69,7 +69,7 @@ const loadMore = (runtime: Frond.Runtime) => {
 };
 ```
 
-A caller reads before `loadMore`: the read of a stale list starts its refresh, and `loadMore` waits behind it. With no read and no watcher no refresh starts, and `loadMore` appends to the old pages of a list that stays `Stale`; it does the same after a refresh that failed, until the next `invalidate` ([Validity](validity.md)).
+A caller reads before `loadMore`: the read of a stale list starts its refresh, and `loadMore` waits behind it. With no read and no watcher no refresh starts, and `loadMore` appends a new page to the old ones of a list that stays `Stale`: a row the server has since pushed onto that page shows twice. It does the same after a refresh that failed, until the next `invalidate` ([Validity](validity.md)).
 
 ## Pages by number
 
@@ -110,7 +110,7 @@ const showPage = (runtime: Frond.Runtime, page: number) =>
 
 ## A write whose outcome is unknown
 
-A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
+A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale whether or not the request answered, so the next read asks the server. A write the server has not applied by then is missing from that read. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -144,12 +144,13 @@ class Outbox extends Frond.Node(
         function* (context, text: string) {
           const history = yield* History;
           // Bounded inside the body: past the operation's own timeout the call fails and marks nothing.
-          return yield* Frond.timeout(history.post(text), "5 seconds").pipe(
+          const answer = yield* Frond.timeout(history.post(text), "5 seconds").pipe(
             Effect.as("sent" as const),
-            Effect.catchTag("TimedOut", () =>
-              Effect.as(context.validity.invalidate, "unknown" as const)
-            )
+            Effect.catchTag("TimedOut", () => Effect.succeed("unknown" as const))
           );
+          // Answered or not, the server holds the list: the next read asks it.
+          yield* context.validity.invalidate;
+          return answer;
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
@@ -198,7 +199,7 @@ class Delivery extends Frond.Node(
 
 ## A confirmation over two nodes
 
-Each step is one node's operation, and `recover` puts right the step that landed ([Workflows](workflows.md)). A run of the same input joins one in flight.
+Each step is one node's operation, and `recover` puts right the step that landed ([Workflows](workflows.md)). Each booking takes a new `id`, so `recover` undoes its own run's step and no other's. A run of the same input joins one in flight.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -209,28 +210,37 @@ class Seats extends Frond.Node(
   {
     name: "Seats",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ $held: Box<boolean> }>(),
+    result: Frond.Result.type<{ $held: Box<ReadonlyArray<string>> }>(),
   },
   {
     acquire: Frond.Acquire(
       function* (context) {
-        return yield* Effect.succeed({ $held: Box.make(context.realm, false) });
+        return yield* Effect.succeed({
+          $held: Box.make<ReadonlyArray<string>>(context.realm, []),
+        });
       },
       { timeout: "unbounded" }
     ),
     operations: {
       hold: Frond.Operation(
-        function* (context) {
+        function* (context, booking: string) {
           yield* Effect.void;
-          context.update((_read, write) => write(context.result.$held, true));
+          context.update((read, write) =>
+            write(context.result.$held, [...read(context.result.$held), booking])
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
-      // Safe to run when the hold never landed.
+      // Frees this booking's seat alone, and does nothing when its hold never landed.
       release: Frond.Operation(
-        function* (context) {
+        function* (context, booking: string) {
           yield* Effect.void;
-          context.update((_read, write) => write(context.result.$held, false));
+          context.update((read, write) =>
+            write(
+              context.result.$held,
+              read(context.result.$held).filter((held) => held !== booking)
+            )
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
@@ -268,18 +278,19 @@ class Wallet extends Frond.Node(
 
 const Book = Frond.Workflow.define({
   name: "Book",
-  program: (runtime, price: number) =>
+  // `id` is new for each booking, so a run's `recover` can name the seat that run held.
+  program: (runtime, booking: { readonly id: string; readonly price: number }) =>
     Effect.gen(function* () {
-      yield* runtime.handle(Seats).operations.hold();
-      yield* runtime.handle(Wallet).operations.charge(price);
+      yield* runtime.handle(Seats).operations.hold(booking.id);
+      yield* runtime.handle(Wallet).operations.charge(booking.price);
     }),
-  recover: (_cause, runtime) => runtime.handle(Seats).operations.release(),
+  recover: (_cause, runtime, booking) => runtime.handle(Seats).operations.release(booking.id),
 });
 ```
 
 ## Clear a node when its screen is left
 
-An effect cleanup evicts the node, and the next mount reads it again. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads. Under React's `StrictMode` the cleanup also runs once after the first mount, so development loads the node twice.
+An effect cleanup evicts the node, and the next mount reads it again. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads. Under React's `StrictMode` the cleanup also runs right after every mount, so in development every visit loads the node twice, and the screen can briefly show the evicted incarnation's values.
 
 ```tsx
 import { Frond } from "@frondruntime/core";
