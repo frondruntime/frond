@@ -82,7 +82,7 @@ export async function explainProfile(runtime: Frond.Runtime, userId: string) {
 | `Frond.Report.toError(report, options?)` | An `Error` named for the head cause, its message the code, the listed field values, the head error's own message, and the node's name. Deeper causes nest through `cause`. |
 | `Frond.Report.tags(report, options?)` | Flat string tags (`frond.code`, `frond.fingerprint`, `frond.node`, ...), never a field value or message. |
 | `Scrub`, `ExportOptions` | `Scrub` is `(text) => string`; `ExportOptions` is `{ scrub? }`. |
-| `Frond.Sensitive` | `seal(value)` answers a value that prints `<redacted>`, `unseal` reads it, `wipe` makes each later `unseal` throw, `isSealed` tests one. A sealed value is never a report field. |
+| `Frond.Sensitive` | `seal(value)` answers a value that prints `<redacted>`, `unseal` reads it, `wipe` makes each later `unseal` throw, `isSealed` tests one. A sealed value is never a report field. A form redacts nothing, so a secret field holds a sealed value or an Effect `Redacted`. |
 
 ## With Effect
 
