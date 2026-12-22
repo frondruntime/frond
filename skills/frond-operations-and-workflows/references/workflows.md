@@ -52,6 +52,7 @@ const signIn = (runtime: Frond.Runtime, name: string) =>
 - A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.
 - The runtime owns the run, so a caller that stops waiting, such as an unmounted component, leaves it running. `runtime.stop` interrupts every run without `recover`; callers answer `Interrupted` with reason `Stopped`.
 - Each step lands on its own and nothing undoes it. `recover` runs after the program fails or dies, before the next run, and puts right the steps that landed. Its answer is dropped; callers get the program's failure.
+- A workflow holds back only other workflows. Reads, refreshes, and node calls, those made from outside it included, run while it does, so a running sign-out workflow does not stop a `send`.
 - A workflow has no timeout, and a program that never ends holds every later run. Make each step a call on a handle, whose body declares its timeout, and bound any other step with `Frond.timeout` ([Failures](https://frondruntime.dev/docs/failures/failures)).
 - A program fails only with a `ReadError`, so fail with a failure of its own, `TimedOut` from `Frond.timeout` included, as `Effect.fail<Frond.ReadError<E>>({ _tag: "Failed", failure })`, typed so callers read `E`.
 

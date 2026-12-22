@@ -3,6 +3,8 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/tools/testing.md.
 
+Sections: Example, Rules, Answers, See also.
+
 ## Example
 
 `Testing.start` makes a runtime for one test. `Testing.ready` replaces `Room` with a value the test makes; `join` still runs against it.
@@ -73,9 +75,38 @@ test("a replacement runs under the original's name", async () => {
 });
 ```
 
+`Effect.flip` turns a failed read into the value the test asserts on.
+
+```ts
+import { expect, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
+import { Testing } from "@frondruntime/core/testing";
+import { Effect } from "effect";
+import { type Socket } from "./cleanup";
+
+class Offline extends Frond.Node(
+  { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.fail("offline" as const);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+test("a failed read is a value", async () => {
+  await using runtime = await Effect.runPromise(Testing.start({}));
+
+  const error = await Effect.runPromise(Effect.flip(runtime.handle(Offline).read));
+  expect(error).toMatchObject({ _tag: "Failed", failure: "offline" });
+});
+```
+
 ## Rules
 
-- Hold the runtime with `await using`, so `stop` runs even when an assertion throws. `stop` dies with an `AggregateError` when the scheduler reported defects.
+- Hold the runtime with `await using`, so `stop` runs even when an assertion throws; `await using` needs TypeScript 5.2 or later, or a Babel plugin. `stop` dies with an `AggregateError` when the scheduler reported defects.
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that starts the runtime, and move time with `TestClock.adjust`: work waiting on that clock holds `Testing.settle` until time moves.

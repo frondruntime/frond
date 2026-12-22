@@ -33,7 +33,7 @@ A screen reads `Directory` with `Frond.Params.keep`, starts its field from `hand
 | `refresh: Frond.Refresh(body, options)` | Declares how the node fetches again. The body reads `context.params`, the params it aims at. |
 | `RefreshContext` | An operation's context without `validity`, plus `update(recipe)`, which stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. |
 | `RefreshOptions` | `timeout`, required, bounds the body once the lane runs it. |
-| `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. With no params it aims at the params in flight, else the landed ones. |
+| `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. Success does not mean the value is `Current` ([Validity](../work/validity.md)). With no params it aims at the params in flight, else the landed ones. |
 | `RefreshCall` | The type of `handle.refresh`: no argument for a node without params. Params that are not plain data, or params for a node that declares none, die with a `TypeError`. |
 | `handle.params` | A Sorus computed of the landed params, or of the params the next acquire aims at. `undefined` for a node without params. |
 | `handle.refreshState` | A Sorus computed of a `RefreshState`: `Settled`, `Running`, `Failed`, or `Defect`. A failure stays until a refresh lands or the incarnation ends. |
