@@ -23,6 +23,10 @@ pages it links show the current API, with no migration guide.
 - **Breaking.** A union of fakes, or of originals, now type-checks in `replace` only when every
   member fits.
   [Testing](../tools/testing.md)
+- **Fix.** A span of acquire, operation, refresh, live, close, workflow, or recovery work that
+  succeeds ends with no value: an app's tracer no longer receives the node, a body's result, or how
+  a close ended, which `CloseEnded` carries.
+  [Observability](../tools/observability.md)
 
 ## 1.0.0-beta.0
 
