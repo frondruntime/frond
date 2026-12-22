@@ -23,11 +23,17 @@ A keyed node builds its dependency's key from its own. `Thread` is keyed by chan
 
 <!-- region dependencies.test.ts#sharedChannel -->
 
+A Sorus model that needs what another node answers, such as a formatter or translations, takes it from the dependencies of the node that builds it. `Cart` declares `Formats` and hands its result to `Price`, so an evict of `Formats` ends `Cart` and the model together.
+
+<!-- region dependencies.ts#model -->
+
 ## Rules
 
 - Evicting a dependency evicts its dependents, so no dependent needs an evict of its own. A call through a view after that answers `Interrupted` with reason `Evicted`, because a view is pinned to the incarnation it was read from.
 - A dependency that fails or dies fails its dependent with `DependencyFailed`, and the dependent's body does not run. Handle that tag where the dependent is read.
 - Derive from a dependency's boxes with a Sorus computed made in the acquire, never a copy, so the dependent follows every write the dependency lands.
+- A node that builds a model around another node's result, as a constructor argument or a `Model.context` field, declares that node as a dependency and reads it from `context.dependencies`. A refresh keeps the same result object and writes its boxes, so the model stays; an evict ends the owner with its models.
+- The dependency links the node that declares it, not an object made there. A model handed to a node without that dependency, for example as an operation input, keeps the old instance after an evict.
 - A call through a view's `operations` runs in the dependency's lane, queued with the dependency's own calls, so a reply never overtakes a post.
 - A node may read another key of its own class. A path that meets the same class and key again is a `DependencyCycle`, a defect raised before any body runs.
 

@@ -5,7 +5,7 @@ import { Testing } from "@frondruntime/core/testing";
 import { Source } from "@frondruntime/sorus";
 import { Effect } from "effect";
 import { OpenSocket } from "./cleanup";
-import { Channel, Directory, Session, Thread } from "./dependencies";
+import { Cart, Channel, Directory, Formats, Session, Thread } from "./dependencies";
 import { memoryNames, Names } from "./session";
 
 // #region cascade
@@ -67,3 +67,22 @@ test("a thread replies through its channel and shows the reply from the channel'
     })
   ));
 // #endregion
+
+test("evicting the formats takes the cart and its model with it", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const runtime = yield* Testing.start();
+
+      try {
+        const cart = runtime.handle(Cart);
+        const original = yield* cart.read;
+        yield* runtime.handle(Formats).evict;
+        const rebuilt = yield* cart.read;
+
+        expect(rebuilt.result.total).not.toBe(original.result.total);
+        expect(Source.peek(rebuilt.result.total.$label)).toBe("12.50");
+      } finally {
+        yield* runtime.stop;
+      }
+    })
+  ));

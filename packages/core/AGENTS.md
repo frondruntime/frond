@@ -133,6 +133,10 @@ own, and lands its writes one by one with nothing to take them back.
    - Evicting a dependency evicts its dependents. A call through a view
      after that answers `Interrupted` with `Evicted`: a view is pinned to
      the incarnation it was read from.
+   - A node that builds a model around another node's result, such as a
+     formatter or translations, declares that node and builds the model from
+     `context.dependencies`, so an evict ends the owner with its models. A
+     model handed to a node without that dependency keeps the old instance.
    - A dependency that fails or dies fails its dependent with
      `DependencyFailed`, and the dependent's body does not run. Handle
      that tag where the dependent is read.
