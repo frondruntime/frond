@@ -23,6 +23,8 @@ A component handler or any code outside Effect runs a call with `Frond.runEffect
 - A body names its own class in `context.self<Room>()`, because the call answers the body's own instance whatever class it names, and another class of the same shape compiles.
 - A call ends and writes nothing once its last caller leaves, such as by an aborted `signal`, so a save that must finish takes no signal tied to a closing screen.
 - A node runs one call at a time across all its operations. Admission compares only calls of one operation name, so `send` never supersedes `join`.
+- An operation that calls a dependency's operation gets the same `ReadError` a handle's caller gets: a declared failure as `Failed`, a defect as a `Defect` value in the error channel, which `Effect.catch` catches. A declared failure it leaves unhandled reaches its own caller as `Failed` whose `failure` is the dependency's `Failed`. A dependency's defect it leaves unhandled does not nest: the caller gets a single `Defect`, not `Failed` wrapping it.
+- Admission happens when a call is made, before its body runs, so a `latest` call whose body then fails or refuses its input has already superseded the running call.
 - Plain-data input is taken as a frozen copy and matched by its contents. Any other input, such as a `Blob` or a function, reaches the body as given and matches only the same object.
 
 ## Answers

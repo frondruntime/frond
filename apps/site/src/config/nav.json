@@ -23,7 +23,8 @@
         { "label": "Optimistic operations", "slug": "work/optimistic" },
         { "label": "Live work and channels", "slug": "work/live" },
         { "label": "Validity", "slug": "work/validity" },
-        { "label": "Workflows", "slug": "work/workflows" }
+        { "label": "Workflows", "slug": "work/workflows" },
+        { "label": "Recipes", "slug": "work/recipes" }
       ]
     },
     {

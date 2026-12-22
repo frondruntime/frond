@@ -27,7 +27,8 @@ while writing code.
    Make a result's boxes with `context.realm` in the acquire, and name each
    box or computed value in a result with a leading `$`, as `$messages`.
    A body reads the host only through a `Context.Reference` provided around
-   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   `Frond.Runtime.start`; any other service, a `Context.Service` included,
+   fails to compile: declare it as a `Context.Reference`. Its default,
    shared by every runtime in the process, holds no state: a stateless
    production value or a throw naming it.
 
@@ -56,8 +57,9 @@ while writing code.
       `runtime.inspect()` carries the app's values and stays inside the
       process.
     - A reporter receives `report`-class reports only; a `silent` failure
-      builds none. Pass `scrub` to clean strings a report built from
-      params.
+      builds none.
+    - A report carries its errors' messages, and `toError` prints the head
+      one, which may quote input. Pass `scrub` before sending them on.
     - `stop` does not wait for sinks and reporters: hand each event to a
       buffer the app owns, and flush it after `stop` returns.
 
@@ -75,7 +77,8 @@ while writing code.
 ### In a test
 
 - `Testing.start({ replace })` starts a runtime for one test; hold it with
-  `await using`, so `stop` runs even when an assertion throws.
+  `await using` (TypeScript 5.2 or later, or a Babel plugin), so `stop`
+  runs even when an assertion throws.
 - `Testing.ready(Original, make)` fakes a node ready with the value `make`
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
   shape. A fake declares no dependencies; a `ready` fake runs no live
@@ -89,7 +92,8 @@ while writing code.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.
-- Assert on `_tag` and on the outcome, not on a message.
+- Assert on `_tag` and on the outcome, not on a message. A failed read is
+  `await Effect.runPromise(Effect.flip(handle.read))`.
 
 ## Examples
 
@@ -168,6 +172,35 @@ test("one fake stands in for Directory and everything under it", async () => {
   expect(() => directory.dependencies.transport).toThrow(
     "Directory was replaced by OfflineDirectory"
   );
+});
+```
+
+`Effect.flip` turns a failed read into the value the test asserts on.
+
+```ts
+import { expect, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
+import { Testing } from "@frondruntime/core/testing";
+import { Effect } from "effect";
+import { type Socket } from "./cleanup";
+
+class Offline extends Frond.Node(
+  { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.fail("offline" as const);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+test("a failed read is a value", async () => {
+  await using runtime = await Effect.runPromise(Testing.start({}));
+
+  const error = await Effect.runPromise(Effect.flip(runtime.handle(Offline).read));
+  expect(error).toMatchObject({ _tag: "Failed", failure: "offline" });
 });
 ```
 

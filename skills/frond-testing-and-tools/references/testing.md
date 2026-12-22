@@ -83,9 +83,38 @@ test("one fake stands in for Directory and everything under it", async () => {
 });
 ```
 
+`Effect.flip` turns a failed read into the value the test asserts on.
+
+```ts
+import { expect, test } from "bun:test";
+import { Frond } from "@frondruntime/core";
+import { Testing } from "@frondruntime/core/testing";
+import { Effect } from "effect";
+import { type Socket } from "./cleanup";
+
+class Offline extends Frond.Node(
+  { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.fail("offline" as const);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+test("a failed read is a value", async () => {
+  await using runtime = await Effect.runPromise(Testing.start({}));
+
+  const error = await Effect.runPromise(Effect.flip(runtime.handle(Offline).read));
+  expect(error).toMatchObject({ _tag: "Failed", failure: "offline" });
+});
+```
+
 ## Rules
 
-- Hold the runtime with `await using`, so `stop` runs even when an assertion throws. `stop` dies with an `AggregateError` when the scheduler reported defects.
+- Hold the runtime with `await using`, so `stop` runs even when an assertion throws; `await using` needs TypeScript 5.2 or later, or a Babel plugin. `stop` dies with an `AggregateError` when the scheduler reported defects.
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - A fake takes no dependencies, whatever the original declares: the runtime makes none of the nodes under it, so their acquires and live bodies never run. A `Testing.ready` fake is the same.

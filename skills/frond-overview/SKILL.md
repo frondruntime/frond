@@ -29,7 +29,8 @@ while writing code.
    Make a result's boxes with `context.realm` in the acquire, and name each
    box or computed value in a result with a leading `$`, as `$messages`.
    A body reads the host only through a `Context.Reference` provided around
-   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   `Frond.Runtime.start`; any other service, a `Context.Service` included,
+   fails to compile: declare it as a `Context.Reference`. Its default,
    shared by every runtime in the process, holds no state: a stateless
    production value or a throw naming it.
 
@@ -107,6 +108,7 @@ own, and lands its writes one by one with nothing to take them back.
 | Load a node's value | its `acquire` | an operation called after the first read |
 | Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
+| Change server data that another node holds | the acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | a workflow, or `context.validity.invalidate`, which marks only the acting node |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
 | Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
@@ -115,6 +117,8 @@ own, and lands its writes one by one with nothing to take them back.
 
 - An operation that needs another node's value reads it through a
   dependency; it stays an operation.
+- A dependency's operation fails with a `ReadError`, its defect included as
+  a `Defect` value, so a `catch` around it catches defects too.
 - A workflow's steps are `handle.operations` calls, evicts, and retries,
   so each change lands in its node's lane under that node's timeout.
 

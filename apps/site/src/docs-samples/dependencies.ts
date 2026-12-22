@@ -1,6 +1,6 @@
 // Printed by docs/public/nodes/dependencies.md.
 import { Frond } from "@frondruntime/core";
-import { Box, Computed } from "@frondruntime/sorus";
+import { Box, Computed, Model, type Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
 import { Transport } from "./cleanup";
 
@@ -106,5 +106,52 @@ class Thread extends Frond.Node(
 
 // #endregion
 
+// #region model
+class Formats extends Frond.Node(
+  {
+    name: "Formats",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ money: (cents: number) => string }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.succeed({ money: (cents: number) => (cents / 100).toFixed(2) });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+
+class Price extends Model.Class {
+  readonly $label: Computed<string>;
+
+  constructor(realm: Realm, cents: number, formats: Frond.ViewOf<typeof Formats>["result"]) {
+    super(realm);
+    this.$label = Computed.make(realm, () => formats.money(cents));
+  }
+}
+
+class Cart extends Frond.Node(
+  {
+    name: "Cart",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ total: Price }>(),
+    // The model holds what Formats answered, so the node that builds it depends on Formats.
+    dependencies: Frond.Dependencies(() => ({ formats: Frond.Dependency.on(Formats) })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { result } = context.dependencies.formats;
+        return yield* Effect.succeed({ total: new Price(context.realm, 1250, result) });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+
+// #endregion
+
 export { Session } from "./session";
-export { Channel, Directory, Thread };
+export { Cart, Channel, Directory, Formats, Thread };

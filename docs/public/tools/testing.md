@@ -13,9 +13,13 @@ description: "Read when writing a test for nodes: starting a test runtime, stand
 
 <!-- region testing.test.ts#replace -->
 
+`Effect.flip` turns a failed read into the value the test asserts on.
+
+<!-- region testing.test.ts#failedRead -->
+
 ## Rules
 
-- Hold the runtime with `await using`, so `stop` runs even when an assertion throws. `stop` dies with an `AggregateError` when the scheduler reported defects.
+- Hold the runtime with `await using`, so `stop` runs even when an assertion throws; `await using` needs TypeScript 5.2 or later, or a Babel plugin. `stop` dies with an `AggregateError` when the scheduler reported defects.
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - A fake takes no dependencies, whatever the original declares: the runtime makes none of the nodes under it, so their acquires and live bodies never run. A `Testing.ready` fake is the same.

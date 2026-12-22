@@ -65,3 +65,24 @@ test("one fake stands in for Directory and everything under it", async () => {
   );
 });
 // #endregion
+
+// #region failedRead
+class Offline extends Frond.Node(
+  { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.fail("offline" as const);
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+test("a failed read is a value", async () => {
+  await using runtime = await Effect.runPromise(Testing.start({}));
+
+  const error = await Effect.runPromise(Effect.flip(runtime.handle(Offline).read));
+  expect(error).toMatchObject({ _tag: "Failed", failure: "offline" });
+});
+// #endregion

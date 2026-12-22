@@ -94,7 +94,8 @@ class Unread extends Frond.Node(
 - A live body yields only Effects that cannot fail, so it handles each failure itself: a poll catches its own, a dropped stream retries with `Effect.retry`. A defect ends the run until a refresh lands other params, or the next incarnation.
 - A live body writes with `context.update` outside the lane and sets its own demand: it runs until the incarnation ends, and a poll that should pause while unwatched wraps itself in Sorus's `Program.whileObserved` ([Sorus](https://sorus.frondruntime.dev/docs/)).
 - A channel is the object `Frond.Channel.define` answers. Two channels with one name are distinct, so share the object, not the name.
-- A `subscribe` call receives from the moment it is made, so a publish before it is lost. Each holds a sliding queue that drops its oldest value when full.
+- `context.subscribe` receives from the call, so a publish made before its stream runs is kept. `runtime.subscribe` receives from when its stream runs, so a publish before that is lost, one made between forking the stream and the fiber starting included. A publish before either moment is lost.
+- Each subscription holds a sliding queue that drops its oldest value when full.
 
 ## Answers
 
