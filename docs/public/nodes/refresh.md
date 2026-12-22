@@ -79,7 +79,7 @@ export const refreshFloor = (runtime: Frond.Runtime, filter: string) =>
 
 A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two.
 
-Do not call `Model.decode` or `Model.restore` inside the recipe: a decode makes instances, and a recipe runs again when the refresh lands. A refresh whose recipe calls `Model.restore` ends in `Defect`, with a code that depends on what decoding reaches first. For `Floor` and an answer that fits it, the code is `sorus/made-in-recipe`, because the decode makes a collection, and a box for each room.
+Do not call `Model.decode` or `Model.restore` inside the recipe: a decode makes instances, and a recipe runs again when the refresh lands. A refresh whose recipe calls `Model.restore` ends in `Defect`. For `Floor` and an answer that fits it, the defect's code is `sorus/made-in-recipe`, because the decode makes a collection, and a box for each room. An answer that does not fit the schema also ends the node in `Defect`, but the schema failure has no code.
 
 `write.restore` requires the held model's own plain fields, those without `$` such as `Floor`'s `id`, to equal the decoded instance's. A difference throws `sorus/restore-plain-field`, and the refresh ends in `Defect`. A collection row is not held to this: when a row under a held key has other plain fields, the decoded row replaces it. `Model.context` fields are not compared, and the held instance keeps its services.
 

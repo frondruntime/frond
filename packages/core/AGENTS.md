@@ -150,8 +150,9 @@ own, and lands its writes one by one with nothing to take them back.
    - A `Model.Schema` result takes a fetched value through
      `Model.decode` outside `context.update` and `write.restore` inside
      it. Do not call `Model.decode` or `Model.restore` inside the recipe. A
-     refresh whose recipe calls `Model.restore` ends in `Defect`, with a
-     code that depends on what decoding reaches first.
+     refresh whose recipe calls `Model.restore` ends in `Defect`. A schema
+     failure also ends it in `Defect`, with sorus-effect's decode error,
+     which has no code.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 7. **A node runs one call at a time; `admission` decides what a second
