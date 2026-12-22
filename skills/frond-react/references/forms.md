@@ -156,8 +156,8 @@ export function NewRoomScreen(props: { readonly runtime: Frond.Runtime; readonly
 
 - Unwrap a call before `run` answers. A call passed as it is ends every submit `Failure` under the
   tag `Failed`, a defect included, so a catch by the failure's own tag never matches.
-- Place the failure with `form.reject` inside `run`, so the submit ends `Invalid` with the issue
-  on its field instead of `Failure`.
+- Catch the failure inside `run` and place it with `form.reject`, so `run` succeeds and the submit
+  ends `Invalid` with the issue on its field instead of `Failure`.
 - Disable the submit button on `isBusy` alone, never on `!isValid`: a submit shows and focuses
   every issue, and an untouched empty field reads invalid while showing none.
 - Put Sorus React's `RealmProvider` under `FrondProvider`, with the realm the runtime started with,
