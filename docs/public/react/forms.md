@@ -27,8 +27,8 @@ ends the submit `Invalid` and moves focus to the field. Outside a form, `Frond.r
 
 ## Rules
 
-- Unwrap a call before `run` answers. A call passed as it is ends every submit `Failure` under the
-  tag `Failed`, a defect included, so a catch by the failure's own tag never matches.
+- Unwrap a call before `run` answers. A call passed as it is ends every submit `Failure`, a failure under
+  the tag `Failed` and a defect under `Defect`, so a catch by the failure's own tag never matches.
 - Catch the failure inside `run` and place it with `form.reject`, so `run` succeeds and the submit
   ends `Invalid` with the issue on its field instead of `Failure`.
 - Disable the submit button on `isBusy` alone, never on `!isValid`: a submit shows and focuses

@@ -23,7 +23,7 @@ settled.
 - **Everything else is ported from spec**, not from code: `docs/guarantees.md` says what is built
   so far.
 - **Packages keep their names** (`@frondruntime/core` and the rest), at a `1.0.0` prerelease
-  version (`1.0.0-alpha.1`), set up to publish under the `next` tag. Only the owner publishes, with
+  version (`1.0.0-beta.1`), set up to publish under the `next` tag. Only the owner publishes, with
   `bun run npm:publish:alpha` from a terminal.
 
 ## Layout
