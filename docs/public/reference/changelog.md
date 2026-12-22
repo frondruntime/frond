@@ -28,6 +28,19 @@ pages it links show the current API, with no migration guide.
   a close ended, which `CloseEnded` carries.
   [Observability](../tools/observability.md)
 
+### Added
+
+- Refresh bodies can read live result validity through `context.validity.state`. A paging refresh
+  can reload every page when the result is stale. A time-bound value (`resultValidity: { policy:
+  "timeBound", staleAfter }`) becomes `Stale`, from expiry, only after a read notices that
+  `staleAfter` has passed; until then the refresh body reads `Current`.
+  [Params and refresh](../nodes/refresh.md)
+
+### Changed
+
+- A handle's and an operation body's `validity.state` are now read-only projections, so Sorus
+  snapshots and update records no longer store validity values. [Validity](../work/validity.md)
+
 ## 1.0.0-beta.0
 
 Published to npm under the `next` tag. Frond, Sorus, and Sorus Form now share one version: the

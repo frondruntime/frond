@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
+import { describe, expect, spyOn, test } from "bun:test";
+import { Atom, Box, Computed, Realm } from "@frondruntime/sorus-effect";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { Frond } from "../../src/index";
 import { readyResult } from "../readyResult";
@@ -57,6 +57,27 @@ const ordersOf = (log: Array<string>, gates: Array<Deferred.Deferred<void>> = []
     }
   ) {};
 };
+
+test("a refresh that ignores validity allocates no observables", async () => {
+  const { runtime, failures } = host();
+  const orders = runtime.handle(ordersOf([]), { shopId: "a" });
+  await run(orders.read);
+  const box = spyOn(Box, "make");
+  const atom = spyOn(Atom, "make");
+  const computed = spyOn(Computed, "make");
+  try {
+    await run(orders.refresh());
+    expect(box).not.toHaveBeenCalled();
+    expect(atom).not.toHaveBeenCalled();
+    expect(computed).not.toHaveBeenCalled();
+  } finally {
+    computed.mockRestore();
+    atom.mockRestore();
+    box.mockRestore();
+    await run(runtime.stop);
+  }
+  expect(failures).toEqual([]);
+});
 
 describe("what a refresh body adds to its scope", () => {
   test("is released when the refresh settles", async () => {

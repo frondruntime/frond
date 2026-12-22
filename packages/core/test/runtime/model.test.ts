@@ -2384,8 +2384,9 @@ describe("the glue model", () => {
 // the page from its params; and its `save` operation, under `join`, which stages its token through
 // `ctx.update`. Each step, from the seed: a read, a read's leave, a save, a second caller joining a
 // running save, a save caller's leave, a refresh with a page, a refresh caller's leave, a mark
-// stale followed by a read, an evict, a retry of a failed node, a body let finish, alone or with every caller of a
-// save leaving in that same turn, a save queued behind a running body whose caller leaves in the
+// stale followed by a read, an invalidate during a refresh, an evict, a retry of a failed node,
+// a body let finish, alone or with every caller of a save leaving in that same turn, a save queued
+// behind a running body whose caller leaves in the
 // turn that body is let finish, a failed attempt's close let end, or the turns. Then every gate
 // opens and the runtime stops. Each run checks, each check under its own name:
 // - lastCallerLeaves: a save whose every caller had left when its body was let finish lands nothing.
@@ -2396,6 +2397,7 @@ describe("the glue model", () => {
 //   save's caller waiting on the load included, unless an evict or the stop came while it ran.
 // - refreshLands: no refresh body a caller called is interrupted, though every caller left, unless
 //   an evict or the stop came while it ran.
+// - refreshValidity: a refresh body sees the node's validity on both sides of its gate.
 // - staleBurst: simultaneous reads of a stale value post at most one refresh job.
 // - staleRefreshLands: no refresh body that a read of a stale value started, with no caller, is
 //   interrupted, unless an evict or the stop came while it ran.
@@ -2418,6 +2420,7 @@ type LifecycleCheck =
   | "queuedLeaves"
   | "loadsFinish"
   | "refreshLands"
+  | "refreshValidity"
   | "staleBurst"
   | "staleRefreshLands"
   | "evictRests"
@@ -2429,6 +2432,7 @@ const lifecycleReached: Record<LifecycleCheck, number> = {
   queuedLeaves: 0,
   loadsFinish: 0,
   refreshLands: 0,
+  refreshValidity: 0,
   staleBurst: 0,
   staleRefreshLands: 0,
   evictRests: 0,
@@ -2443,6 +2447,7 @@ type LifecycleStep =
   | "refresh"
   | "leaveRefresh"
   | "stale"
+  | "invalidateRefresh"
   | "evict"
   | "retry"
   | "finish"
@@ -2459,6 +2464,7 @@ const lifecycleWeights: Record<LifecycleStep, number> = {
   refresh: 2,
   leaveRefresh: 1,
   stale: 1,
+  invalidateRefresh: 1,
   evict: 1,
   retry: 2,
   finish: 4,
@@ -2646,9 +2652,24 @@ const runLifecycle = (
           },
           refresh: Frond.Refresh(
             function* (ctx) {
-              const page = ctx.params.page;
-              yield* waitOn(startBody("refresh", ctx.key.shard));
-              ctx.result.page = page;
+              const shard = ctx.key.shard;
+              const body = startBody("refresh", shard);
+              const validity = ctx.validity.state;
+              const checkValidity = () => {
+                const seen = Source.peek(validity)._tag;
+                const expected = Source.peek(handleOf(shard).validity.state)._tag;
+                if (seen !== expected) {
+                  fault("refreshValidity", `shard ${shard} saw ${seen}, expected ${expected}`);
+                }
+                return expected;
+              };
+              const before = checkValidity();
+              yield* waitOn(body);
+              const after = checkValidity();
+              if (before === "Current" && after === "Stale") {
+                lifecycleReached.refreshValidity += 1;
+              }
+              ctx.result.page = ctx.params.page;
             },
             { timeout: "unbounded" }
           ),
@@ -2816,6 +2837,11 @@ const runLifecycle = (
                   `${size} reads on shard ${shard} posted ${posted} refresh jobs`
                 );
               }
+            }
+            break;
+          case "invalidateRefresh":
+            if (running("refresh", shard)) {
+              yield* handleOf(shard).validity.invalidate;
             }
             break;
           case "evict":
@@ -3038,6 +3064,10 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("refreshLands")).toEqual([]);
   });
 
+  test("a refresh body sees the node's validity, including an invalidate while it waits", async () => {
+    expect(await lifecycleFaults("refreshValidity")).toEqual([]);
+  });
+
   test("a burst of stale reads posts at most one automatic refresh", async () => {
     expect(await lifecycleFaults("staleBurst")).toEqual([]);
   });
@@ -3068,6 +3098,7 @@ describe("the lifecycle model", () => {
       queuedLeaves: true,
       loadsFinish: true,
       refreshLands: true,
+      refreshValidity: true,
       staleBurst: true,
       staleRefreshLands: true,
       evictRests: true,
