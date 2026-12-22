@@ -3,10 +3,16 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/changelog.md.
 
-Sections: 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
+Sections: 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
 
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## 1.0.0-beta.1
+
+- **Fix.** A span of acquire, operation, refresh, live, workflow, or recovery work that succeeds
+  ends with no value: an app's tracer no longer receives the node or the body's result.
+  [Observability](https://frondruntime.dev/docs/tools/observability)
 
 ## 1.0.0-beta.0
 

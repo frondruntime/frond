@@ -57,7 +57,7 @@ export async function explainProfile(runtime: Frond.Runtime, userId: string) {
 
 ## Rules
 
-- Events carry ids, declared names, and the key's text as `keyText`, never params, input, results, or messages; spans carry no key. A key cannot hold a `Frond.Sensitive`, so key a node by an opaque id, never a secret or personal data.
+- Events carry ids, declared names, and the key's text as `keyText`, never params, input, results, or messages; spans carry no key, and a span of work that succeeds ends with no value, so a tracer never holds a node or a body's result. A failed span keeps its cause, which holds whatever the app put in its error. A key cannot hold a `Frond.Sensitive`, so key a node by an opaque id, never a secret or personal data.
 - Keep a sealed value out of a `read.snapshot` shape, or hold it in a `Box.schema` box over `Schema.Redacted`: JSON writes `"<redacted>"`, and `write.restore` puts that string in a plain box.
 - `wipe` notifies no watcher or component, so on sign-out evict the node or write its box: after `wipe` alone, a reader holds a value whose `unseal` throws.
 - A sink and a reporter each read a queue of their own, 1024 by default; `capacity` sets it. A full queue drops its oldest, and a gap in `seq` shows the loss.

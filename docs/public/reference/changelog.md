@@ -6,6 +6,12 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## 1.0.0-beta.1
+
+- **Fix.** A span of acquire, operation, refresh, live, workflow, or recovery work that succeeds
+  ends with no value: an app's tracer no longer receives the node or the body's result.
+  [Observability](../tools/observability.md)
+
 ## 1.0.0-beta.0
 
 Published to npm under the `next` tag. Frond, Sorus, and Sorus Form now share one version: the
