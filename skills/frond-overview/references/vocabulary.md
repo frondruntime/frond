@@ -13,7 +13,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | Term | Meaning | Owner |
 | --- | --- | --- |
 | `Frond` | The namespace `@frondruntime/core` exports. | [Start](start.md) |
-| runtime, `Frond.Runtime.start`, `RuntimeOptions` | The graph of one host: `start` makes it from a realm, a `closeTimeout`, and optional sinks and reporters, in the Effect context it started in. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
+| runtime, `Frond.Runtime.start`, `RuntimeOptions` | The graph of one host: `start` makes it from a realm, a `closeTimeout`, and optional sinks, reporters and replacements, in the Effect context it started in. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
 | stop, `runtime.stop` | Ends every node and answers once every close has ended or run past its limit. | [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime) |
 | node, node class, `Frond.Node`, `NodeClass` | A class made by `Frond.Node`. It declares a `name`, a `key`, a `result`, and an `acquire`, and optionally dependencies, params, operations, a live body, and a validity policy. | [Nodes and handles](https://frondruntime.dev/docs/nodes/nodes) |
 | instance | One node class at one key in one runtime. A node with a singleton key has one instance. | [Nodes and handles](https://frondruntime.dev/docs/nodes/nodes) |
@@ -110,7 +110,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | --- | --- | --- |
 | test runtime, `Testing.start`, `TestRuntime`, `TestingOptions` | A runtime for one test that collects its events and reports. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | fake | A node class that stands in for an original. `Testing.replace` runs one of the original's shape, and `Testing.ready` makes one ready with a value. | [Testing](https://frondruntime.dev/docs/tools/testing) |
-| `Testing.replace`, `Testing.ready`, `Replacement`, `ReadyContext` | Declare a fake, and the context a ready fake's `make` receives. | [Testing](https://frondruntime.dev/docs/tools/testing) |
+| `Testing.replace`, `Testing.ready`, `Replacement`, `ReadyContext` | Declare a fake, and the context a ready fake's `make` receives. `Frond.Runtime.replace` is `Testing.replace` from the main entry. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `Testing.settle` | Answers when no job waits and every acquire, call, close, and workflow run has ended. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `runtime.collected`, `runtime.reported`, `runtime.awaitEvent` | The events and reports a test runtime collected, and a wait for one event. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 

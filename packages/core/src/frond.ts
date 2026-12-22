@@ -1,6 +1,7 @@
 // The `Frond` namespace: everything a consumer imports from `@frondruntime/core`.
 import * as channel from "./channel";
 import * as outcome from "./outcome";
+import { replace } from "./replacement";
 import * as report from "./report";
 import * as result from "./result";
 import type { ReadError } from "./runtime/answer";
@@ -81,8 +82,12 @@ export type {
 } from "./validity";
 export type { WorkflowSpec } from "./workflow";
 
-/** Starts and types a runtime: `yield* Frond.Runtime.start({ realm })`. */
-export const Runtime = { start: runtime.start } as const;
+/**
+ * Starts and types a runtime: `yield* Frond.Runtime.start({ realm, closeTimeout })`.
+ * `Frond.Runtime.replace(Original, Fake)` runs a fake of the same shape in an original's place for
+ * a runtime started with it in `replace`, as for a demo or offline mode.
+ */
+export const Runtime = { start: runtime.start, replace } as const;
 export type Runtime = runtime.Runtime;
 
 /** The type of the value a node's acquire answers: `result: Frond.Result.type<R>()`. */

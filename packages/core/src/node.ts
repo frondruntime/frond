@@ -231,6 +231,11 @@ export interface Definition<A, E> {
   readonly key: KeyDeclaration;
   /** The node's declared dependencies, read from an instance's key; none when absent. */
   readonly dependencies?: (key: unknown) => Dependencies;
+  /**
+   * The `dependencies` record a replaced node holds for an original that declares some: reading or
+   * listing it throws. Absent for every other class.
+   */
+  readonly withoutDependencies?: ErasedViews;
   readonly acquire: (ctx: ErasedSubscribingContext) => Effect.Effect<A, E, Scope.Scope>;
   /** How long the node's close may run; the runtime's close limit applies when absent. */
   readonly closeTimeout?: CloseLimit;

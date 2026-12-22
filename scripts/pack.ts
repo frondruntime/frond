@@ -199,6 +199,20 @@ await Effect.runPromise(runtime.stop);
   }
 }
 
+{
+  const demo = Effect.runSync(
+    Frond.Runtime.start({
+      realm: Realm.make(),
+      closeTimeout: "unbounded",
+      replace: [Frond.Runtime.replace(Quote, FakeQuote)],
+    })
+  );
+  if ((await Effect.runPromise(demo.handle(Quote).read)).result !== 7) {
+    fail("the runtime did not run the fake in the original's place");
+  }
+  await Effect.runPromise(demo.stop);
+}
+
 if (paramsText({ shop: 1 }) !== paramsText({ shop: 1 })) fail("params text is not stable");
 console.log("runtime ok");
 
@@ -230,6 +244,37 @@ console.log("runtime ok");
   console.log("devtools ok");
 }
 `;
+
+/** Text only the testing entry ships, which a bundler keeps as it is. */
+const harnessText = "settle takes a runtime";
+
+/** Bundles a file that imports one entry and keeps all it exports, as an app's build resolves it. */
+const bundleOf = (project: string, entry: string): string => {
+  writeFileSync(
+    join(project, "bundled.ts"),
+    `import * as entry from "${entry}";\nconsole.log(entry);\n`
+  );
+  run(
+    `bundle ${entry}`,
+    ["bun", "build", "bundled.ts", "--outfile=bundled.js", "--target=browser"],
+    project
+  );
+  return readFileSync(join(project, "bundled.js"), "utf8");
+};
+
+/**
+ * An app that runs on fakes imports only the main entry, so its bundle must hold no test harness.
+ * The testing entry's bundle must hold the text looked for, or its absence would prove nothing.
+ */
+const assertMainEntryLeavesOutTheHarness = (project: string): void => {
+  if (!bundleOf(project, "@frondruntime/core/testing").includes(harnessText)) {
+    throw new Error(`the testing entry's bundle no longer holds "${harnessText}"`);
+  }
+  if (bundleOf(project, "@frondruntime/core").includes(harnessText)) {
+    throw new Error("the main entry's bundle holds the test harness");
+  }
+  console.log("harness left out ok");
+};
 
 const installed = (project: string, shipped: ShippedPackage, ...rest: Array<string>): string =>
   join(project, "node_modules", shipped.name, ...rest);
@@ -371,6 +416,7 @@ export const packAndSmoke = async (work: string): Promise<Tarballs> => {
   assertPackedFiles(project);
   assertNoInternalReferences(project);
   assertSingleCopies(project);
+  assertMainEntryLeavesOutTheHarness(project);
   run("typecheck", ["bunx", "tsc", "-p", "tsconfig.json"], project);
   console.log(run("run", ["bun", "index.tsx"], project).trimEnd());
   await assertHubBin(project);

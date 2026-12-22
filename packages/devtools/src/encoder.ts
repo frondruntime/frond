@@ -191,6 +191,13 @@ export const encode = (value: unknown, options: EncodeOptions = {}): Encoded => 
       return items;
     }
     const entries: Array<readonly [string, Encoded]> = [];
+    // Frond keeps the refusing record off a replacement instance's own fields.
+    if (
+      current instanceof Frond.NodeBase &&
+      !Object.prototype.hasOwnProperty.call(current, "dependencies")
+    ) {
+      entries.push(["dependencies", unreadable]);
+    }
     for (const key of Object.keys(current)) {
       const encoded = field(() => (current as Readonly<Record<string, unknown>>)[key], inner);
       if (encoded !== undefined) {

@@ -80,6 +80,12 @@ while writing code.
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
+- One fake stands in for everything under the original: none of the nodes it
+  depends on is made. Reading another node's dependencies from outside is an
+  antipattern, and on a replaced node it throws a `TypeError`.
+- `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
+  or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
+  values, the same function as `Testing.replace`.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.
@@ -117,43 +123,51 @@ test("a ready Room keeps its join operation", async () => {
 });
 ```
 
-`Testing.replace` runs a fake class in `Transport`'s place, so `Session` is never read. The event for the acquire carries the original name.
+`Testing.replace` runs a fake class in a node's place, and one fake stands in for the whole subgraph under it. `Directory` declares `Transport`, which declares `Session` ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)). With `Directory` replaced, neither is made and their setup is not needed. The events carry the original name.
 
 ```ts
 import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
+import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
-import { type Socket, Transport } from "./cleanup";
+import { Directory } from "./dependencies";
 
-class FakeTransport extends Frond.Node(
+class OfflineDirectory extends Frond.Node(
   {
-    name: "FakeTransport",
+    name: "OfflineDirectory",
     key: Frond.Key.singleton(),
-    result: Frond.Result.type<Socket>(),
+    result: Frond.Result.type<{ $rooms: Box<ReadonlyArray<string>> }>(),
   },
   {
     acquire: Frond.Acquire(
-      function* () {
-        const socket: Socket = { rooms: () => ["general"], close: () => {} };
-        return yield* Effect.succeed(socket);
+      function* (context) {
+        return yield* Effect.succeed({
+          $rooms: Box.make<ReadonlyArray<string>>(context.realm, ["general"]),
+        });
       },
       { timeout: "unbounded" }
     ),
   }
 ) {}
 
-test("a replacement runs under the original's name", async () => {
+// No name store and no socket is provided: nothing under `Directory` is made.
+test("one fake stands in for Directory and everything under it", async () => {
   await using runtime = await Effect.runPromise(
-    Testing.start({ replace: [Testing.replace(Transport, FakeTransport)] })
-  );
-  const ended = Effect.runPromise(
-    runtime.awaitEvent((event) => event._tag === "AcquireEnded" && event.node === "Transport")
+    Testing.start({ replace: [Testing.replace(Directory, OfflineDirectory)] })
   );
 
-  const { result } = await Effect.runPromise(runtime.handle(Transport).read);
-  expect(result.rooms()).toEqual(["general"]);
-  expect(await ended).toMatchObject({ _tag: "AcquireEnded", end: "Success" });
+  const directory = await Effect.runPromise(runtime.handle(Directory).read);
+  expect(Realm.untracked(runtime.realm, (read) => read(directory.result.$rooms))).toEqual([
+    "general",
+  ]);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(
+    runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
+  ).toEqual(["Directory"]);
+  expect(() => directory.dependencies.transport).toThrow(
+    "Directory was replaced by OfflineDirectory"
+  );
 });
 ```
 

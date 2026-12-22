@@ -3,10 +3,28 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/changelog.md.
 
-Sections: 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
+Sections: 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
 
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## 1.0.0-beta.1
+
+- `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
+  node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
+  on the main entry makes one item of that list; it is the same function as `Testing.replace`.
+  A fake takes no dependencies and stands in for everything under the original.
+  [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)
+- **Breaking.** On a replaced node whose original declares dependencies, reading a name from
+  `dependencies` now throws a `TypeError` naming the replacement, and so does listing or copying
+  that record, under `Testing.replace` and `Testing.ready`. It was an empty object. The instance no
+  longer has `dependencies` as its own property, so its keys, its JSON, and a spread copy leave it
+  out. [Testing](https://frondruntime.dev/docs/tools/testing)
+- **Breaking.** An object typed as `typeof Frond.Runtime`, such as a facade over it, now needs
+  `replace`.
+- **Breaking.** A union of fakes, or of originals, now type-checks in `replace` only when every
+  member fits.
+  [Testing](https://frondruntime.dev/docs/tools/testing)
 
 ## 1.0.0-beta.0
 

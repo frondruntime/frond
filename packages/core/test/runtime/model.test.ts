@@ -30,7 +30,7 @@
 // its path, before any body runs, or answered `Stopped` once stop reached it. The run checks that
 // no scope a dependent read closes before the dependent's own, and that no dependent is ever
 // committed `Ready` over a dependency incarnation other than the one it read, until `stop` begins. In a third of the seeds
-// some classes are replaced by a fake of the same shape, as a test replaces them: every check above
+// some classes are replaced by a fake without dependencies, as a test replaces them: every check above
 // holds through the fake, and the run checks that a replaced class only ever runs its fake's
 // bodies, and an unreplaced class only its own. Every acquire and live run subscribes to one
 // channel, which the host and the operation bodies publish an increasing count on: the run checks
@@ -74,9 +74,8 @@ import { makeScheduler } from "../../src/kernel/scheduler";
 import { type Definition, refreshName } from "../../src/node";
 import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
-import { makeRuntime } from "../../src/runtime/runtime";
+import { makeRuntime, replacementKey } from "../../src/runtime/runtime";
 import { Testing } from "../../src/testing";
-import { replacing } from "../../src/testing/testing";
 import { random } from "../randomTestFixtures";
 import { host, open, release, run, turns } from "./runtimeTestFixtures";
 
@@ -1045,7 +1044,7 @@ const runModel = async (seed: number): Promise<void> => {
   const instanceOf = (index: number, key: Shard): number => index * shardCount + key.shard;
   // Whether each class is replaced by its fake.
   const replaced: Array<boolean> = [];
-  // A class, or the fake that replaces it: the same declaration, as a class of its own.
+  // A class, or the fake that replaces it: the same shape without dependencies, as a class of its own.
   const nodeOf = (index: number, fake = false) =>
     class extends Frond.Node(
       {
@@ -1055,17 +1054,22 @@ const runModel = async (seed: number): Promise<void> => {
         key: Frond.Key.structure<Shard>(),
         result: Frond.Result.type<number>(),
         params: Frond.Params((): Page => ({ page: 0 })),
-        dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
-          const entries: Array<[string, AnyKeyed]> = [];
-          for (const [earlier, offset] of dependsOn[index] ?? []) {
-            const node = declared[earlier];
-            if (node !== undefined) {
-              const shard = (key.shard + offset) % shardCount;
-              entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
-            }
-          }
-          return Object.fromEntries(entries);
-        }),
+        // A fake declares no dependencies.
+        ...(fake
+          ? {}
+          : {
+              dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
+                const entries: Array<[string, AnyKeyed]> = [];
+                for (const [earlier, offset] of dependsOn[index] ?? []) {
+                  const node = declared[earlier];
+                  if (node !== undefined) {
+                    const shard = (key.shard + offset) % shardCount;
+                    entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
+                  }
+                }
+                return Object.fromEntries(entries);
+              }),
+            }),
       },
       {
         acquire: Frond.Acquire(
@@ -1075,7 +1079,8 @@ const runModel = async (seed: number): Promise<void> => {
             }
             return yield* acquireOf(
               instanceOf(index, ctx.key),
-              Object.values(ctx.dependencies).map((view) => view.result),
+              // A fake is handed the record that refuses to be listed.
+              fake ? [] : Object.values(ctx.dependencies).map((view) => view.result),
               ctx.subscribe(counts)
             );
           },
@@ -1245,7 +1250,10 @@ const runModel = async (seed: number): Promise<void> => {
       if (next() < 0.5) {
         const node = nodes[index] as Node;
         replaced[index] = true;
-        replacements.set(node, replacing(node, nodeOf(index, true)));
+        // The runtime makes nothing under a replaced class.
+        dependsOn[index] = [];
+        const { definition } = Testing.replace(node, nodeOf(index, true))[replacementKey];
+        replacements.set(node, definition);
       }
     }
   }
@@ -1574,6 +1582,10 @@ const runModel = async (seed: number): Promise<void> => {
         if (!(node instanceof Frond.NodeBase)) {
           faults.push(`instance ${instance} is Ready with no node class instance`);
         } else {
+          const hasDependenciesField = !replaced[Math.floor(instance / shardCount)];
+          if (Object.prototype.hasOwnProperty.call(node, "dependencies") !== hasDependenciesField) {
+            faults.push(`instance ${instance} lists the wrong dependency fields`);
+          }
           const shown = shownNode.get(instance);
           if (shown !== undefined && shown.result === node.result && shown.node !== node) {
             faults.push(`instance ${instance} constructed its class twice for one result`);

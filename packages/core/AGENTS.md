@@ -32,7 +32,7 @@ devtools or the hub; there is no other entry. Pages are under
 | `Frond.Key` | `Frond.Key.singleton`, `Frond.Key.structure`, `Frond.Key.none` | `nodes/nodes` |
 | `Frond.Dependency`, `Frond.Dependencies` | `Frond.Dependency.on`, `Frond.Dependencies` | `nodes/dependencies` |
 | `Frond.Params` | `Frond.Params`, `Frond.Params.keep` | `nodes/refresh` |
-| `Frond.Runtime` | `Frond.Runtime.start` | `failures/lifetime` |
+| `Frond.Runtime` | `Frond.Runtime.start`, `Frond.Runtime.replace` | `failures/lifetime` |
 | `Frond.Channel` | `Frond.Channel.define` | `work/live` |
 | `Frond.Workflow` | `Frond.Workflow.define` | `work/workflows` |
 | `Frond.Outcome` | `Frond.Outcome.getOrThrow`, `Frond.Outcome.all` | `failures/failures` |
@@ -294,6 +294,12 @@ own, and lands its writes one by one with nothing to take them back.
   answers; `Testing.replace(Original, Fake)` runs a fake of the original's
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
+- One fake stands in for everything under the original: none of the nodes it
+  depends on is made. Reading another node's dependencies from outside is an
+  antipattern, and on a replaced node it throws a `TypeError`.
+- `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
+  or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
+  values, the same function as `Testing.replace`.
 - Provide `TestClock.layer()` from `effect/testing` around the Effect that
   starts the runtime, and move time with `TestClock.adjust` to reach a
   timeout. `Testing.settle(runtime)` waits until no work is left.

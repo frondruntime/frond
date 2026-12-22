@@ -491,7 +491,7 @@ const views = <A>(
 ): Effect.Effect<ErasedViews, DependencyFailed> => {
   const resolve = shared.options.dependencies;
   if (resolve === undefined) {
-    return Effect.succeed(noDependencies);
+    return Effect.succeed(shared.options.withoutDependencies ?? noDependencies);
   }
   return Effect.flatMap(resolve(), (resolved) =>
     Effect.map(
@@ -639,6 +639,7 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
                     params: paramsOf(shared),
                     result,
                     dependencies,
+                    hideDependencies: options.withoutDependencies !== undefined,
                     operations: ownOperations(shared, lifetime.number),
                     realm,
                     scope,
