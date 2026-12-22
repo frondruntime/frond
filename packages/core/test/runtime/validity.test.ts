@@ -103,18 +103,24 @@ const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "stat
 };
 
 describe("a refresh body's validity", () => {
-  const feedOf = (
+  const feedOf = ({
     entered = Effect.void,
     resume = Effect.void,
-    inspect?: (state: Computed<Frond.ValidityState>) => void
-  ) => {
+    inspect,
+    resultValidity = { policy: "manual" },
+  }: {
+    entered?: Effect.Effect<void>;
+    resume?: Effect.Effect<void>;
+    inspect?: (state: Computed<Frond.ValidityState>, context: object) => void;
+    resultValidity?: Exclude<Frond.ResultValidity, { policy: "static" }>;
+  } = {}) => {
     const seen: Array<Frond.ValidityState> = [];
     class Feed extends Frond.Node(
       {
         name: "Feed",
         key: Frond.Key.singleton(),
         result: Frond.Result.type<number>(),
-        resultValidity: { policy: "manual" },
+        resultValidity,
       },
       {
         acquire: Frond.Acquire(
@@ -133,7 +139,7 @@ describe("a refresh body's validity", () => {
             expect(ctx.validity.confirm).toBeUndefined();
             yield* entered;
             yield* resume;
-            inspect?.(state);
+            inspect?.(state, ctx);
             seen.push(Source.peek(state));
           },
           { timeout: "unbounded" }
@@ -154,6 +160,47 @@ describe("a refresh body's validity", () => {
       })
     ));
 
+  test("shares the validity getter across refreshes", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const getters: Array<PropertyDescriptor["get"]> = [];
+        const { Feed } = feedOf({
+          inspect: (_state, context) => {
+            const descriptor =
+              Object.getOwnPropertyDescriptor(context, "validity") ??
+              Object.getOwnPropertyDescriptor(Object.getPrototypeOf(context), "validity");
+            getters.push(descriptor?.get);
+          },
+        });
+        const feed = runtime.handle(Feed);
+        yield* feed.read;
+        yield* feed.refresh();
+        yield* feed.refresh();
+        expect(getters).toHaveLength(2);
+        expect(typeof getters[0]).toBe("function");
+        expect(getters[1]).toBe(getters[0]);
+      })
+    ));
+
+  test("sees time-bound expiry only after a read notices it", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Feed, seen } = feedOf({
+          resultValidity: { policy: "timeBound", staleAfter: "1 minute" },
+        });
+        const feed = runtime.handle(Feed);
+        yield* feed.read;
+        yield* TestClock.adjust("1 minute");
+        yield* feed.refresh();
+        expect(seen).toEqual([current, current]);
+
+        yield* TestClock.adjust("1 minute");
+        yield* feed.read;
+        yield* turns;
+        expect(seen).toEqual([current, current, staleAt(120_000), staleAt(120_000)]);
+      })
+    ));
+
   test("reads Stale when invalidated before the refresh", () =>
     clocked((runtime) =>
       Effect.gen(function* () {
@@ -171,10 +218,10 @@ describe("a refresh body's validity", () => {
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
-        const { Feed, seen } = feedOf(
-          Effect.asVoid(Deferred.succeed(entered, undefined)),
-          Deferred.await(resume)
-        );
+        const { Feed, seen } = feedOf({
+          entered: Effect.asVoid(Deferred.succeed(entered, undefined)),
+          resume: Deferred.await(resume),
+        });
         const feed = runtime.handle(Feed);
         yield* feed.read;
         const refreshing = yield* Effect.forkChild(feed.refresh());
@@ -189,13 +236,15 @@ describe("a refresh body's validity", () => {
   test("rejects a write through the refresh body's validity observable", () =>
     clocked((runtime) =>
       Effect.gen(function* () {
-        const { Feed, seen } = feedOf(Effect.void, Effect.void, (state) => {
-          expect(() =>
-            Realm.update(runtime.realm, (_read, write) =>
-              write(state as Box<Frond.ValidityState>, current)
-            )
-          ).toThrow();
-          expect(Reflect.set(Source.peek(state), "staleAt", 42)).toBe(false);
+        const { Feed, seen } = feedOf({
+          inspect: (state) => {
+            expect(() =>
+              Realm.update(runtime.realm, (_read, write) =>
+                write(state as Box<Frond.ValidityState>, current)
+              )
+            ).toThrow();
+            expect(Reflect.set(Source.peek(state), "staleAt", 42)).toBe(false);
+          },
         });
         const feed = runtime.handle(Feed);
         yield* feed.read;
@@ -211,16 +260,16 @@ describe("a refresh body's validity", () => {
         const entered = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         const records: Array<UpdateRecord> = [];
-        const { Feed, seen } = feedOf(
-          Effect.asVoid(Deferred.succeed(entered, undefined)),
-          Deferred.await(resume),
-          () => {
+        const { Feed, seen } = feedOf({
+          entered: Effect.asVoid(Deferred.succeed(entered, undefined)),
+          resume: Deferred.await(resume),
+          inspect: () => {
             expect(records).toHaveLength(1);
             for (const record of records) {
               Realm.update(runtime.realm, (_read, write) => write.revert(record));
             }
-          }
-        );
+          },
+        });
         const feed = runtime.handle(Feed);
         yield* feed.read;
         const refreshing = yield* Effect.forkChild(feed.refresh());

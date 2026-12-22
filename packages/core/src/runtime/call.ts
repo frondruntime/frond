@@ -22,13 +22,15 @@ import {
   callAt,
   fork,
   type InstanceState,
+  refreshValidityOf,
   reportDefect,
-  validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
 import { noteSpan } from "./spans";
 import { openStage, stoppedStage, writeStage } from "./stage";
 import { callValidity } from "./validity";
+
+type BodyContext<A> = ErasedContext & { readonly result: A; readonly self: () => NodeBase<A> };
 
 /**
  * The context a body runs with on the incarnation's value `value`: that value as its `result`, the
@@ -39,7 +41,7 @@ export const bodyContext = <A, E>(
   options: InstanceOptions<A, E>,
   incarnation: Incarnation,
   value: unknown
-): ErasedContext & { readonly result: A; readonly self: () => NodeBase<A> } => ({
+): BodyContext<A> => ({
   // The value an incarnation holds is its node instance, which holds the acquire's result.
   result: (value as NodeBase<A>).result,
   // `ctx.self<Room>()` only names the class for the types: it answers the instance it holds.
@@ -50,6 +52,35 @@ export const bodyContext = <A, E>(
   realm: shared.realm,
   publish: shared.channels.publish,
 });
+
+class RefreshBodyContext<A> implements BodyContext<A> {
+  readonly #shared: InstanceState<A>;
+  readonly result: A;
+  readonly self: BodyContext<A>["self"];
+  readonly key: unknown;
+  readonly dependencies: BodyContext<A>["dependencies"];
+  readonly realm: Realm;
+  readonly publish: BodyContext<A>["publish"];
+
+  constructor(
+    shared: InstanceState<A>,
+    context: BodyContext<A>,
+    readonly params: unknown,
+    readonly update: RefreshContext<A>["update"]
+  ) {
+    this.#shared = shared;
+    this.result = context.result;
+    this.self = context.self;
+    this.key = context.key;
+    this.dependencies = context.dependencies;
+    this.realm = context.realm;
+    this.publish = context.publish;
+  }
+
+  get validity(): RefreshContext<A>["validity"] {
+    return refreshValidityOf(this.#shared);
+  }
+}
 
 /** The `update` a live body is handed: one Sorus `Realm.update` of `realm`. */
 export const updateOf =
@@ -205,31 +236,21 @@ const bodyOf = <A>(
   call: Call,
   visible: boolean
 ):
-  | ((
-      ctx: ErasedContext & { readonly result: A },
-      record: CallRecord
-    ) => Effect.Effect<unknown, unknown, Scope.Scope>)
+  | ((ctx: BodyContext<A>, record: CallRecord) => Effect.Effect<unknown, unknown, Scope.Scope>)
   | undefined => {
   if (call.kind === "refresh") {
     const refresh = shared.options.refresh;
     return refresh === undefined
       ? undefined
-      : (ctx, record) => {
-          let validity: RefreshContext<A>["validity"] | undefined;
-          return refresh.body({
-            ...ctx,
-            params: call.input,
-            update: stagedUpdate(shared, heldOf(shared, job, record), call.name, visible),
-            get validity() {
-              validity ??= {
-                get state() {
-                  return validityStateOf(shared);
-                },
-              };
-              return validity;
-            },
-          });
-        };
+      : (ctx, record) =>
+          refresh.body(
+            new RefreshBodyContext(
+              shared,
+              ctx,
+              call.input,
+              stagedUpdate(shared, heldOf(shared, job, record), call.name, visible)
+            )
+          );
   }
   const operation = shared.operations.get(call.name);
   if (operation === undefined) {

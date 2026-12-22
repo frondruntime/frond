@@ -310,6 +310,7 @@ class ValidityProjection {
   readonly #changed: Atom;
   #value: ValidityState;
   readonly state: Computed<ValidityState>;
+  #refreshView: { readonly state: Computed<ValidityState> } | undefined;
 
   constructor(realm: Realm, value: ValidityState) {
     this.#value = Object.freeze(value);
@@ -320,6 +321,11 @@ class ValidityProjection {
     });
   }
 
+  get refreshView(): { readonly state: Computed<ValidityState> } {
+    this.#refreshView ??= Object.freeze({ state: this.state });
+    return this.#refreshView;
+  }
+
   commit(write: Write, value: ValidityState): void {
     if (!sameValidity(this.#value, value)) {
       this.#value = Object.freeze(value);
@@ -328,10 +334,16 @@ class ValidityProjection {
   }
 }
 
-export const validityStateOf = <A>(shared: InstanceState<A>): Computed<ValidityState> => {
+const validityProjectionOf = <A>(shared: InstanceState<A>): ValidityProjection => {
   shared.validityProjection ??= new ValidityProjection(shared.realm, validityOf(shared));
-  return shared.validityProjection.state;
+  return shared.validityProjection;
 };
+
+export const validityStateOf = <A>(shared: InstanceState<A>): Computed<ValidityState> =>
+  validityProjectionOf(shared).state;
+
+export const refreshValidityOf = <A>(shared: InstanceState<A>) =>
+  validityProjectionOf(shared).refreshView;
 
 /** Writes each box made so far from the fields the job left; see the accessors above. */
 export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => {
