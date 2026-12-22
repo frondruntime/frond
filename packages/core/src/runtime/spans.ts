@@ -2,8 +2,8 @@
 //
 // Each acquire, call body, live run, close, workflow program and recover runs inside one span,
 // opened with `Effect.withSpan` in the fiber that runs the work, so the tracer in the context the
-// runtime was started in owns it and the span ends with the work's exit. A span carries the
-// runtime's id and the ids its work's events carry, never a key, params, input or result.
+// runtime was started in owns it. A span carries the runtime's id and the ids its work's events
+// carry. A span that wraps a body ends without its success value, which may hold node data.
 //
 // Work fibers are forked in the context the runtime captured when it started, so a span that took
 // the span current there would hang every piece of work off the host's start. An acquire, a live
@@ -76,23 +76,37 @@ export const whereOf =
     "frond.incarnation": incarnation,
   });
 
+/** Keep the success value for the caller, outside the exit that the tracer may retain. */
+const withSpanWithoutValue = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  name: string,
+  options: Tracer.SpanOptions
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    let value: A;
+    const work = Effect.map(effect, (result) => {
+      value = result;
+    });
+    return Effect.map(Effect.withSpan(work, name, options), () => value);
+  });
+
 /** The spans of the instance that `at` places. */
 export const spansOf = (at: Where): Spans => {
   return {
     acquire: (effect, incarnation, job) =>
-      Effect.withSpan(effect, "Frond.acquire", {
+      withSpanWithoutValue(effect, "Frond.acquire", {
         root: true,
         captureStackTrace: false,
         attributes: { ...at(incarnation), "frond.job": job },
       }),
     call: (effect, incarnation, job, call, parent) =>
-      Effect.withSpan(effect, "Frond.call", {
+      withSpanWithoutValue(effect, "Frond.call", {
         ...(parent === undefined ? { root: true } : { parent }),
         captureStackTrace: false,
         attributes: { ...at(incarnation), "frond.job": job, "frond.call": call },
       }),
     live: (effect, incarnation, run) =>
-      Effect.withSpan(effect, "Frond.live", {
+      withSpanWithoutValue(effect, "Frond.live", {
         root: true,
         captureStackTrace: false,
         attributes: { ...at(incarnation), "frond.live.run": run },
@@ -136,7 +150,7 @@ export const workflowSpansOf = (runtimeId: string): WorkflowSpans => {
   const span =
     (name: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>, workflow: string, run: number) =>
-      Effect.withSpan(effect, name, {
+      withSpanWithoutValue(effect, name, {
         root: true,
         captureStackTrace: false,
         attributes: {
