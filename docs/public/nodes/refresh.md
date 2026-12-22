@@ -72,9 +72,16 @@ class FloorPlan extends Frond.Node(
     ),
   }
 ) {}
+
+export const refreshFloor = (runtime: Frond.Runtime, filter: string) =>
+  runtime.handle(FloorPlan).refresh({ filter });
 ```
 
-A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two. `Model.restore` inside the recipe throws `sorus/made-in-recipe`, and the refresh ends in `Defect`: the call decodes, which makes boxes, and a recipe runs again when the refresh lands. `write.restore` throws `sorus/restore-plain-field` when a plain field, one without `$`, differs between the decoded instance and the held one, such as `Floor`'s `id`; thrown inside the recipe, it also ends the refresh in `Defect`.
+A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two.
+
+Do not call `Model.restore` inside the recipe: it decodes there, and the refresh ends in `Defect`. When the decode makes boxes, as `Floor`'s does, the error is `sorus/made-in-recipe`, because a recipe runs again when the refresh lands. A schema that makes none gets `sorus/realm-write-in-recipe`, and data that does not fit the schema throws as it does from `Model.decode`.
+
+`write.restore` requires the held model's own plain fields, those without `$` such as `Floor`'s `id`, to equal the decoded instance's. A difference throws `sorus/restore-plain-field`, and the refresh ends in `Defect`. A collection row is not held to this: when a row under a held key has other plain fields, the decoded row replaces it. `Model.context` fields are not compared, and the held instance keeps its services.
 
 ## Rules
 
