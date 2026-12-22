@@ -1802,7 +1802,10 @@ describe("a model restored inside a refresh", () => {
     await run(catalog.validity.invalidate);
     expect(readyResult(peek(realm, catalog.validity.state))._tag).toBe("Stale");
 
-    await errorOf(catalog.refresh({ filter: "broken" }));
+    expect(await errorOf(catalog.refresh({ filter: "broken" }))).toMatchObject({
+      _tag: "Failed",
+      failure: "broken",
+    });
 
     expect(readyResult(peek(realm, catalog.validity.state))._tag).toBe("Stale");
     expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
@@ -1818,7 +1821,7 @@ describe("a model restored inside a refresh", () => {
     const error = await errorOf(catalog.refresh({ filter: "moved" }));
 
     expect(error._tag).toBe("Defect");
-    expect((error as { defect: unknown }).defect).toMatchObject({
+    expect(error._tag === "Defect" ? error.defect : undefined).toMatchObject({
       code: "sorus/restore-plain-field",
     });
     expect(held.id).toBe("shop");
