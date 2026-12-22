@@ -149,8 +149,9 @@ own, and lands its writes one by one with nothing to take them back.
      superseded drops the writes and leaves the landed params.
    - A `Model.Schema` result takes a fetched value through
      `Model.decode` outside `context.update` and `write.restore` inside
-     it. `Model.restore` inside the recipe throws, with
-     `sorus/made-in-recipe` when its decode makes a box or a collection.
+     it. Do not decode or restore new models inside the recipe: the refresh
+     ends in `Defect`, with a code that depends on what decoding reaches
+     first.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 7. **A node runs one call at a time; `admission` decides what a second
