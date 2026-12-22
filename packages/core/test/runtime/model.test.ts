@@ -320,7 +320,7 @@ const workOf = (event: Frond.RuntimeEvent): string | undefined => {
 };
 
 /**
- * What is wrong with a run's spans: one still open, one that carries a success value from a body,
+ * What is wrong with a run's spans: one still open, one that carries a success value,
  * one whose work no start event names or that another span already took, one other than a call's
  * that has a parent, or work that ran with no span: a close, or work that did not end interrupted.
  * Work interrupted before its first turn has a start event and no span.
@@ -366,11 +366,7 @@ const spanFaults = (
     ]);
     if (span.status._tag !== "Ended") {
       faults.push(`${text} never ended`);
-    } else if (
-      span.name !== "Frond.close" &&
-      Exit.isSuccess(span.status.exit) &&
-      span.status.exit.value !== undefined
-    ) {
+    } else if (Exit.isSuccess(span.status.exit) && span.status.exit.value !== undefined) {
       faults.push(`${text} kept a success value`);
     }
     if (span.name !== "Frond.call" && Option.isSome(span.parent)) {

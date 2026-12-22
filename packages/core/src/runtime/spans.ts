@@ -3,7 +3,7 @@
 // Each acquire, call body, live run, close, workflow program and recover runs inside one span,
 // opened with `Effect.withSpan` in the fiber that runs the work, so the tracer in the context the
 // runtime was started in owns it. A span carries the runtime's id and the ids its work's events
-// carry. A span that wraps a body ends without its success value, which may hold node data.
+// carry. A span ends without its work's success value, which may hold node data.
 //
 // Work fibers are forked in the context the runtime captured when it started, so a span that took
 // the span current there would hang every piece of work off the host's start. An acquire, a live
@@ -112,7 +112,7 @@ export const spansOf = (at: Where): Spans => {
         attributes: { ...at(incarnation), "frond.live.run": run },
       }),
     close: (effect, incarnation, job) =>
-      Effect.withSpan(effect, "Frond.close", {
+      withSpanWithoutValue(effect, "Frond.close", {
         root: true,
         captureStackTrace: false,
         attributes: { ...at(incarnation), "frond.job": job },

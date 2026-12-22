@@ -428,6 +428,40 @@ describe("the runtime's spans", () => {
     expect(failures).toEqual([defect]);
   });
 
+  test("end every close's span without a value, whether or not a finalizer died", async () => {
+    const { runtime, spans, failures, recording } = traced();
+    const defect = new Error("finalizer died");
+    class Till extends Frond.Node(
+      {
+        name: "Till",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            yield* Effect.addFinalizer(() => Effect.die(defect));
+            return ctx.dependencies.ledger.result;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Till).read);
+    await run(runtime.stop);
+    const events = await run(Fiber.join(recording));
+    expect(named(spans, "Frond.close").map(exitOf)).toEqual([Exit.void, Exit.void]);
+    const ends = events.flatMap((event) =>
+      event._tag === "CloseEnded" ? [{ node: event.node, end: event.end }] : []
+    );
+    expect(byText(ends)).toEqual([
+      { node: "Ledger", end: "Success" },
+      { node: "Till", end: "Defect" },
+    ]);
+    expect(failures).toEqual([defect]);
+  });
+
   test("carry no key, params, input or result from a node's work", async () => {
     const { runtime, spans } = traced();
     class Vault extends Frond.Node(
@@ -479,7 +513,7 @@ describe("the runtime's spans", () => {
     }).toEqual({
       call: [Exit.void, Exit.void],
       live: [Exit.void, Exit.void],
-      close: [Exit.succeed("Success")],
+      close: [Exit.void],
     });
   });
 

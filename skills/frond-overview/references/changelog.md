@@ -10,8 +10,9 @@ pages it links show the current API, with no migration guide.
 
 ## 1.0.0-beta.1
 
-- **Fix.** A span of acquire, operation, refresh, live, workflow, or recovery work that succeeds
-  ends with no value: an app's tracer no longer receives the node or the body's result.
+- **Fix.** A span of acquire, operation, refresh, live, close, workflow, or recovery work that
+  succeeds ends with no value: an app's tracer no longer receives the node, a body's result, or how
+  a close ended, which `CloseEnded` carries.
   [Observability](https://frondruntime.dev/docs/tools/observability)
 
 ## 1.0.0-beta.0
