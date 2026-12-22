@@ -24,9 +24,16 @@ const FeedRoute = () => {
   const [cleared, setCleared] = useState<typeof handle>();
   useEffect(() => {
     onScreen.current = handle;
+    let entering = true;
     // Nothing reads until what an earlier visit left behind is gone.
-    void Frond.runEffect(handle.evict).then(() => setCleared(handle));
+    void Frond.runEffect(handle.evict).then(() => {
+      // An eviction can answer after its effect was cleaned up, as a hidden `Activity` does.
+      if (entering) {
+        setCleared(handle);
+      }
+    });
     return () => {
+      entering = false;
       onScreen.current = undefined;
       setCleared(undefined);
       // `StrictMode` runs the effect again at once, before this microtask.
