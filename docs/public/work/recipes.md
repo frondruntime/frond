@@ -19,7 +19,7 @@ The page number is a param, so a refresh aimed at it replaces the rows, and a la
 
 ## A write whose outcome is unknown
 
-A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](./validity.md)).
+A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](./validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
 
 <!-- region recipes.ts#unknown -->
 
@@ -40,3 +40,10 @@ Each step is one node's operation, and `recover` puts right the step that landed
 An effect cleanup evicts the node, and the next mount reads it again. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads. Under React's `StrictMode` the cleanup also runs once after the first mount, so development loads the node twice.
 
 <!-- region recipes.leave.tsx#leave -->
+
+## See also
+
+- [Validity](./validity.md): what marks a value stale and what refreshes it
+- [Operations](./operations.md): admission, timeouts, and what a failed call leaves
+- [Workflows](./workflows.md): `recover` and how runs queue
+- [Lifetime and cleanup](../failures/lifetime.md): what an evict ends

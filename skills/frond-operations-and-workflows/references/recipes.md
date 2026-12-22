@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/work/recipes.md.
 
-Sections: Load more by cursor, Pages by number, A write whose outcome is unknown, A protocol violation answered as a value, A confirmation over two nodes, Clear a node when its screen is left.
+Sections: Load more by cursor, Pages by number, A write whose outcome is unknown, A protocol violation answered as a value, A confirmation over two nodes, Clear a node when its screen is left, See also.
 
 ## Load more by cursor
 
@@ -110,7 +110,7 @@ const showPage = (runtime: Frond.Runtime, page: number) =>
 
 ## A write whose outcome is unknown
 
-A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)).
+A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale, so the next read asks the server. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -307,3 +307,10 @@ const FeedScreen = () => {
   );
 };
 ```
+
+## See also
+
+- [Validity](validity.md): what marks a value stale and what refreshes it
+- [Operations](operations.md): admission, timeouts, and what a failed call leaves
+- [Workflows](workflows.md): `recover` and how runs queue
+- [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime): what an evict ends

@@ -97,6 +97,8 @@ test("a status outside the protocol is recorded and answered as a value", async 
 
   expect(await Effect.runPromise(delivery.operations.parse("lost"))).toBe("unknown");
   expect(seen).toEqual(["delivery status outside the protocol"]);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(runtime.reported).toEqual([]);
 });
 
 test("a booking whose charge fails releases the seat it held", async () => {
