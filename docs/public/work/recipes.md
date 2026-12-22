@@ -37,7 +37,9 @@ Each step is one node's operation, and `recover` puts right the step that landed
 
 ## Clear a node when its screen is left
 
-The route evicts the node when it is left, and the next visit reads it again. The effect sits above the `Suspense` boundary of the component that reads the node: an eviction from the reading component's own cleanup loops under `StrictMode`, since each cleanup evicts and each suspended render reads again. The eviction waits one microtask because `StrictMode` runs a cleanup and then the effect again at once, which is not leaving. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads.
+The route evicts the node when it is left, and again on entry before anything reads it, so the next visit reads it again. Entry needs its own eviction because a `key` that remounts the route commits the new visit before the old one's has run. The effect sits above the `Suspense` boundary of the component that reads the node: an eviction from the reading component's own cleanup loops under `StrictMode`, since each cleanup evicts and each suspended render reads again. The eviction on leaving waits one microtask because `StrictMode` runs a cleanup and then the effect again at once, which is not leaving. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads.
+
+The rows render only after the entry's eviction answers, so a visit starts no read before React has committed it: a transition into the route that is abandoned first loads nothing.
 
 <!-- region recipes.leave.tsx#leave -->
 

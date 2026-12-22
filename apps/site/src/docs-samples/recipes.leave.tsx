@@ -2,7 +2,7 @@
 import { Frond } from "@frondruntime/core";
 import { useHandle, useNode } from "@frondruntime/react";
 import { useValue } from "@frondruntime/sorus-react";
-import { Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Feed } from "./recipes";
 
 // #region leave
@@ -21,10 +21,14 @@ const FeedRows = () => {
 const FeedRoute = () => {
   const handle = useHandle(Feed);
   const onScreen = useRef<typeof handle>(undefined);
+  const [cleared, setCleared] = useState<typeof handle>();
   useEffect(() => {
     onScreen.current = handle;
+    // Nothing reads until what an earlier visit left behind is gone.
+    void Frond.runEffect(handle.evict).then(() => setCleared(handle));
     return () => {
       onScreen.current = undefined;
+      setCleared(undefined);
       // `StrictMode` runs the effect again at once, before this microtask.
       queueMicrotask(() => {
         if (onScreen.current !== handle) {
@@ -33,11 +37,7 @@ const FeedRoute = () => {
       });
     };
   }, [handle]);
-  return (
-    <Suspense fallback="Loading">
-      <FeedRows />
-    </Suspense>
-  );
+  return <Suspense fallback="Loading">{cleared === handle ? <FeedRows /> : "Loading"}</Suspense>;
 };
 
 // #endregion
