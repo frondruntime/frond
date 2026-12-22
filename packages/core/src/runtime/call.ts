@@ -23,7 +23,7 @@ import {
   fork,
   type InstanceState,
   reportDefect,
-  validityBoxOf,
+  validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
 import { noteSpan } from "./spans";
@@ -214,13 +214,22 @@ const bodyOf = <A>(
     const refresh = shared.options.refresh;
     return refresh === undefined
       ? undefined
-      : (ctx, record) =>
-          refresh.body({
+      : (ctx, record) => {
+          let validity: RefreshContext<A>["validity"] | undefined;
+          return refresh.body({
             ...ctx,
             params: call.input,
             update: stagedUpdate(shared, heldOf(shared, job, record), call.name, visible),
-            validity: { state: validityBoxOf(shared) },
+            get validity() {
+              validity ??= {
+                get state() {
+                  return validityStateOf(shared);
+                },
+              };
+              return validity;
+            },
           });
+        };
   }
   const operation = shared.operations.get(call.name);
   if (operation === undefined) {

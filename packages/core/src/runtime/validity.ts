@@ -27,7 +27,7 @@ import {
   type InstanceState,
   newestRefresh,
   stateOf,
-  validityBoxOf,
+  validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
 import { baseParams } from "./refreshRouting";
@@ -206,8 +206,8 @@ export const validityFor = <A>(
   incarnation?: number
 ): ErasedValidity =>
   shared.rule.policy === "static"
-    ? { state: validityBoxOf(shared) }
-    : { state: validityBoxOf(shared), invalidate: invalidate(shared, jobs, incarnation) };
+    ? { state: validityStateOf(shared) }
+    : { state: validityStateOf(shared), invalidate: invalidate(shared, jobs, incarnation) };
 
 const invalidated: CallWord = { _tag: "Invalidate" };
 
@@ -223,9 +223,9 @@ export const callValidity = <A>(
   held: () => CallRecord | undefined
 ): ErasedValidity =>
   shared.rule.policy === "static"
-    ? { state: validityBoxOf(shared) }
+    ? { state: validityStateOf(shared) }
     : {
-        state: validityBoxOf(shared),
+        state: validityStateOf(shared),
         invalidate: Effect.sync(() => {
           const holding = held();
           if (holding !== undefined) {

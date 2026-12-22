@@ -40,7 +40,7 @@ type InstanceField =
   | "landedBox"
   | "clock"
   | "rule"
-  | "validityBox"
+  | "validityProjection"
   | "validity"
   | "staleMarks"
   | "postedRefresh"

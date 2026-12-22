@@ -2640,9 +2640,10 @@ const runLifecycle = (
             function* (ctx) {
               const shard = ctx.key.shard;
               const body = startBody("refresh", shard);
+              const validity = ctx.validity.state;
               const checkValidity = () => {
+                const seen = Source.peek(validity)._tag;
                 const expected = Source.peek(handleOf(shard).validity.state)._tag;
-                const seen = Source.peek(ctx.validity.state)._tag;
                 if (seen !== expected) {
                   fault("refreshValidity", `shard ${shard} saw ${seen}, expected ${expected}`);
                 }

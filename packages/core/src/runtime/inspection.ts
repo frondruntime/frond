@@ -138,7 +138,10 @@ export const readInstance = <A, E>(
         shared.refreshBox === undefined ? refreshStateOf(shared) : read(shared.refreshBox),
       busy: shared.busyBox === undefined ? busyOf(shared) : read(shared.busyBox),
       landedAt: shared.landedBox === undefined ? landedAtOf(shared) : read(shared.landedBox),
-      validity: shared.validityBox === undefined ? validityOf(shared) : read(shared.validityBox),
+      validity:
+        shared.validityProjection === undefined
+          ? validityOf(shared)
+          : read(shared.validityProjection.state),
     })
   );
   const call = phase._tag === "Running" ? phase.call.name : undefined;

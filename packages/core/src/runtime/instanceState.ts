@@ -3,7 +3,7 @@
 // incarnation lifecycle, the lane's calls, the requests, and the refresh routing all read and write
 // this one record, each field at the moment its part needs it, so no part keeps a copy that could
 // go stale.
-import { Box, Computed, type Realm, type Write } from "@frondruntime/sorus-effect";
+import { Atom, Box, Computed, type Realm, type Write } from "@frondruntime/sorus-effect";
 import {
   Clock,
   Context,
@@ -131,8 +131,8 @@ export interface InstanceState<A> {
   readonly clock: Clock.Clock;
   /** How the node's value goes stale. */
   readonly rule: ValidityRule;
-  /** Whether the value the instance holds is current, written from `validity` by each job. */
-  validityBox: Box<ValidityState> | undefined;
+  /** The observable validity projection, made on first use. */
+  validityProjection: ValidityProjection | undefined;
   /** Whether the value the instance holds is current, stale, or stale and held. */
   validity: InstanceValidity;
   /**
@@ -259,7 +259,7 @@ export const noValidity: InstanceValidity = { _tag: "Current", from: undefined }
 export const landedAtOf = <A>(shared: InstanceState<A>): number | undefined =>
   hasValue(shared.cell.phase) ? shared.landed : undefined;
 
-/** The validity state the instance's box holds. */
+/** The validity state the instance projects. */
 export const validityOf = <A>(shared: InstanceState<A>): ValidityState =>
   shared.validity._tag !== "Current" && hasValue(shared.cell.phase)
     ? { _tag: "Stale", staleAt: shared.validity.at }
@@ -305,9 +305,32 @@ export const landedBoxOf = <A>(shared: InstanceState<A>): Box<number | undefined
   return shared.landedBox;
 };
 
-export const validityBoxOf = <A>(shared: InstanceState<A>): Box<ValidityState> => {
-  shared.validityBox ??= Box.make(shared.realm, validityOf(shared), { equals: sameValidity });
-  return shared.validityBox;
+// The realm's update records can carry the change signal without exposing a writable value.
+class ValidityProjection {
+  readonly #changed: Atom;
+  #value: ValidityState;
+  readonly state: Computed<ValidityState>;
+
+  constructor(realm: Realm, value: ValidityState) {
+    this.#value = Object.freeze(value);
+    this.#changed = Atom.make(realm);
+    this.state = Computed.make(realm, (read) => {
+      read(this.#changed);
+      return this.#value;
+    });
+  }
+
+  commit(write: Write, value: ValidityState): void {
+    if (!sameValidity(this.#value, value)) {
+      this.#value = Object.freeze(value);
+      write.changed(this.#changed);
+    }
+  }
+}
+
+export const validityStateOf = <A>(shared: InstanceState<A>): Computed<ValidityState> => {
+  shared.validityProjection ??= new ValidityProjection(shared.realm, validityOf(shared));
+  return shared.validityProjection.state;
 };
 
 /** Writes each box made so far from the fields the job left; see the accessors above. */
@@ -327,8 +350,8 @@ export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => 
   if (shared.landedBox !== undefined) {
     write(shared.landedBox, landedAtOf(shared));
   }
-  if (shared.validityBox !== undefined) {
-    write(shared.validityBox, validityOf(shared));
+  if (shared.validityProjection !== undefined) {
+    shared.validityProjection.commit(write, validityOf(shared));
   }
 };
 
@@ -362,7 +385,7 @@ export const makeInstanceState = <A, E>(
     landedBox: undefined,
     clock: Context.get(context, Clock.Clock),
     rule: options.resultValidity ?? staticValidity,
-    validityBox: undefined,
+    validityProjection: undefined,
     validity: noValidity,
     staleMarks: 0,
     postedRefresh: undefined,
