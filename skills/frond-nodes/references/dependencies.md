@@ -287,7 +287,7 @@ test("a thread replies through its channel and shows the reply from the channel'
 - A dependency that fails or dies fails its dependent with `DependencyFailed`, and the dependent's body does not run. Handle that tag where the dependent is read.
 - Derive from a dependency's boxes with a Sorus computed made in the acquire, never a copy, so the dependent follows every write the dependency lands.
 - A call through a view's `operations` runs in the dependency's lane, queued with the dependency's own calls, so a reply never overtakes a post.
-- Read dependencies only from your own node's `context` or `this`. Reading another node's, as `view.node.dependencies`, is an antipattern: it ties the reader to how that node is built, and on a replaced node ([Testing](https://frondruntime.dev/docs/tools/testing)) it throws a `TypeError`.
+- Read dependencies only from your own node's `context` or `this`. Reading another node's, as `view.node.dependencies`, is an antipattern: it ties the reader to how that node is built, and on a replaced node ([Testing](https://frondruntime.dev/docs/tools/testing)) reading a name from it throws a `TypeError`.
 - A node may read another key of its own class. A path that meets the same class and key again is a `DependencyCycle`, a defect raised before any body runs.
 
 ## Answers

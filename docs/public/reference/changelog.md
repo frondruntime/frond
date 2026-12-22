@@ -13,11 +13,13 @@ pages it links show the current API, with no migration guide.
   on the main entry makes one item of that list; it is the same function as `Testing.replace`.
   A fake takes no dependencies and stands in for everything under the original.
   [Lifetime and cleanup](../failures/lifetime.md)
-- **Breaking.** On a replaced node whose original declares dependencies, `dependencies` now throws a
-  `TypeError` naming the replacement when a name is read or when it is listed or copied, under
-  `Testing.replace` and `Testing.ready`. It was an empty object, so code that spread it, took its
-  keys, serialized the instance with `JSON.stringify`, or compared it by value got nothing and ran
-  on. [Testing](../tools/testing.md)
+- **Breaking.** On a replaced node whose original declares dependencies, reading a name from
+  `dependencies` now throws a `TypeError` naming the replacement, and so does listing or copying
+  that record, under `Testing.replace` and `Testing.ready`. It was an empty object. The instance no
+  longer has `dependencies` as its own property, so its keys, its JSON, and a spread copy leave it
+  out. [Testing](../tools/testing.md)
+- **Breaking.** An object typed as `typeof Frond.Runtime`, such as a facade over it, now needs
+  `replace`.
 - **Breaking.** A union of fakes, or of originals, now type-checks in `replace` only when every
   member fits.
   [Testing](../tools/testing.md)
