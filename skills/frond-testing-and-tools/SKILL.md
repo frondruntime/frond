@@ -175,35 +175,6 @@ test("one fake stands in for Directory and everything under it", async () => {
 });
 ```
 
-`Effect.flip` turns a failed read into the value the test asserts on.
-
-```ts
-import { expect, test } from "bun:test";
-import { Frond } from "@frondruntime/core";
-import { Testing } from "@frondruntime/core/testing";
-import { Effect } from "effect";
-import { type Socket } from "./cleanup";
-
-class Offline extends Frond.Node(
-  { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
-  {
-    acquire: Frond.Acquire(
-      function* () {
-        return yield* Effect.fail("offline" as const);
-      },
-      { timeout: "unbounded" }
-    ),
-  }
-) {}
-
-test("a failed read is a value", async () => {
-  await using runtime = await Effect.runPromise(Testing.start({}));
-
-  const error = await Effect.runPromise(Effect.flip(runtime.handle(Offline).read));
-  expect(error).toMatchObject({ _tag: "Failed", failure: "offline" });
-});
-```
-
 ### Devtools
 
 The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes`.

@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/tools/testing.md.
 
-Sections: Example, Rules, Answers, See also.
+Sections: Example, A failed read, Rules, Answers, See also.
 
 ## Example
 
@@ -83,6 +83,8 @@ test("one fake stands in for Directory and everything under it", async () => {
 });
 ```
 
+## A failed read
+
 `Effect.flip` turns a failed read into the value the test asserts on.
 
 ```ts
@@ -90,7 +92,7 @@ import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Effect } from "effect";
-import { type Socket } from "./cleanup";
+import type { Socket } from "./cleanup";
 
 class Offline extends Frond.Node(
   { name: "Offline", key: Frond.Key.singleton(), result: Frond.Result.type<Socket>() },
