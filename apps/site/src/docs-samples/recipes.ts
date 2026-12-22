@@ -67,7 +67,7 @@ class Feed extends Frond.Node(
   }
 ) {}
 
-// The read starts the refresh of a stale list, and `loadMore` waits behind it.
+// The read starts the refresh of a stale list, which a new `loadMore` waits behind.
 const loadMore = (runtime: Frond.Runtime) => {
   const feed = runtime.handle(Feed);
   return Frond.runEffect(Effect.andThen(feed.read, feed.operations.loadMore()));

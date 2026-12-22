@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing, type TestRuntime } from "@frondruntime/core/testing";
 import { type Box, Realm } from "@frondruntime/sorus";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import {
   Archive,
@@ -68,6 +68,57 @@ test("load more on a stale list that nothing read repeats a row", async () => {
   await Effect.runPromise(feed.validity.invalidate);
   await Effect.runPromise(feed.operations.loadMore());
   expect(peek(runtime, result.$rows)).toEqual(["a", "b", "b", "c"]);
+});
+
+test("a load more that joins a running one is replaced by the refresh asked for between", async () => {
+  const history = server();
+  const gate = Effect.runSync(Deferred.make<void>());
+  const asked = Effect.runSync(Deferred.make<void>());
+  let held = false;
+  await using runtime = await startWith({
+    ...history,
+    page: (cursor) => {
+      const answer = history.page(cursor);
+      return held && cursor > 0
+        ? Deferred.succeed(asked, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.andThen(answer)
+          )
+        : answer;
+    },
+  });
+  const feed = runtime.handle(Feed);
+  const { result } = await Effect.runPromise(feed.read);
+
+  held = true;
+  const first = loadMore(runtime);
+  await Effect.runPromise(Deferred.await(asked));
+  history.rows.unshift("new");
+  await Effect.runPromise(feed.validity.invalidate);
+  const second = loadMore(runtime);
+  // Lets the second call join before the running one is let go.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  Effect.runSync(Deferred.succeed(gate, undefined));
+  await Promise.all([first, second]);
+  await Effect.runPromise(Testing.settle(runtime));
+
+  expect(peek(runtime, result.$rows)).toEqual(["new", "a"]);
+});
+
+test("a later page supersedes an earlier one only on a loaded archive", async () => {
+  const pages = async (loaded: boolean) => {
+    await using runtime = await startWith();
+    const archive = runtime.handle(Archive);
+    if (loaded) {
+      await Effect.runPromise(archive.read);
+    }
+    const exits = await Promise.all([showPage(runtime, 1), showPage(runtime, 2)]);
+    const { result } = await Effect.runPromise(archive.read);
+    return { exits: exits.map((exit) => exit._tag), rows: peek(runtime, result.$rows) };
+  };
+
+  expect(await pages(true)).toEqual({ exits: ["Interrupted", "Success"], rows: ["e"] });
+  expect(await pages(false)).toEqual({ exits: ["Success", "Success"], rows: ["e"] });
 });
 
 test("a page number is a param, and a refresh lands that page", async () => {

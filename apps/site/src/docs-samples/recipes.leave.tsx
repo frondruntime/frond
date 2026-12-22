@@ -2,19 +2,11 @@
 import { Frond } from "@frondruntime/core";
 import { useHandle, useNode } from "@frondruntime/react";
 import { useValue } from "@frondruntime/sorus-react";
-import { useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { Feed } from "./recipes";
 
 // #region leave
-const FeedScreen = () => {
-  const handle = useHandle(Feed);
-  // Leaving the screen ends the node, so the next visit loads it again.
-  useEffect(
-    () => () => {
-      void Frond.runEffect(handle.evict);
-    },
-    [handle]
-  );
+const FeedRows = () => {
   const rows = useValue(useNode(Feed).result.$rows);
   return (
     <ul>
@@ -25,6 +17,29 @@ const FeedScreen = () => {
   );
 };
 
+// The route does not read the node, so it is mounted while its rows still load.
+const FeedRoute = () => {
+  const handle = useHandle(Feed);
+  const onScreen = useRef<typeof handle>(undefined);
+  useEffect(() => {
+    onScreen.current = handle;
+    return () => {
+      onScreen.current = undefined;
+      // `StrictMode` runs the effect again at once, before this microtask.
+      queueMicrotask(() => {
+        if (onScreen.current !== handle) {
+          void Frond.runEffect(handle.evict);
+        }
+      });
+    };
+  }, [handle]);
+  return (
+    <Suspense fallback="Loading">
+      <FeedRows />
+    </Suspense>
+  );
+};
+
 // #endregion
 
-export { FeedScreen };
+export { FeedRoute };

@@ -203,7 +203,7 @@ own, and lands its writes one by one with nothing to take them back.
    - A read of a stale value answers the held result at once and starts
      one refresh, which later reads share.
    - A successful refresh does not mean `Current`: a joined refresh that
-     began before a mark lands the value `Stale`. A call made while
+     had started before a mark lands the value `Stale`. A call made while
      `Stale` can wait behind that refresh and run, so a check of
      `validity.state` is no guard against acting on older data.
    - A refresh that fails on a stale value holds until the next

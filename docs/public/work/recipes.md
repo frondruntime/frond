@@ -5,15 +5,15 @@ description: Read when paging a list, handling a write that did not answer, reco
 
 ## Load more by cursor
 
-The first page lands in the acquire, `loadMore` appends the next one, and the refresh of a stale list starts over from the first page. A node runs one call at a time, so a `loadMore` never interleaves with a refresh.
+The first page lands in the acquire, `loadMore` appends the next one, and the refresh of a stale list starts over from the first page. A node runs one call at a time, so a `loadMore` and a refresh never run together. Which runs first is not always the order they were asked in: a `loadMore` made while another runs or waits joins it, ahead of a refresh asked for in between, and that refresh then replaces the rows that call appended.
 
 <!-- region recipes.ts#cursor -->
 
-A caller reads before `loadMore`: the read of a stale list starts its refresh, and `loadMore` waits behind it. With no read and no watcher no refresh starts, and `loadMore` appends a new page to the old ones of a list that stays `Stale`: a row the server has since pushed onto that page shows twice. It does the same after a refresh that failed, until the next `invalidate` ([Validity](./validity.md)).
+A caller reads before `loadMore`: the read of a stale list starts its refresh, and a `loadMore` that joins no earlier one waits behind it. With no read and no watcher no refresh starts, and `loadMore` appends a new page to the old ones of a list that stays `Stale`: a row the server has since pushed onto that page shows twice. It does the same after a refresh that failed, until the next `invalidate` ([Validity](./validity.md)).
 
 ## Pages by number
 
-The page number is a param, so a refresh aimed at it replaces the rows, and a later page asked for while one loads supersedes it ([Params and refresh](../nodes/refresh.md)).
+The page number is a param, so a refresh aimed at it replaces the rows ([Params and refresh](../nodes/refresh.md)). On a loaded archive, a later page asked for while a refresh runs supersedes it, and the earlier call answers `Interrupted`. An archive that holds nothing acquires instead, which no page request supersedes: a second page asked for meanwhile loads after it, and both calls succeed.
 
 <!-- region recipes.ts#pages -->
 
@@ -37,7 +37,7 @@ Each step is one node's operation, and `recover` puts right the step that landed
 
 ## Clear a node when its screen is left
 
-An effect cleanup evicts the node, and the next mount reads it again. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads. Under React's `StrictMode` the cleanup also runs right after every mount, so in development every visit loads the node twice, and the screen can briefly show the evicted incarnation's values.
+The route evicts the node when it is left, and the next visit reads it again. The effect sits above the `Suspense` boundary of the component that reads the node: an eviction from the reading component's own cleanup loops under `StrictMode`, since each cleanup evicts and each suspended render reads again. The eviction waits one microtask because `StrictMode` runs a cleanup and then the effect again at once, which is not leaving. An evict ends the incarnation for every reader and dependent, so this fits a node only this screen reads.
 
 <!-- region recipes.leave.tsx#leave -->
 
