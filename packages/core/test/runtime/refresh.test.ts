@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { Atom, Box, Computed, Realm } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Atom, Box, Computed, Model, Realm } from "@frondruntime/sorus-effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import { Frond } from "../../src/index";
 import { readyResult } from "../readyResult";
 import { errorOf, host, open, release, run, turns } from "./runtimeTestFixtures";
@@ -1657,3 +1657,216 @@ export const contracts = () => {
   );
   return [handles];
 };
+
+class CatalogRow extends Model.Schema<CatalogRow>("CatalogRow")({
+  id: Schema.String,
+  $title: Model.boxField(Schema.String),
+}) {}
+
+class CatalogModel extends Model.Schema<CatalogModel>("Catalog")({
+  id: Schema.String,
+  $total: Model.boxField(Schema.Number),
+  $rows: Model.collectionField(CatalogRow, { keyOf: (row) => row.id }),
+}) {}
+
+/**
+ * A catalog held as one model. Its refresh decodes the answer outside the recipe, restores it
+ * inside `context.update`, then waits on the next gate in `gates`, if any. After that it fails for
+ * the filter `broken` and interrupts itself for `interrupted`. The answer for `moved` has another
+ * `id`.
+ */
+const catalogNode = (gates: Array<Deferred.Deferred<void>> = []) =>
+  class Catalog extends Frond.Node(
+    {
+      name: "Catalog",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<CatalogModel>(),
+      params: Frond.Params(() => ({ filter: "all" })),
+      resultValidity: { policy: "manual" },
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (context) {
+          yield* Effect.void;
+          return Model.decode(
+            context.realm,
+            CatalogModel
+          )({ id: "shop", total: 1, rows: [{ id: "a", title: "Lamp" }] });
+        },
+        { timeout: "unbounded" }
+      ),
+      refresh: Frond.Refresh(
+        function* (context) {
+          const next = Model.decode(
+            context.realm,
+            CatalogModel
+          )({
+            id: context.params.filter === "moved" ? "other" : "shop",
+            total: 2,
+            rows: [
+              { id: "a", title: "Desk lamp" },
+              { id: "b", title: "Chair" },
+            ],
+          });
+          context.update((_read, write) => {
+            write.restore(context.result, next);
+          });
+          const gate = gates.shift();
+          if (gate !== undefined) {
+            yield* Deferred.await(gate);
+          }
+          if (context.params.filter === "broken") {
+            return yield* Effect.fail("broken" as const);
+          }
+          if (context.params.filter === "interrupted") {
+            return yield* Effect.interrupt;
+          }
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {};
+
+const catalogOf = (realm: Realm, model: CatalogModel) =>
+  Realm.untracked(realm, (read) => {
+    const rows = read(model.$rows.keys).map((id) => read.row(model.$rows, id));
+    return {
+      total: read(model.$total),
+      titles: rows.map((row) => (row === undefined ? undefined : read(row.$title))),
+      rows,
+    };
+  });
+
+describe("a model restored inside a refresh", () => {
+  test("lands into the held instance, its rows under held keys kept, when the refresh succeeds", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(catalogNode());
+    const held = (await run(catalog.read)).result;
+    const lamp = catalogOf(realm, held).rows[0];
+
+    await run(catalog.refresh({ filter: "lamps" }));
+
+    const after = catalogOf(realm, held);
+    expect((await run(catalog.read)).result).toBe(held);
+    expect(after.total).toBe(2);
+    expect(after.titles).toEqual(["Desk lamp", "Chair"]);
+    expect(after.rows[0]).toBe(lamp);
+    expect(peek(realm, catalog.params)).toEqual({ filter: "lamps" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("does not show while the body still runs", async () => {
+    const { realm, runtime, failures } = host();
+    const gate = open();
+    const catalog = runtime.handle(catalogNode([gate]));
+    const held = (await run(catalog.read)).result;
+    const moving = Effect.runFork(catalog.refresh({ filter: "lamps" }));
+    await run(turns);
+
+    expect(peek(realm, catalog.refreshState)).toEqual({ _tag: "Running" });
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+
+    release(gate);
+    await run(Fiber.join(moving));
+    expect(catalogOf(realm, held)).toMatchObject({ total: 2, titles: ["Desk lamp", "Chair"] });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("is rolled back when the refresh fails after it", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(catalogNode());
+    const held = (await run(catalog.read)).result;
+    const before = catalogOf(realm, held);
+
+    expect(await errorOf(catalog.refresh({ filter: "broken" }))).toMatchObject({
+      _tag: "Failed",
+      failure: "broken",
+    });
+
+    const after = catalogOf(realm, held);
+    expect(after.total).toBe(1);
+    expect(after.titles).toEqual(["Lamp"]);
+    expect(after.rows).toHaveLength(1);
+    expect(after.rows[0]).toBe(before.rows[0]);
+    expect(peek(realm, catalog.params)).toEqual({ filter: "all" });
+    expect(readyResult(peek(realm, catalog.validity.state))).toEqual({ _tag: "Current" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("is rolled back when the body interrupts itself after it", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(catalogNode());
+    const held = (await run(catalog.read)).result;
+
+    expect((await errorOf(catalog.refresh({ filter: "interrupted" })))._tag).toBe("Defect");
+
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+    expect(peek(realm, catalog.params)).toEqual({ filter: "all" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("is rolled back when a superseding refresh fails", async () => {
+    const { realm, runtime, failures } = host();
+    const gate = open();
+    const catalog = runtime.handle(catalogNode([gate]));
+    const held = (await run(catalog.read)).result;
+    const superseded = Effect.runFork(catalog.refresh({ filter: "lamps" }));
+    await run(turns);
+
+    expect(await errorOf(catalog.refresh({ filter: "broken" }))).toMatchObject({
+      _tag: "Failed",
+      failure: "broken",
+    });
+    expect(await errorOf(Fiber.join(superseded))).toEqual({
+      _tag: "Interrupted",
+      reason: "Superseded",
+    });
+    release(gate);
+    await run(turns);
+
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+    expect(peek(realm, catalog.params)).toEqual({ filter: "all" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("that fails leaves a stale value Stale", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(catalogNode());
+    const held = (await run(catalog.read)).result;
+    await run(catalog.validity.invalidate);
+    expect(readyResult(peek(realm, catalog.validity.state))._tag).toBe("Stale");
+
+    expect(await errorOf(catalog.refresh({ filter: "broken" }))).toMatchObject({
+      _tag: "Failed",
+      failure: "broken",
+    });
+
+    expect(readyResult(peek(realm, catalog.validity.state))._tag).toBe("Stale");
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("ends the refresh in Defect when a root plain field differs", async () => {
+    const { realm, runtime, failures } = host();
+    const catalog = runtime.handle(catalogNode());
+    const held = (await run(catalog.read)).result;
+
+    const error = await errorOf(catalog.refresh({ filter: "moved" }));
+
+    expect(error._tag).toBe("Defect");
+    expect(error._tag === "Defect" ? error.defect : undefined).toMatchObject({
+      code: "sorus/restore-plain-field",
+    });
+    expect(held.id).toBe("shop");
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+    expect(peek(realm, catalog.params)).toEqual({ filter: "all" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+});

@@ -17,6 +17,72 @@ A screen reads `Directory` with `Frond.Params.keep`, starts its field from `hand
 
 <!-- region directory.tsx#screen -->
 
+## A model result
+
+A refresh of a `Model.Schema` result from `@frondruntime/sorus-effect` decodes the answer outside `context.update` and restores it inside the recipe. The result stays the instance the acquire made, and the restore lands or is dropped with the refresh's other writes.
+
+`FloorPlan` holds one floor of rooms as a model. Its acquire decodes the first answer, and its refresh decodes the next one and restores it into the floor the acquire made.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Model } from "@frondruntime/sorus-effect";
+import { Effect, Schema } from "effect";
+
+class Room extends Model.Schema<Room>("Room")({
+  id: Schema.String,
+  $title: Model.boxField(Schema.String),
+}) {}
+
+class Floor extends Model.Schema<Floor>("Floor")({
+  id: Schema.String,
+  $rooms: Model.collectionField(Room, { keyOf: (room) => room.id }),
+}) {}
+
+// Stands for the request: the answer is wire data, not yet a `Floor`.
+const fetchFloor = (filter: string) =>
+  Effect.succeed({
+    id: "ground",
+    rooms: [{ id: "lobby", title: filter === "all" ? "Lobby" : "Main lobby" }],
+  });
+
+class FloorPlan extends Frond.Node(
+  {
+    name: "FloorPlan",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<Floor>(),
+    params: Frond.Params(() => ({ filter: "all" })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        return Model.decode(context.realm, Floor)(answer);
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        const next = Model.decode(context.realm, Floor)(answer);
+        context.update((_read, write) => {
+          write.restore(context.result, next);
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+  }
+) {}
+
+export const refreshFloor = (runtime: Frond.Runtime, filter: string) =>
+  runtime.handle(FloorPlan).refresh({ filter });
+```
+
+A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two.
+
+Do not call `Model.decode` or `Model.restore` inside the recipe: a decode makes instances, and a recipe runs again when the refresh lands. A refresh whose recipe calls `Model.restore` ends in `Defect`. For `Floor` and an answer that fits it, the defect's code is `sorus/made-in-recipe`, because the decode makes a collection, and a box for each room. An answer that does not fit the schema also ends the node in `Defect`, but the schema failure has no code.
+
+`write.restore` requires the held model's own plain fields, those without `$` such as `Floor`'s `id`, to equal the decoded instance's. A difference throws `sorus/restore-plain-field`, and the refresh ends in `Defect`. A collection row is not held to this: when a row under a held key has other plain fields, the decoded row replaces it. `Model.context` fields are not compared, and the held instance keeps its services.
+
 ## Rules
 
 - Params are a plain object of plain data, and a refresh aims at the whole object, never a patch, so a field it omits is not carried over. Params compare by value, as a key does.
