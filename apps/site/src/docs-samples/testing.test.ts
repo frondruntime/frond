@@ -4,6 +4,7 @@ import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
+import type { Socket } from "./cleanup";
 import { Directory } from "./dependencies";
 import { Room } from "./start";
 
