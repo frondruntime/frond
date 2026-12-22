@@ -126,7 +126,7 @@ export function DirectoryScreen() {
 | --- | --- |
 | `params: Frond.Params((key) => P)` | The node's first params, read once per instance from its key, so params a refresh landed end with the instance. A node that declares `params` declares a `refresh`. |
 | `refresh: Frond.Refresh(body, options)` | Declares how the node fetches again. The body reads `context.params`, the params it aims at. |
-| `RefreshContext` | An operation's context without `validity`, plus `update(recipe)`, which stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. |
+| `RefreshContext` | The body reads its aimed params as `context.params` and the landed params through the computed at `context.self<T>().params`. Its read-only `context.validity.state` is a Sorus computed of `Current` or `Stale` and reflects invalidations during the body. `update(recipe)` stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. |
 | `RefreshOptions` | `timeout`, required, bounds the body once the lane runs it. |
 | `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. With no params it aims at the params in flight, else the landed ones. |
 | `RefreshCall` | The type of `handle.refresh`: no argument for a node without params. Params that are not plain data, or params for a node that declares none, die with a `TypeError`. |

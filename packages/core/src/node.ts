@@ -202,7 +202,11 @@ export interface OperationDefinition<A> {
 export interface RefreshDefinition<A> {
   // A method, so a node class of any result stays a dependency of the erased node type.
   body(
-    ctx: ErasedContext & { readonly result: A; readonly update: RefreshContext<A>["update"] }
+    ctx: ErasedContext & {
+      readonly result: A;
+      readonly update: RefreshContext<A>["update"];
+      readonly validity: RefreshContext<A>["validity"];
+    }
   ): Effect.Effect<void, unknown, Scope.Scope>;
 }
 

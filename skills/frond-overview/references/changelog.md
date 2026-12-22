@@ -3,10 +3,17 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/changelog.md.
 
-Sections: 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
+Sections: 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
 
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## 1.0.0-beta.1
+
+### Added
+
+- Refresh bodies can read live result validity through `context.validity.state`. A paging refresh
+  can reload every page when the result is stale. [Params and refresh](https://frondruntime.dev/docs/nodes/refresh)
 
 ## 1.0.0-beta.0
 

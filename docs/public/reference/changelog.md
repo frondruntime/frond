@@ -6,6 +6,13 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## 1.0.0-beta.1
+
+### Added
+
+- Refresh bodies can read live result validity through `context.validity.state`. A paging refresh
+  can reload every page when the result is stale. [Params and refresh](../nodes/refresh.md)
+
 ## 1.0.0-beta.0
 
 Published to npm under the `next` tag. Frond, Sorus, and Sorus Form now share one version: the

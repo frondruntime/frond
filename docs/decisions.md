@@ -514,6 +514,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   names Sorus's stage API in `runtime/stage.ts` alone, since that API changes with Sorus's rewrite.
 - A refresh never cascades on its own: a node that wants its dependencies refreshed calls
   `ctx.dependencies.x.refresh` in its own refresh.
+- A refresh body reads the node's live validity through the read-only computed at
+  `ctx.validity.state`, so a paging refresh can reload every page when the held result is stale.
 - A node declares how its value goes stale as `resultValidity`, an object so later policies and an
   expiry fit beside the first ones: `{ policy: "static" }` by default, `{ policy: "manual" }`, and
   `{ policy: "timeBound", staleAfter }`. A manual or time-bound node declares a refresh. Staleness
@@ -558,8 +560,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 
 ## Live
 
-- A node declares one live body, `live: Frond.Live(function* (ctx) { ... })`, handed a refresh body's context
-  and `subscribe`: the `result`, `key`, `dependencies`, `params`, `realm`, `publish`, `update`, and
+- A node declares one live body, `live: Frond.Live(function* (ctx) { ... })`, handed the
+  `result`, `self`, `key`, `dependencies`, `params`, `realm`, `publish`, `update`, and
   `subscribe`. It writes the result's boxes
   with `ctx.update` and calls its dependencies through their views; it never changes the node's
   phase.

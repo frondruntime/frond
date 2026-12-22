@@ -2,14 +2,14 @@
 // incarnation: `refresh: Frond.Refresh(function* (ctx) { ... }, { timeout })`. Its body runs in the
 // node's lane as a `latest` operation named `refresh` does, whose input is the params it aims at:
 // it joins a refresh in flight that aims at the same params and supersedes one that aims elsewhere.
-// It reads the params it aims at as `ctx.params`, and writes the result's boxes with `ctx.update`,
-// which holds them back until the refresh lands.
+// It reads the params it aims at as `ctx.params` and the landed params from `ctx.self<T>().params`.
+// It writes the result's boxes with `ctx.update`, which holds them back until the refresh lands.
 // A refresh is handed the whole params it aims at, or none to fetch again at the params already in
 // flight, else at the landed ones. The params it aimed at become the node's params once it
 // succeeds; a refresh that fails or is interrupted leaves them as they were. A refresh of a node
 // with no incarnation is that node's acquire instead: it sets the params at once, and they stay
 // however the acquire ends.
-import type { Read, Write } from "@frondruntime/sorus-effect";
+import type { Computed, Read, Write } from "@frondruntime/sorus-effect";
 import type { Effect, Scope } from "effect";
 import type { DependencyViews, NoDependencies } from "./dependency";
 import {
@@ -22,10 +22,11 @@ import {
 } from "./operation";
 import type { Fault, ReadError } from "./runtime/answer";
 import { bounded, type TimedOutOf, type Timeout, timeoutOf } from "./timeout";
+import type { ValidityState } from "./validity";
 
 /**
- * What a refresh body is handed: an operation's context but its validity, which the refresh's
- * landing sets, and an `update` that stages writes.
+ * What a refresh body is handed. `ctx.params` holds the aimed params, and
+ * `ctx.self<T>().params` is the Sorus computed of the landed params.
  */
 export interface RefreshContext<
   A,
@@ -33,6 +34,8 @@ export interface RefreshContext<
   K = undefined,
   P = undefined,
 > extends Omit<OperationContext<A, Views, K, P>, "validity"> {
+  /** The node's live validity, including marks made while the refresh body runs. */
+  readonly validity: { readonly state: Computed<ValidityState> };
   /**
    * Writes boxes of the result into the refresh's stage: nothing shows until the refresh succeeds,
    * and a refresh that does not land leaves every box as it was. The recipe runs now and again as

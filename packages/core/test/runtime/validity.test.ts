@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Box, type Computed, Realm } from "@frondruntime/sorus-effect";
+import { Box, type Computed, Realm, Source } from "@frondruntime/sorus-effect";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
@@ -101,6 +101,86 @@ const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "stat
   ) {}
   return { Counter, log };
 };
+
+describe("a refresh body's validity", () => {
+  const feedOf = (entered = Effect.void, resume = Effect.void) => {
+    const seen: Array<Frond.ValidityState> = [];
+    class Feed extends Frond.Node(
+      {
+        name: "Feed",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        resultValidity: { policy: "manual" },
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            const state: Computed<Frond.ValidityState> = ctx.validity.state;
+            seen.push(Source.peek(state));
+            // @ts-expect-error a refresh cannot invalidate its value
+            expect(ctx.validity.invalidate).toBeUndefined();
+            // @ts-expect-error a refresh cannot confirm its value
+            expect(ctx.validity.confirm).toBeUndefined();
+            yield* entered;
+            yield* resume;
+            seen.push(Source.peek(state));
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    return { Feed, seen };
+  };
+
+  test("reads Current on a normal refresh", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Feed, seen } = feedOf();
+        const feed = runtime.handle(Feed);
+        yield* feed.read;
+        yield* feed.refresh();
+        expect(seen).toEqual([current, current]);
+      })
+    ));
+
+  test("reads Stale when invalidated before the refresh", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Feed, seen } = feedOf();
+        const feed = runtime.handle(Feed);
+        yield* feed.read;
+        yield* feed.validity.invalidate;
+        yield* feed.refresh();
+        expect(seen).toEqual([staleAt(0), staleAt(0)]);
+      })
+    ));
+
+  test("reads an invalidate that happens during the refresh", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const { Feed, seen } = feedOf(
+          Effect.asVoid(Deferred.succeed(entered, undefined)),
+          Deferred.await(resume)
+        );
+        const feed = runtime.handle(Feed);
+        yield* feed.read;
+        const refreshing = yield* Effect.forkChild(feed.refresh());
+        yield* Effect.raceFirst(Deferred.await(entered), Fiber.join(refreshing));
+        yield* feed.validity.invalidate;
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(refreshing);
+        expect(seen).toEqual([current, staleAt(0)]);
+      })
+    ));
+});
 
 describe("a static node", () => {
   class Plain extends Frond.Node(
