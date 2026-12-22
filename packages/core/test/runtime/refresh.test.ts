@@ -1735,6 +1735,24 @@ describe("a model restored inside a refresh", () => {
     expect(failures).toEqual([]);
   });
 
+  test("does not show while the body still runs", async () => {
+    const { realm, runtime, failures } = host();
+    const gate = open();
+    const catalog = runtime.handle(catalogNode([gate]));
+    const held = (await run(catalog.read)).result;
+    const moving = Effect.runFork(catalog.refresh({ filter: "lamps" }));
+    await run(turns);
+
+    expect(peek(realm, catalog.refreshState)).toEqual({ _tag: "Running" });
+    expect(catalogOf(realm, held)).toMatchObject({ total: 1, titles: ["Lamp"] });
+
+    release(gate);
+    await run(Fiber.join(moving));
+    expect(catalogOf(realm, held)).toMatchObject({ total: 2, titles: ["Desk lamp", "Chair"] });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
   test("is rolled back when the refresh fails after it", async () => {
     const { realm, runtime, failures } = host();
     const catalog = runtime.handle(catalogNode());
