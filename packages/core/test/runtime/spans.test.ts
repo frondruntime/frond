@@ -446,17 +446,17 @@ describe("the runtime's spans", () => {
         ),
         refresh: Frond.Refresh(
           function* (ctx) {
-            return ctx.result;
+            return yield* Effect.succeed(ctx.result);
           },
           { timeout: "unbounded" }
         ),
         live: Frond.Live(function* (ctx) {
-          return ctx.result;
+          return yield* Effect.succeed(ctx.result);
         }),
         operations: {
           open: Frond.Operation(
             function* (ctx, input: string) {
-              return `${ctx.result} ${input}`;
+              return yield* Effect.succeed(`${ctx.result} ${input}`);
             },
             { timeout: "unbounded", admission: "queue" }
           ),
