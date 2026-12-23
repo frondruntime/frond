@@ -1,0 +1,103 @@
+# Server data
+
+<!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
+From docs/public/work/server-data.md.
+
+Sections: Load server data, Change server data, Pitfalls, See also.
+
+## Load server data
+
+`Tasks` loads the list once in its `acquire`, keeps the rows in a box, and derives the open count from them with a `Computed`. Its validity is `manual`, so a change made anywhere can say the list is out of date, and its `refresh` loads it again into the same box. `TaskServer` is a reference the host provides around start ([Services and SDKs](https://frondruntime.dev/docs/nodes/services)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box, Computed } from "@frondruntime/sorus";
+
+class Tasks extends Frond.Node(
+  {
+    name: "Tasks",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{
+      $rows: Box<ReadonlyArray<Task>>;
+      $open: Computed<number>;
+    }>(),
+    // Stale when the app marks it, so a change made anywhere can say the list is out of date.
+    resultValidity: { policy: "manual" },
+  },
+  {
+    // The acquire's timeout bounds the request: no `Frond.timeout` inside.
+    acquire: Frond.Acquire(
+      function* (context) {
+        const rows = yield* (yield* TaskServer).list();
+        const $rows = Box.make(context.realm, rows);
+        // Derived from the rows, never a second copy kept in step.
+        const $open = Computed.make(context.realm, (read) =>
+          read($rows).reduce((count, task) => (task.done ? count : count + 1), 0)
+        );
+        return { $rows, $open };
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const rows = yield* (yield* TaskServer).list();
+        context.update((_read, write) => write(context.result.$rows, rows));
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+```
+
+## Change server data
+
+The write belongs to a node that acts, not to the node that shows the data. `TaskActions` reads `Tasks` as a dependency and pipes the request through `Effect.ensuring` of the dependency view's `validity.invalidate`. The mark lands whether the request answers, fails, times out, or loses its caller, because a request that did not answer may still have written. A watched `Tasks` starts its refresh at once; an unwatched one starts it at its next read, which serves the held rows meanwhile. A refresh already running when the mark lands fetched before it, so another starts once it lands ([Validity](validity.md)).
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Effect } from "effect";
+
+class TaskActions extends Frond.Node(
+  {
+    name: "TaskActions",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<void>(),
+    dependencies: Frond.Dependencies(() => ({ tasks: Frond.Dependency.on(Tasks) })),
+  },
+  {
+    acquire: Frond.Acquire(function* () {}, { timeout: "unbounded" }),
+    operations: {
+      complete: Frond.Operation(
+        function* (context, id: string) {
+          // A request that failed or never answered may still have written, so the list is
+          // marked stale in every case, and the next read of `Tasks` asks the server again.
+          yield* (yield* TaskServer)
+            .complete(id)
+            .pipe(Effect.ensuring(context.dependencies.tasks.validity.invalidate));
+        },
+        { admission: "queue", timeout: "10 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+The caller gets a typed failure, `Unreachable` or `TimedOut`, and no answer to decode: a write with no reply needs no "unknown" result. A screen that must show the change before the server confirms it makes the operation optimistic ([Optimistic operations](optimistic.md)).
+
+## Pitfalls
+
+| Writing this | Does this | Write instead |
+| --- | --- | --- |
+| The write as an operation of `Tasks` that ends in `context.validity.invalidate` | Marks nothing when the call fails, times out, or loses its caller: the call's own word lands only with the call | An acting node's operation, marking `Tasks` through `Effect.ensuring` of its dependency view |
+| `Frond.timeout` around the only request of an acquire, refresh, or operation | Bounds the same request twice and hides which bound fired | The body's own `timeout` option |
+| A second box for the open count, written next to the rows | Drifts from the rows the first time one write is missed | A `Computed` over the rows |
+| Rows held as a plain field of the result | Keeps the first rows: the result object stays for the incarnation, and a refresh changes it only through its boxes | A box, written with `context.update` |
+| The write as a workflow | Runs one workflow at a time with no timeout of its own, so a request that hangs holds every later run | An operation, as above |
+
+A result that is a Sorus model decodes the server's answer before `context.update` and restores it inside ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh), [Sorus](https://sorus.frondruntime.dev/docs/)).
+
+## See also
+
+- [Validity](validity.md): what marks a value stale and what refreshes it
+- [Choosing the body](choosing.md): which body does which work
+- [Services and SDKs](https://frondruntime.dev/docs/nodes/services): providing the server client

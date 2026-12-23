@@ -94,6 +94,7 @@ export const skills: ReadonlyArray<Skill> = [
       { rule: 3 },
       { section: "Where each call lives" },
       { section: "Which body does the work" },
+      { section: "Write this instead" },
     ],
     examples: ["work/choosing.md"],
     references: [
@@ -145,6 +146,7 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "nodes.md", page: "nodes/nodes.md" },
       { file: "dependencies.md", page: "nodes/dependencies.md" },
       { file: "refresh.md", page: "nodes/refresh.md" },
+      { file: "services.md", page: "nodes/services.md" },
     ],
     neighbors: [
       neighbor.overview,
@@ -205,6 +207,7 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "optimistic.md", page: "work/optimistic.md" },
       { file: "live.md", page: "work/live.md" },
       { file: "validity.md", page: "work/validity.md" },
+      { file: "server-data.md", page: "work/server-data.md" },
       { file: "workflows.md", page: "work/workflows.md" },
       { file: "recipes.md", page: "work/recipes.md" },
     ],

@@ -97,8 +97,8 @@ while writing code.
      one refresh, which later reads share.
    - A successful refresh does not mean `Current`: a joined refresh that
      had started before a mark lands the value `Stale`. A call made while
-     `Stale` can wait behind that refresh and run, so a check of
-     `validity.state` is no guard against acting on older data.
+     `Stale` can wait behind that refresh and run, so a check of its own
+     node's `validity.state` is no guard against acting on older data.
    - A refresh that fails on a stale value holds until the next
      `invalidate`, or under `timeBound` until `staleAfter` has passed, so
      a render loop cannot hammer a failing request.
@@ -130,9 +130,9 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
+| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
-| Change server data that another node holds | the acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | a workflow, or `context.validity.invalidate`, which marks only the acting node |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
 | Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
@@ -150,8 +150,8 @@ own, and lands its writes one by one with nothing to take them back.
 
 ### Choosing the body
 
-`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
-one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call whose answer
+is the node's new state: the node's `rename` operation writes it back. The draft being typed is UI state, written at once by
 `setDraft` ([Operations](references/operations.md)).
 
 ```ts
@@ -272,7 +272,7 @@ class Likes extends Frond.Node(
 
 ### Validity
 
-`Directory` is the room list the home screen shows, read over `Transport` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). Its policy is `manual`: after `Room`'s `join` ([Start](https://frondruntime.dev/docs/start)) the app marks the list stale, and the next read serves the held list while a refresh fetches the new one. Mark a value stale where the app learns it changed: in the operation that changed it, in a live body that hears of a change, or in a screen's effect cleanup when coming back to it should fetch again.
+`Directory` is the room list the home screen shows, read over `Transport` ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). Its policy is `manual`: after `Room`'s `join` ([Start](https://frondruntime.dev/docs/start)) the app marks the list stale, and the next read serves the held list while a refresh fetches the new one. Mark a value stale where the app learns it changed: in the operation that changed it, through its dependency view of the node that holds the value; in a live body that hears of a change, through a dependency view as well, since a live body has no `validity` of its own, or by writing the news into its own result with `context.update`; or in a screen's effect cleanup when coming back to it should fetch again.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -405,8 +405,9 @@ Open a file under `references/` when its condition holds.
 | [optimistic.md](references/optimistic.md) | Read when a change should show before the server confirms it, such as a like or a sent message, and go back if the server refuses. |
 | [live.md](references/live.md) | Read when a node keeps a poll, a socket, or a feed running while it is ready, or takes input the host publishes. |
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
+| [server-data.md](references/server-data.md) | Read when a node loads data from a server, or when a screen changes data the server holds and other nodes show. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |
-| [recipes.md](references/recipes.md) | Read when paging a list, handling a write that did not answer, recording a protocol violation, confirming across two nodes, or clearing a node when its screen is left. |
+| [recipes.md](references/recipes.md) | Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead. |
 
 ## Another skill applies
 

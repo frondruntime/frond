@@ -12,7 +12,8 @@
       "items": [
         { "label": "Nodes and handles", "slug": "nodes/nodes" },
         { "label": "Dependencies", "slug": "nodes/dependencies" },
-        { "label": "Params and refresh", "slug": "nodes/refresh" }
+        { "label": "Params and refresh", "slug": "nodes/refresh" },
+        { "label": "Services and SDKs", "slug": "nodes/services" }
       ]
     },
     {
@@ -23,6 +24,7 @@
         { "label": "Optimistic operations", "slug": "work/optimistic" },
         { "label": "Live work and channels", "slug": "work/live" },
         { "label": "Validity", "slug": "work/validity" },
+        { "label": "Server data", "slug": "work/server-data" },
         { "label": "Workflows", "slug": "work/workflows" },
         { "label": "Recipes", "slug": "work/recipes" }
       ]
