@@ -23,7 +23,7 @@ The vendor's package is reached through a reference to its constructor, so the m
 
 <!-- region services.ts#vendor -->
 
-`Geocoder` builds the client in its acquire and closes it with `Effect.acquireRelease`. Its result holds functions that return Effects, never the client: `Frond.fromPromise` turns each call into an Effect whose interruption aborts the request, and `Frond.Failure.classify` says how its failure is reported.
+`Geocoder` builds the client in its acquire and closes it with `Effect.acquireRelease`. Its result holds functions that return Effects, never the client: `Frond.fromPromise` turns each call into an Effect whose interruption aborts the request, and `Frond.Failure.classify` says how its failure is reported. Each function runs in its caller's fiber: called inside an operation, it takes that operation's timeout and report; called anywhere else, the caller bounds and handles it.
 
 <!-- region services.ts#geocoder -->
 
@@ -44,7 +44,7 @@ A replacement has the original's result shape. It declares no dependencies of it
 | Writing this | Does this | Write instead |
 | --- | --- | --- |
 | A client built at module level | Opens at import, in every test, and is never closed | A node's acquire with `Effect.acquireRelease`, or a reference to its constructor |
-| A member that returns an Effect or a Promise, declared in the node class body | Runs outside the lane, with no timeout, scope, or report | Functions returning Effects on the acquire's result |
+| A member that returns an Effect or a Promise, declared in the node class body | Puts the work on the class the UI holds, where a call gets no admission, timeout, or report | An operation, which calls functions returning Effects on the acquire's result |
 | The SDK client in the result | Every caller reaches past the wrap, its failures unclassified and its calls not interruptible | Functions built on `Frond.fromPromise` |
 | `Effect.promise` around the SDK call | A rejection becomes a defect, which no caller can catch by tag or classify | `Frond.fromPromise`, which fails with a tagged `PromiseError` and aborts its `AbortSignal` on interruption |
 | A reference with a working default | A body that runs unprovided talks to the default in production | A default that throws, naming where to provide it |

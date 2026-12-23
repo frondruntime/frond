@@ -78,7 +78,7 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change server data that a node shows | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | the showing node's own operation, whose `context.validity.invalidate` marks nothing when the call fails, or a workflow |
+| Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
 | Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
@@ -106,9 +106,9 @@ Habits from other state libraries, and what Frond does in their place.
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
-| `async` methods or Effects on the node class | Functions returning Effects on the acquire's result, or operations |
+| `async` methods or Effects on the node class | An operation, which calls functions returning Effects on the acquire's result |
 | `try`/`catch` around a call | A typed failure from `Frond.Failure.Tagged`, caught by tag or left to report |
-| A timeout of its own around a body's one request | The body's `timeout` option |
+| A timeout of its own around an acquire's, refresh's, or operation's request | That body's `timeout` option |
 | A status such as `"unknown"` returned for a bad answer | A failure that reports |
 
 ## The rules

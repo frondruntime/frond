@@ -11,7 +11,7 @@ description: Read when a node loads data from a server, or when a screen changes
 
 ## Change server data
 
-The write belongs to a node that acts, not to the node that shows the data. `TaskActions` reads `Tasks` as a dependency and pipes the request through `Effect.ensuring` of the dependency view's `validity.invalidate`. The mark lands whether the request answers, fails, times out, or loses its caller, because a request that did not answer may still have written. The next read of `Tasks` serves the held rows and starts one refresh, which asks the server what is true.
+The write belongs to a node that acts, not to the node that shows the data. `TaskActions` reads `Tasks` as a dependency and pipes the request through `Effect.ensuring` of the dependency view's `validity.invalidate`. The mark lands whether the request answers, fails, times out, or loses its caller, because a request that did not answer may still have written. A watched `Tasks` starts its refresh at once; an unwatched one starts it at its next read, which serves the held rows meanwhile. A refresh already running when the mark lands fetched before it, so another starts once it lands ([Validity](./validity.md)).
 
 <!-- region server.ts#change -->
 
