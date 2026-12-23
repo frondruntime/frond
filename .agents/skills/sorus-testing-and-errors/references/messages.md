@@ -159,7 +159,7 @@ The calls are on [Collections](https://sorus.frondruntime.dev/docs/state/collect
 
 | Error | Code | Answers |
 | --- | --- | --- |
-| `sorus: <view> is disposed, so its <read> is no longer kept up to date` | `sorus/view-disposed` | A read through a view after `View.dispose` or `Realm.dispose`: `size`, `totalSize`, `keys`, `range`, `group`, or `groups`. Make a new view, or read the collection. |
+| `sorus: <view> is disposed, so its <read> is no longer kept up to date` | `sorus/view-disposed` | Access to `size`, `totalSize`, `keys`, `range`, `group`, or `groups` through the view after `View.dispose` or `Realm.dispose`. Make a new view, or read the collection. A `size`, `totalSize`, `keys`, `range`, `group`, or `groups` computed value obtained before disposal does not throw and does not follow later row writes: `size`, `totalSize`, `keys`, and `range` read the last confirmed order, or, after a disposal inside an update or one at which a confirmed factory, comparator, or filter throws, the order and filter of the last row write: a comparator or filter changed since then, in that update or an earlier one, is not applied. |
 | `sorus: <view>'s compare finds the rows of keys <a> and <b> equal, and keys that are not both strings, numbers, or bigints cannot break the tie; break it in compare` | `sorus/view-tie` | `View.ordered`'s comparator returned 0 for two rows whose keys have no order. The write fails and is undone. |
 | `sorus: <view>'s compare returned <value>; it returns a negative number, zero, or a positive number` | `sorus/view-compare-result` | `View.ordered`'s comparator returned `NaN` or a non-number. The write fails and is undone. |
 | `sorus: <view> did not find the row of key <key> where <callbacks> placed it; ...` | `sorus/view-out-of-step` | A view's callbacks answered differently for a row than when it was placed, or the row was changed after it was written. `<callbacks>` names `compare`, `filter`, `compare and filter`, `groupOf`, or `project`. The write fails and is undone. Make the callbacks a function of the row alone, and write a new row instead of changing one. |
@@ -215,7 +215,7 @@ The calls are on [Testing](testing.md).
 
 | Error | Code | Answers |
 | --- | --- | --- |
-| `The test realm is not at rest: <problems>.` | `sorus/test-realm-not-at-rest` | A `testRealm` disposed with a watch, an autorun, a `Source.observe`, a `Collection.onRowChange` listener, a view, a `Realm.onUpdate` listener, or a stage still running. The realm is disposed anyway, so the next use of it throws `sorus/realm-disposed`. Stop each in the test. |
+| `The test realm is not at rest: <problems>.` | `sorus/test-realm-not-at-rest` | A `testRealm` disposed with a watch, an autorun, a `Source.observe`, a `Collection.onRowChange` listener, a view, a `Realm.onUpdate` listener, or a stage still running. The realm is disposed anyway, so the next use of it throws `sorus/realm-disposed`. Stop each in the test; a view made by the temporary instance of `Model.restore` cannot be ([Testing](testing.md)). |
 
 ### Internal
 
@@ -269,7 +269,7 @@ listed with their reasons on
 | `sorus-form: <entry> holds normalize, and the part is a <kind>; only a field normalizes its input` | `sorus-form/normalize-not-field` | `normalize` in a group's or a list's entry. |
 | `sorus-form: insert got index <n>, outside a list of <length> items` | `sorus-form/index-out-of-range` | `insert`, `move`, or `swap` with an index outside the list. |
 | `sorus-form: remove got key <key>, which names no item of the list` | `sorus-form/unknown-item` | `remove` with a key no item holds. |
-| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues; `issues` holds each, with its path. |
+| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues, or `run` called `reject` and succeeded; `issues` holds each, with its path, and may be empty. |
 | `sorus-form: a submit is already running; $isSubmitting reads true until it ends` | `_tag` `FormSubmittingError` | A submit while `submit(run)` holds the form. It counts nothing. |
 | `sorus-form-react: useFormContext(<Class>) found no FormProvider above with a form of that class` | `sorus-form-react/no-form` | `useFormContext` with no provider of that class above it. |
 

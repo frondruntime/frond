@@ -157,6 +157,12 @@ Every part reads: `$value`, `$initial`, `$decoded`, `$output`, `$issues`,
 `$errors`, `$dirtyDecoded`, and `$path`. A list adds `$items`, each
 `{ key, part }`, with a key that stays with its item through moves.
 
+A form holds whatever its parts are given and redacts nothing. A computed
+keeps its last value until it is read again, after a `reset` or
+`Form.dispose` too: that is how computed values work, not a leak. A
+secret field decodes through `Schema.RedactedFromValue` from Effect, so
+the value is not printed by accident in a log or an inspector.
+
 ## Errors
 
 | Error | Code | Answers |
@@ -182,7 +188,7 @@ Every part reads: `$value`, `$initial`, `$decoded`, `$output`, `$issues`,
 | `sorus-form: <entry> holds normalize, and the part is a <kind>; only a field normalizes its input` | `sorus-form/normalize-not-field` | `normalize` in a group's or a list's entry. |
 | `sorus-form: insert got index <n>, outside a list of <length> items` | `sorus-form/index-out-of-range` | `insert`, `move`, or `swap` with an index outside the list. |
 | `sorus-form: remove got key <key>, which names no item of the list` | `sorus-form/unknown-item` | `remove` with a key no item holds. |
-| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues; `issues` holds each, with its path. |
+| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues, or `run` called `reject` and succeeded; `issues` holds each, with its path, and may be empty. |
 | `sorus-form: a submit is already running; $isSubmitting reads true until it ends` | `_tag` `FormSubmittingError` | A submit while `submit(run)` holds the form. It counts nothing. |
 | `sorus-form-react: useFormContext(<Class>) found no FormProvider above with a form of that class` | `sorus-form-react/no-form` | `useFormContext` with no provider of that class above it. |
 

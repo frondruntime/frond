@@ -8,6 +8,8 @@ pages it links show the current API, with no migration guide.
 
 ## 1.0.0-beta.1
 
+- Sorus moves to `1.0.0-beta.1`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
+  peers at exactly `1.0.0-beta.1`, installed with `@next`.
 - `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
   node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
   on the main entry makes one item of that list; it is the same function as `Testing.replace`.

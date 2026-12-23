@@ -301,8 +301,11 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   nothing, and its key is left out of the group's record. Only a part
   declared `optional: true` takes `$isIncluded`, and it must: the key is
   optional in the decoded type, so the declaration and the type agree.
-  `$isDisabled: true` keeps a part decoded and submitted, and read-only for
-  the input. Both are inherited by every part below.
+  `$isDisabled: true` keeps a part decoded and submitted; `$isDisabled` and
+  `Form.bind`'s `disabled` read true, and the view disables the input from
+  them. The kit refuses no write: `change`, the binding's `onChange`,
+  `clear`, and `reset` still write a disabled part. Both are inherited by
+  every part below.
 - `normalize` runs on every `change` of a field, untracked: a mask, a case,
   a cap on decimals. `Form.field(schema, { normalize: (input) => input })`
   is the field's own; an entry's `normalize: (read, input) => input`
@@ -380,6 +383,12 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   record, dependent options, autosave, progress, and retries are the
   application's, or the library that runs the request: each tracks its own
   status.
+- A submit freezes no input. While `submit(run)` holds the form,
+  `$isDisabled` and `Form.bind`'s `disabled` do not read `$isSubmitting`,
+  and `change`, `clear`, and `reset` write as before; `reset` does not end
+  the hold. `run` receives the value decoded when validation ended, so a
+  later write is not in it. A view that locks its inputs reads
+  `$isSubmitting` beside `disabled`.
 - `$submitOutcome`, on a form only, is how the last `submit(run)` ended:
   `Success` with `value`, `Invalid`, `Failure` with `error`, `Defect` with
   `defect`, or `Interrupted`, read from the `Exit` of `run`. A typed failure
@@ -391,13 +400,21 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   disposed realm gets no write. The payloads are `unknown` on the member,
   because `run` is given at the call; `submit(run)` stays typed for its
   caller, and a view narrows `error` with `instanceof` or its `_tag`.
-- A `run` that places issues with `reject`, on the form or any part of it,
-  ends the submit `Invalid` and fails it with `FormInvalidError` holding
-  the form's issues, whatever `run` answered: a refused sign-in is never a
-  `Success` beside its issue. Place a rejection inside `run`; one placed
-  after the submit, in a `tapError` around it, finds the submit ended
-  `Failure`. An issue placed by anything during the hold belongs to the
-  submit.
+- A `run` that calls `reject`, on the form or any part of it, even with
+  `[]`, ends the submit `Invalid` when it then succeeds or fails with
+  `FormInvalidError`. On success the submit fails with `FormInvalidError`
+  holding the form's issues, whatever `run` answered.
+- A `run` that fails with any other typed error ends the submit `Failure`
+  and fails it with that error, though the issues it placed stay; a
+  `FormInvalidError` with no `reject` call is a `Failure` too. So a
+  refusal's own error is caught inside `run`, such as by `Effect.catchTag`,
+  which calls `reject` and succeeds. A defect ends the submit `Defect` and
+  an interruption `Interrupted`, rejected or not.
+- Place a rejection inside `run`. A `tapError` around the submit is too late
+  for a request's own typed error. A call counts from when the write of
+  `$isSubmitting` returns until `run` answers, even if its issues clear. An
+  earlier call refuses only by its issues, and a later one is not to be relied
+  on: after a success it only places them.
 - The form reads only the Effect `Exit` of `run` and recognizes no other
   library's result by its shape: a library's error that carries a `_tag`
   of `Failed`, `Defect`, or `Interrupted` is a `Failure` like any other.
