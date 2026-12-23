@@ -83,6 +83,8 @@ test("a refetch lets go of the messages it drops", () => {
 - Stop every watch, autorun, `Source.observe`, `Collection.onRowChange`
   listener, view, and `Realm.onUpdate` listener, and apply or drop every stage.
   The realm's dispose throws one `sorus/test-realm-not-at-rest` naming each one left.
+- A test realm keeps every view until `View.dispose` so its report is independent of garbage collection. A view left open by a temporary instance from `Model.restore` triggers `sorus/test-realm-not-at-rest`, naming the view, for example `View.ordered still running`. Test that restore in a realm from `Realm.make` and dispose the realm at the end. Where only the decoded root creates views, call `Model.decode`, dispose the decoded root's views, and pass the root to `write.restore` to use a test realm.
+- Include an outliving collection when testing view cleanup for a discarded decoded instance, replaced box value, or removed row. In a realm from `Realm.make`, that collection keeps the view open until `View.dispose` or `Realm.dispose`. A model restored from data needs to have such views created outside it, since `Model.restore` supplies no handle to the views of its temporary instances. See [Views](https://sorus.frondruntime.dev/docs/state/views.md).
 - Check a collection with `retainedKeys`, never its private fields: they change
   without notice.
 

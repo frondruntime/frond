@@ -514,6 +514,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   names Sorus's stage API in `runtime/stage.ts` alone, since that API changes with Sorus's rewrite.
 - A refresh never cascades on its own: a node that wants its dependencies refreshed calls
   `ctx.dependencies.x.refresh` in its own refresh.
+- A refresh body reads the node's live validity through the read-only computed at
+  `ctx.validity.state`, so a paging refresh can reload every page when the held result is stale.
 - A node declares how its value goes stale as `resultValidity`, an object so later policies and an
   expiry fit beside the first ones: `{ policy: "static" }` by default, `{ policy: "manual" }`, and
   `{ policy: "timeBound", staleAfter }`. A manual or time-bound node declares a refresh. Staleness
@@ -558,8 +560,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 
 ## Live
 
-- A node declares one live body, `live: Frond.Live(function* (ctx) { ... })`, handed a refresh body's context
-  and `subscribe`: the `result`, `key`, `dependencies`, `params`, `realm`, `publish`, `update`, and
+- A node declares one live body, `live: Frond.Live(function* (ctx) { ... })`, handed the
+  `result`, `self`, `key`, `dependencies`, `params`, `realm`, `publish`, `update`, and
   `subscribe`. It writes the result's boxes
   with `ctx.update` and calls its dependencies through their views; it never changes the node's
   phase.
@@ -744,6 +746,17 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   takes `^4.1.0`.
 - `Runtime.start` and `makeRuntime` are Effects that capture the caller's context as they are made,
   so every acquire, close and finalizer runs in the app's services.
+- `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
+  node's place for a demo or offline mode. `Frond.Runtime.replace`, the same
+  function as `Testing.replace`, makes one from the main entry, since a variant of an app that runs
+  on fakes is app code, which imports no test harness. `Testing.ready` stays a test helper.
+- Any node can be replaced, and a fake takes no dependencies. Why: a fake's usual job is to stand
+  in for a whole subgraph and drop its setup. Reading another node's dependencies from outside is
+  an antipattern, and on a replaced node reading a name from them throws a `TypeError` that names
+  the replacement. So does listing or copying that record, so no copy comes out empty. The record is
+  no own property of the instance, so what walks, compares, or serializes the instance still works.
+  The original's declaration never runs for a replaced node, and the main entry names no
+  `Replacement` type.
 - `Frond.Sensitive` is the 0.5 helper over Effect `Redacted`: `seal`, `unseal`, which throws once
   the value was wiped rather than answer `undefined`, `wipe`, and `isSealed`. `Frond.Private` is
   1.x: a result is one object per incarnation that the author writes in place, so a private field

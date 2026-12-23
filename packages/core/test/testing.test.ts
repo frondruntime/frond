@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Box, Realm } from "@frondruntime/sorus-effect";
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Equal, Exit, Fiber, Hash, HashSet } from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyFailed } from "../src/dependency";
 import { Frond } from "../src/index";
+import { NodeConstructionFailed } from "../src/nodeBase";
+import { replacementsOf } from "../src/runtime/runtime";
 import { Testing } from "../src/testing";
 import { readyResult } from "./readyResult";
 import { turns } from "./runtime/runtimeTestFixtures";
@@ -261,6 +263,424 @@ describe("a replaced node", () => {
       _tag: "Failed",
       failure: new DependencyFailed({ dependency: "Quote", failure: "offline" }),
     });
+  });
+
+  /** How often each body under `Client` ran; a fake of `Client` leaves them all at zero. */
+  const ran = { env: 0, transport: 0, live: 0 };
+
+  class Env extends Frond.Node(
+    { name: "Env", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          ran.env += 1;
+          return yield* Effect.succeed("wss://example.test");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+
+  class Transport extends Frond.Node(
+    {
+      name: "Transport",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+      dependencies: Frond.Dependencies(() => ({ env: Frond.Dependency.on(Env) })),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          ran.transport += 1;
+          return yield* Effect.succeed(ctx.dependencies.env.result);
+        },
+        { timeout: "unbounded" }
+      ),
+      live: Frond.Live(function* () {
+        ran.live += 1;
+        yield* Effect.void;
+      }),
+    }
+  ) {}
+
+  class Client extends Frond.Node(
+    {
+      name: "Client",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+      dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(ctx.dependencies.transport.result);
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        url: Frond.Operation(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.dependencies.transport.result);
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+    }
+  ) {}
+
+  class FakeClient extends Frond.Node(
+    { name: "FakeClient", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* Effect.succeed("offline");
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        url: Frond.Operation(
+          function* () {
+            return yield* Effect.succeed("offline");
+          },
+          { timeout: "unbounded", admission: "queue" }
+        ),
+      },
+    }
+  ) {}
+
+  const refused = (fake: string) =>
+    new TypeError(
+      `frond: Client was replaced by ${fake}; a fake has no dependencies, so transport cannot be read`
+    );
+
+  test("one fake stands in for the whole subgraph under it", async () => {
+    Object.assign(ran, { env: 0, transport: 0, live: 0 });
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    const client = runtime.handle(Client);
+    expect((await run(client.read)).result).toBe("offline");
+    expect(await run(client.operations.url())).toBe("offline");
+    await run(Testing.settle(runtime));
+    expect(ran).toEqual({ env: 0, transport: 0, live: 0 });
+    expect(
+      runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
+    ).toEqual(["Client"]);
+    expect(runtime.inspect().map((entry) => entry.node)).toEqual(["Client"]);
+  });
+
+  test("reading a replaced node's dependency names the replacement", async () => {
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    const client = await run(runtime.handle(Client).read);
+    expect(() => client.dependencies.transport).toThrow(refused("FakeClient"));
+    // Printing or matching the instance reads nothing through the record.
+    expect(() => Bun.inspect(client)).not.toThrow();
+    expect(client).toEqual(client);
+    expect(client).toMatchObject({ result: "offline" });
+  });
+
+  test("a dependent reading through a replaced node's view dies with that error", async () => {
+    class Screen extends Frond.Node(
+      {
+        name: "Screen",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ client: Frond.Dependency.on(Client) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            const { node } = ctx.dependencies.client;
+            return yield* Effect.succeed(node.dependencies.transport.result);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    expect(await run(Effect.flip(runtime.handle(Screen).read))).toEqual({
+      _tag: "Defect",
+      defect: refused("FakeClient"),
+    });
+  });
+
+  test("a ready fake refuses the same read, from its instance and from a kept operation", async () => {
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.ready(Client, () => "ready")] })
+    );
+    const client = runtime.handle(Client);
+    const instance = await run(client.read);
+    expect(() => instance.dependencies.transport).toThrow(refused("a ready fake"));
+    expect(await run(Effect.flip(client.operations.url()))).toEqual({
+      _tag: "Defect",
+      defect: refused("a ready fake"),
+    });
+  });
+
+  test("a ready fake of a class whose body reads a dependency fails to construct", async () => {
+    class Eager extends Frond.Node(
+      {
+        name: "Client",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ transport: Frond.Dependency.on(Transport) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("eager");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {
+      readonly url = this.dependencies.transport.result;
+    }
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.ready(Eager, () => "ready")] })
+    );
+    const error = await run(Effect.flip(runtime.handle(Eager).read));
+    const failure = error._tag === "Failed" ? error.failure : undefined;
+    expect(failure).toBeInstanceOf(NodeConstructionFailed);
+    const { cause } = failure as NodeConstructionFailed;
+    expect((cause as Error).message).toBe(refused("a ready fake").message);
+  });
+
+  const forms = [
+    ["a replaced class", () => Testing.replace(Client, FakeClient), "FakeClient"],
+    ["a ready fake", () => Testing.ready(Client, () => "ready"), "a ready fake"],
+  ] as const;
+
+  type Views = Readonly<Record<string, { readonly result: string }>>;
+
+  for (const [form, make] of forms) {
+    test(`${form} can be hashed and put in a HashSet`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const client = await run(runtime.handle(Client).read);
+
+      expect(Hash.hash(client)).toBeNumber();
+      expect(HashSet.has(HashSet.make(client), client)).toBe(true);
+      expect(Hash.hash(client.dependencies)).toBeNumber();
+      expect(Equal.equals(client.dependencies, {})).toBe(false);
+    });
+
+    test(`${form} can be compared across incarnations and written to a box`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const handle = runtime.handle(Client);
+      const first = await run(handle.read);
+      const $client = Box.make(runtime.realm, first, { equals: Equal.equals });
+      await run(handle.evict);
+      const second = await run(handle.read);
+
+      expect(second).not.toBe(first);
+      expect(Equal.equals(first, second)).toBe(false);
+      Realm.update(runtime.realm, (_read, write) => write($client, second));
+      expect(Realm.untracked(runtime.realm, (read) => read($client))).toBe(second);
+    });
+
+    test(`${form} can be copied and serialized as an instance`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const client = await run(runtime.handle(Client).read);
+
+      expect(JSON.parse(JSON.stringify(client))).toMatchObject({ result: client.result });
+      expect(JSON.parse(JSON.stringify({ client }))).toMatchObject({
+        client: { result: client.result },
+      });
+      expect(Reflect.ownKeys(client)).not.toContain("dependencies");
+      expect(Object.keys(client)).not.toContain("dependencies");
+      expect({ ...client }).not.toHaveProperty("dependencies");
+    });
+  }
+
+  test("comparing two different fakes produces an ordinary assertion failure", async () => {
+    await using replaced = await run(
+      Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
+    );
+    await using ready = await run(
+      Testing.start({ replace: [Testing.ready(Client, () => "ready")] })
+    );
+    const first = await run(replaced.handle(Client).read);
+    const second = await run(ready.handle(Client).read);
+
+    expect(() => expect(first).toEqual(second)).toThrow("expect(received).toEqual(expected)");
+  });
+
+  // Every way to copy or list the record, none of which may answer an empty one.
+  const listings: ReadonlyArray<readonly [string, (views: Views) => unknown]> = [
+    ["spread", (views) => ({ ...views })],
+    ["assign", (views) => Object.assign({}, views)],
+    [
+      "rest",
+      (views) => {
+        const { ...rest } = views;
+        return rest;
+      },
+    ],
+    ["entries", (views) => Object.entries(views)],
+    ["keys", (views) => Object.keys(views)],
+    ["own names", (views) => Object.getOwnPropertyNames(views)],
+    [
+      "for in",
+      (views) => {
+        const names: Array<string> = [];
+        for (const name in views) {
+          names.push(name);
+        }
+        return names;
+      },
+    ],
+  ];
+
+  for (const [form, make, fake] of forms) {
+    const because = `frond: Client was replaced by ${fake}; a fake has no dependencies, so`;
+
+    test(`${form}'s dependencies cannot be copied or listed`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const client = await run(runtime.handle(Client).read);
+      const views = client.dependencies as unknown as Views;
+      for (const [name, list] of listings) {
+        expect(() => list(views), name).toThrow(`${because} they cannot be listed`);
+      }
+      expect(() => ({ ...views })["transport"]?.result).toThrow(because);
+      expect(() => expect(views).toEqual({})).toThrow(because);
+      expect(() => JSON.stringify(views)).toThrow(`${because} toJSON cannot be read`);
+      // A proxy cannot be cloned, so this one fails with the platform's own error.
+      expect(() => structuredClone(views)).toThrow(DOMException);
+    });
+
+    test(`${form} refuses every name, declared or not`, async () => {
+      await using runtime = await run(Testing.start({ replace: [make()] }));
+      const views = (await run(runtime.handle(Client).read)).dependencies as unknown as Views;
+      for (const name of ["transport", "other", "toJSON", "then", "constructor"]) {
+        const message = `${because} ${name} cannot be read`;
+        expect(() => views[name], name).toThrow(message);
+        expect(() => name in views, name).toThrow(message);
+        expect(() => Object.prototype.hasOwnProperty.call(views, name), name).toThrow(message);
+      }
+    });
+
+    test(`${form} never runs the original's declaration`, async () => {
+      let declared = 0;
+      class Member extends Frond.Node(
+        {
+          name: "Member",
+          key: Frond.Key.structure<{ readonly room: string }>(),
+          result: Frond.Result.type<string>(),
+          dependencies: Frond.Dependencies(
+            (_key: { readonly room: string }): { transport?: never } => {
+              declared += 1;
+              throw new Error("no such room");
+            }
+          ),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed("member");
+            },
+            { timeout: "unbounded" }
+          ),
+        }
+      ) {}
+      class FakeMember extends Frond.Node(
+        {
+          name: "FakeMember",
+          key: Frond.Key.structure<{ readonly room: string }>(),
+          result: Frond.Result.type<string>(),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed("fake");
+            },
+            { timeout: "unbounded" }
+          ),
+        }
+      ) {}
+      const replacement =
+        fake === "a ready fake"
+          ? Testing.ready(Member, () => "ready")
+          : Testing.replace(Member, FakeMember);
+      await using runtime = await run(Testing.start({ replace: [replacement] }));
+      const member = await run(runtime.handle(Member, { room: "lobby" }).read);
+      expect(() => (member.dependencies as unknown as Views)["transport"]).toThrow(
+        "so transport cannot be read"
+      );
+      expect(declared).toBe(0);
+    });
+  }
+
+  test("a kept ready operation that copies its views dies with the error", async () => {
+    class Reader extends Frond.Node(
+      {
+        name: "Client",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ env: Frond.Dependency.on(Env) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("real");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          url: Frond.Operation(
+            function* (ctx) {
+              const views = { ...ctx.dependencies };
+              return yield* Effect.succeed(views.env.result);
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    await using runtime = await run(
+      Testing.start({ replace: [Testing.ready(Reader, () => "ready")] })
+    );
+    expect(await run(Effect.flip(runtime.handle(Reader).operations.url()))).toEqual({
+      _tag: "Defect",
+      defect: new TypeError(
+        "frond: Client was replaced by a ready fake; a fake has no dependencies, so they cannot be listed"
+      ),
+    });
+  });
+
+  test("replacing a fake leaves the original's fake as it was", async () => {
+    class Other extends Frond.Node(
+      { name: "Other", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("other");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          url: Frond.Operation(
+            function* () {
+              return yield* Effect.succeed("other");
+            },
+            { timeout: "unbounded", admission: "queue" }
+          ),
+        },
+      }
+    ) {}
+    await using runtime = await run(
+      Testing.start({
+        replace: [Testing.replace(Client, FakeClient), Testing.replace(FakeClient, Other)],
+      })
+    );
+    expect((await run(runtime.handle(Client).read)).result).toBe("offline");
+  });
+
+  test("a runtime with nothing replaced keeps no replacement map", async () => {
+    expect(await run(replacementsOf([]))).toBeUndefined();
   });
 
   test("a fake that declares dependencies is refused", () => {
@@ -971,7 +1391,63 @@ export const fits = () => {
   }
   const fullMembers = Testing.replace(Booth, FullBooth);
 
+  class SureQuote extends Frond.Node(
+    {
+      name: "SureQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<number>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<number, never>(1);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  class OfflineQuote extends Frond.Node(
+    {
+      name: "OfflineQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<number>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<number, "offline">(1);
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  class TextQuote extends Frond.Node(
+    {
+      name: "TextQuote",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<string>(),
+    },
+    {
+      acquire: Frond.Acquire(
+        function* () {
+          return yield* mayFail<string, never>("1");
+        },
+        { timeout: "unbounded" }
+      ),
+    }
+  ) {}
+  const everyMember = (fake: typeof SureQuote | typeof OfflineQuote) =>
+    Testing.replace(Quote, fake);
+  const oneMember = (fake: typeof SureQuote | typeof TextQuote) =>
+    // @ts-expect-error every member of a union of fakes fits the original
+    Testing.replace(Quote, fake);
+  const oneOriginal = (original: typeof Quote | typeof TextQuote) =>
+    // @ts-expect-error the fake fits every member of a union of originals
+    Testing.replace(original, SureQuote);
   return [
+    everyMember(SureQuote),
+    oneMember(SureQuote),
+    oneOriginal(Quote),
     members,
     fullMembers,
     narrower,

@@ -57,13 +57,13 @@ export async function explainProfile(runtime: Frond.Runtime, userId: string) {
 
 ## Rules
 
-- Events carry ids, declared names, and the key's text as `keyText`, never params, input, results, or messages; spans carry no key. A key cannot hold a `Frond.Sensitive`, so key a node by an opaque id, never a secret or personal data.
+- Events carry ids, declared names, and the key's text as `keyText`, never params, input, results, or messages; spans carry no key, and a span of work that succeeds ends with no value, so a tracer never holds a node or a body's result. A failed span keeps its cause, which holds whatever the app put in its error. A key cannot hold a `Frond.Sensitive`, so key a node by an opaque id, never a secret or personal data.
 - Keep a sealed value out of a `read.snapshot` shape, or hold it in a `Box.schema` box over `Schema.Redacted`: JSON writes `"<redacted>"`, and `write.restore` puts that string in a plain box.
 - `wipe` notifies no watcher or component, so on sign-out evict the node or write its box: after `wipe` alone, a reader holds a value whose `unseal` throws.
 - A sink and a reporter each read a queue of their own, 1024 by default; `capacity` sets it. A full queue drops its oldest, and a gap in `seq` shows the loss.
 - A `receive` that fails, dies, or throws loses that event only. `stop` interrupts readers without waiting, so buffered events are lost: hand each to a buffer the app owns, and flush it after `stop` returns.
 - A reporter receives `report`-class reports only, so a tracker never sees a failure the app handles; `expected: true` adds `expected` ones. A `silent` failure builds none. A body or a workflow that dies with a call's `silent` or `expected` failure, as `Effect.orDie` makes, crashed, so that death has a `frond/defect` report of its own. Classes: [Failures](https://frondruntime.dev/docs/failures/failures).
-- A report's messages and listed `fields` come from the app's own errors and can hold what it built from params. Pass `scrub`, which runs last over every string `toError` and `tags` answer.
+- A report's messages and listed `fields` come from the app's own errors and can quote input or params, a defect's message included, so a report is not safe to send as it is. Pass `scrub`, which runs last over every string `toError` and `tags` answer.
 
 ## Answers
 
@@ -79,10 +79,10 @@ export async function explainProfile(runtime: Frond.Runtime, userId: string) {
 | `Report` | One failure or defect as plain data: `id`, `code`, `recovery`, `node` or `workflow`, `work` (a `WorkKind`), `cause` (a chain of `CauseEntry`), `truncated`, `fingerprint`, `at`. `code` is the failure's tag, `frond/failure` for one with none, or `frond/defect`. `truncated` is `true` when the chain was cut at a cycle, at its cap, or at a value that threw when read. `trace` holds the span ids when the work ran in a span. |
 | `CauseEntry` | `name` (the `_tag`, else the `Error` name, else the string `"NonError"`), `fields` (the listed fields holding a string, number, boolean, or `null`), `message`, and `frames`. A field named like a credential (matching `authorization`, `cookie`, `password`, `secret`, or `token`) is dropped even when listed. |
 | `Frond.Report.from(answer)` | The report of a `ReadError`, an `Outcome`, a failed `State`, or what `getOrThrow` threw. Every reader and caller answered for one failure, and a dependent failed with `DependencyFailed` by it, finds the same report. `undefined` for a success, an interruption, a silent failure, a value no runtime answered, or the app's own error taken out of an answer. |
-| `Frond.Report.toError(report, options?)` | An `Error` named for the head cause, its message the code, the listed field values, and the node's name. Deeper causes nest through `cause`. |
+| `Frond.Report.toError(report, options?)` | An `Error` named for the head cause, its message the code, the listed field values, the head error's own message, and the node's name. Deeper causes nest through `cause`. |
 | `Frond.Report.tags(report, options?)` | Flat string tags (`frond.code`, `frond.fingerprint`, `frond.node`, ...), never a field value or message. |
 | `Scrub`, `ExportOptions` | `Scrub` is `(text) => string`; `ExportOptions` is `{ scrub? }`. |
-| `Frond.Sensitive` | `seal(value)` answers a value that prints `<redacted>`, `unseal` reads it, `wipe` makes each later `unseal` throw, `isSealed` tests one. A sealed value is never a report field. |
+| `Frond.Sensitive` | `seal(value)` answers a value that prints `<redacted>`, `unseal` reads it, `wipe` makes each later `unseal` throw, `isSealed` tests one. A sealed value is never a report field. A form redacts nothing, so a secret field decodes through Effect's `Schema.RedactedFromValue`. |
 
 ## With Effect
 

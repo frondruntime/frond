@@ -12,6 +12,7 @@
 // - `refreshRouting.ts`: where a refresh goes, and when its params land.
 import type { Computed, Realm } from "@frondruntime/sorus-effect";
 import { type Context, type Duration, Effect, type Fiber, type Scope, type Tracer } from "effect";
+import type { ErasedViews } from "../dependency";
 import type { Mint } from "../kernel/cell";
 import type { Scheduler } from "../kernel/scheduler";
 import type { Canonical } from "../key";
@@ -109,6 +110,8 @@ export interface InstanceOptions<A, E> {
    * absent. It dies on a cycle, and is interrupted once the runtime stops.
    */
   readonly dependencies?: () => Effect.Effect<ReadonlyArray<ResolvedDependency>>;
+  /** The views a replaced node holds when it resolves no dependencies; see `Definition`. */
+  readonly withoutDependencies?: ErasedViews;
   /** The runtime's channels; an instance made without them has channels of its own. */
   readonly channels?: Channels;
   /** Where the instance's work emits its events; an instance made without one emits none. */

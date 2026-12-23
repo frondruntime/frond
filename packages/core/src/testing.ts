@@ -1,5 +1,6 @@
 // What a test imports from core: `@frondruntime/core/testing`.
-import { ready, replace, settle, start } from "./testing/testing";
+import { replace } from "./replacement";
+import { ready, settle, start } from "./testing/testing";
 
 export type {
   ReadyContext,

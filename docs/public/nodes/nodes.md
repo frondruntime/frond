@@ -28,8 +28,9 @@ The test reads one handle through `Idle`, `Ready`, an evict, and a second read.
   ([Params and refresh](refresh.md)).
 - A read, call or refresh issued while the evict's close runs waits for it: the node acquires again
   as the close ends, with its params, and serves requests in the order they were issued.
-- A node's bodies may require only `Scope` or a `Context.Reference`, so another service fails to
-  compile. Default a reference to a production value or a named throw, as `Names` does, and
+- A node's bodies may require only `Scope` or a `Context.Reference`, so another service, such as a
+  `Context.Service`, fails to compile with a type error that does not name the fix: declare it as a
+  `Context.Reference`. Default a reference to a production value or a named throw, as `Names` does, and
   provide it around `Frond.Runtime.start` ([Lifetime and cleanup](../failures/lifetime.md)).
 - Effects belong to the bodies in `Frond.Node`'s second argument, and the class body holds
   synchronous Sorus wiring: a consumer that runs a member runs it outside the lane, with no

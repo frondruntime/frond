@@ -27,7 +27,8 @@ while writing code.
    Make a result's boxes with `context.realm` in the acquire, and name each
    box or computed value in a result with a leading `$`, as `$messages`.
    A body reads the host only through a `Context.Reference` provided around
-   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   `Frond.Runtime.start`; any other service, a `Context.Service` included,
+   fails to compile: declare it as a `Context.Reference`. Its default,
    shared by every runtime in the process, holds no state: a stateless
    production value or a throw naming it.
 
@@ -50,7 +51,10 @@ while writing code.
 7. **A node runs one call at a time; `admission` decides what a second
    call of the same operation does.** `"queue"` waits its turn,
    `"reject"` is refused, `"join"` shares the call with the same input,
-   and `"latest"` supersedes the calls before it.
+   and `"latest"` supersedes the calls before it, unless its input equals
+   the newest call's, which it joins.
+   - Admission happens when the call is made, before its body: a `latest`
+     call whose body then fails has already superseded the others.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
    - A call ends and writes nothing once its last caller leaves, such as
@@ -82,19 +86,26 @@ while writing code.
    - It runs until the incarnation ends; a poll that should pause while
      unwatched wraps itself in Sorus's `Program.whileObserved`.
    - A channel is the object `Frond.Channel.define` answers; two channels
-     with one name are distinct, so share the object. A `subscribe` call
-     receives from the moment it is made, so a publish before it is lost.
+     with one name are distinct, so share the object. `context.subscribe`
+     receives from the call; `runtime.subscribe` only from when its stream
+     runs. An earlier publish is lost.
 
 9. **A node whose validity policy is `manual` or `timeBound` declares a
    `refresh`.** Nothing else makes a stale value current, and a
    declaration without one does not compile.
    - A read of a stale value answers the held result at once and starts
      one refresh, which later reads share.
+   - A successful refresh does not mean `Current`: a joined refresh that
+     had started before a mark lands the value `Stale`. A call made while
+     `Stale` can wait behind that refresh and run, so a check of
+     `validity.state` is no guard against acting on older data.
    - A refresh that fails on a stale value holds until the next
      `invalidate`, or under `timeBound` until `staleAfter` has passed, so
      a render loop cannot hammer a failing request.
 
 10. **A runtime runs one workflow at a time, and nothing undoes a step.**
+    - It holds back only other workflows: node calls, reads, and refreshes
+      run while it does.
     - `program(runtime, input)` and `recover(cause, runtime, input)` take
       the run's input, and `runtime.workflow(definition, input)` passes it.
       A run of the same definition and an equal input joins one in flight
@@ -121,6 +132,7 @@ own, and lands its writes one by one with nothing to take them back.
 | Load a node's value | its `acquire` | an operation called after the first read |
 | Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
+| Change server data that another node holds | the acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | a workflow, or `context.validity.invalidate`, which marks only the acting node |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
 | Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
@@ -129,6 +141,8 @@ own, and lands its writes one by one with nothing to take them back.
 
 - An operation that needs another node's value reads it through a
   dependency; it stays an operation.
+- A dependency's operation fails with a `ReadError`, its defect included as
+  a `Defect` value, so a `catch` around it catches defects too.
 - A workflow's steps are `handle.operations` calls, evicts, and retries,
   so each change lands in its node's lane under that node's timeout.
 
@@ -392,6 +406,7 @@ Open a file under `references/` when its condition holds.
 | [live.md](references/live.md) | Read when a node keeps a poll, a socket, or a feed running while it is ready, or takes input the host publishes. |
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |
+| [recipes.md](references/recipes.md) | Read when paging a list, handling a write that did not answer, recording a protocol violation, confirming across two nodes, or clearing a node when its screen is left. |
 
 ## Another skill applies
 

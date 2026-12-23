@@ -8,22 +8,22 @@
     "packages/core": {
       "package-name": "@frondruntime/core",
       "component": "core",
-      "release-as": "1.0.0-beta.0"
+      "release-as": "1.0.0-beta.1"
     },
     "packages/react": {
       "package-name": "@frondruntime/react",
       "component": "react",
-      "release-as": "1.0.0-beta.0"
+      "release-as": "1.0.0-beta.1"
     },
     "packages/devtools": {
       "package-name": "@frondruntime/devtools",
       "component": "devtools",
-      "release-as": "1.0.0-beta.0"
+      "release-as": "1.0.0-beta.1"
     },
     "packages/hub": {
       "package-name": "@frondruntime/hub",
       "component": "hub",
-      "release-as": "1.0.0-beta.0"
+      "release-as": "1.0.0-beta.1"
     }
   },
   "plugins": [

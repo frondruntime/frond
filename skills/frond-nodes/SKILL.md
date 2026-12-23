@@ -27,7 +27,8 @@ while writing code.
    Make a result's boxes with `context.realm` in the acquire, and name each
    box or computed value in a result with a leading `$`, as `$messages`.
    A body reads the host only through a `Context.Reference` provided around
-   `Frond.Runtime.start`; any other service fails to compile. Its default,
+   `Frond.Runtime.start`; any other service, a `Context.Service` included,
+   fails to compile: declare it as a `Context.Reference`. Its default,
    shared by every runtime in the process, holds no state: a stateless
    production value or a throw naming it.
 
@@ -69,6 +70,10 @@ while writing code.
    - Evicting a dependency evicts its dependents. A call through a view
      after that answers `Interrupted` with `Evicted`: a view is pinned to
      the incarnation it was read from.
+   - A node that builds a model around another node's result, such as a
+     formatter or translations, declares that node and builds the model from
+     `context.dependencies`, so an evict ends the owner with its models. A
+     model handed to a node without that dependency keeps the old instance.
    - A dependency that fails or dies fails its dependent with
      `DependencyFailed`, and the dependent's body does not run. Handle
      that tag where the dependent is read.
@@ -84,6 +89,12 @@ while writing code.
      with `context.update`: the result object stays for the incarnation.
      The params and those writes land together when the refresh succeeds. A refresh that fails, is interrupted, or is
      superseded drops the writes and leaves the landed params.
+   - A `Model.Schema` result takes a fetched value through
+     `Model.decode` outside `context.update` and `write.restore` inside
+     it. Do not call `Model.decode` or `Model.restore` inside the recipe. A
+     refresh whose recipe calls `Model.restore` ends in `Defect`. A schema
+     failure also ends it in `Defect`, with sorus-effect's decode error,
+     which has no code.
    - A refresh runs in the node's lane as `latest`: one aimed at the
      params in flight joins it; one aimed elsewhere supersedes it.
 

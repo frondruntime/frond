@@ -34,7 +34,7 @@ export interface LiveContext<
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
-> extends RefreshContext<A, Views, K, P> {
+> extends Omit<RefreshContext<A, Views, K, P>, "validity"> {
   /** Subscribes to a channel of the runtime from this call until this run of the body ends. */
   readonly subscribe: Subscribe;
 }

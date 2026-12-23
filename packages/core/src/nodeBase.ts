@@ -23,6 +23,7 @@ export interface Building {
   readonly params: Computed<unknown>;
   readonly result: unknown;
   readonly dependencies: unknown;
+  readonly hideDependencies: boolean;
   readonly operations: unknown;
   readonly realm: Realm;
   /** The incarnation's scope, whose close runs each finalizer the instance added. */
@@ -76,7 +77,24 @@ export class NodeBase<
       "dependencies",
       "operations",
     ] as const) {
+      if (field === "dependencies" && taken.hideDependencies) {
+        continue;
+      }
       Object.defineProperty(this, field, { value: taken[field], enumerable: true });
+    }
+    if (taken.hideDependencies) {
+      const { dependencies } = taken;
+      const prototype: object = Object.create(Object.getPrototypeOf(this), {
+        dependencies: { get: () => dependencies, configurable: true },
+      });
+      // React compares a real node's enumerable fields against the previous prop with `in`.
+      // Hide the accessor from that check as well as enumeration so only a direct read reaches it.
+      Object.setPrototypeOf(
+        this,
+        new Proxy(prototype, {
+          has: (target, key) => key !== "dependencies" && Reflect.has(target, key),
+        })
+      );
     }
     scopes.set(this, taken.scope);
   }

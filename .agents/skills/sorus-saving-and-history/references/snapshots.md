@@ -81,6 +81,10 @@ const restore = (data: Snapshot<typeof shape>): void => {
 - A collection takes the data's rows by key: a key the data lacks is removed,
   and `equals` decides whether a held row is kept. Plain data for a model row the collection lacks throws
   `sorus/restore-cannot-make-row`.
+- A snapshot leaves out the `Model.context` fields of a model in the shape or
+  in a collection row, and a restore writes none into the instance
+  ([Classes](https://sorus.frondruntime.dev/docs/effect/classes#rules)). A box's value is read whole, and a
+  plain row's context field is written as the service object.
 - A restore writes boxes and rows, and runs no model method. What must happen
   on a change, such as closing a room's socket, belongs in a `Realm.watch`.
 

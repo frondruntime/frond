@@ -30,7 +30,7 @@
 // its path, before any body runs, or answered `Stopped` once stop reached it. The run checks that
 // no scope a dependent read closes before the dependent's own, and that no dependent is ever
 // committed `Ready` over a dependency incarnation other than the one it read, until `stop` begins. In a third of the seeds
-// some classes are replaced by a fake of the same shape, as a test replaces them: every check above
+// some classes are replaced by a fake without dependencies, as a test replaces them: every check above
 // holds through the fake, and the run checks that a replaced class only ever runs its fake's
 // bodies, and an unreplaced class only its own. Every acquire and live run subscribes to one
 // channel, which the host and the operation bodies publish an increasing count on: the run checks
@@ -74,9 +74,8 @@ import { makeScheduler } from "../../src/kernel/scheduler";
 import { type Definition, refreshName } from "../../src/node";
 import { isFiled } from "../../src/report";
 import type { ReadError } from "../../src/runtime/answer";
-import { makeRuntime } from "../../src/runtime/runtime";
+import { makeRuntime, replacementKey } from "../../src/runtime/runtime";
 import { Testing } from "../../src/testing";
-import { replacing } from "../../src/testing/testing";
 import { random } from "../randomTestFixtures";
 import { host, open, release, run, turns } from "./runtimeTestFixtures";
 
@@ -320,10 +319,10 @@ const workOf = (event: Frond.RuntimeEvent): string | undefined => {
 };
 
 /**
- * What is wrong with a run's spans: one still open, one whose work no start event names or that
- * another span already took, one other than a call's that has a parent, or work with no span that
- * ran: a close, or work that did not end interrupted. Work interrupted before its first turn has a
- * start event and no span.
+ * What is wrong with a run's spans: one still open, one that carries a success value,
+ * one whose work no start event names or that another span already took, one other than a call's
+ * that has a parent, or work that ran with no span: a close, or work that did not end interrupted.
+ * Work interrupted before its first turn has a start event and no span.
  */
 const spanFaults = (
   runtimeId: string,
@@ -366,6 +365,8 @@ const spanFaults = (
     ]);
     if (span.status._tag !== "Ended") {
       faults.push(`${text} never ended`);
+    } else if (Exit.isSuccess(span.status.exit) && span.status.exit.value !== undefined) {
+      faults.push(`${text} kept a success value`);
     }
     if (span.name !== "Frond.call" && Option.isSome(span.parent)) {
       faults.push(`${text} has a parent`);
@@ -1045,7 +1046,7 @@ const runModel = async (seed: number): Promise<void> => {
   const instanceOf = (index: number, key: Shard): number => index * shardCount + key.shard;
   // Whether each class is replaced by its fake.
   const replaced: Array<boolean> = [];
-  // A class, or the fake that replaces it: the same declaration, as a class of its own.
+  // A class, or the fake that replaces it: the same shape without dependencies, as a class of its own.
   const nodeOf = (index: number, fake = false) =>
     class extends Frond.Node(
       {
@@ -1055,17 +1056,22 @@ const runModel = async (seed: number): Promise<void> => {
         key: Frond.Key.structure<Shard>(),
         result: Frond.Result.type<number>(),
         params: Frond.Params((): Page => ({ page: 0 })),
-        dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
-          const entries: Array<[string, AnyKeyed]> = [];
-          for (const [earlier, offset] of dependsOn[index] ?? []) {
-            const node = declared[earlier];
-            if (node !== undefined) {
-              const shard = (key.shard + offset) % shardCount;
-              entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
-            }
-          }
-          return Object.fromEntries(entries);
-        }),
+        // A fake declares no dependencies.
+        ...(fake
+          ? {}
+          : {
+              dependencies: Frond.Dependencies((key: Shard): Readonly<Record<string, AnyKeyed>> => {
+                const entries: Array<[string, AnyKeyed]> = [];
+                for (const [earlier, offset] of dependsOn[index] ?? []) {
+                  const node = declared[earlier];
+                  if (node !== undefined) {
+                    const shard = (key.shard + offset) % shardCount;
+                    entries.push([`node${earlier}`, Frond.Dependency.on(node, { shard })]);
+                  }
+                }
+                return Object.fromEntries(entries);
+              }),
+            }),
       },
       {
         acquire: Frond.Acquire(
@@ -1075,7 +1081,8 @@ const runModel = async (seed: number): Promise<void> => {
             }
             return yield* acquireOf(
               instanceOf(index, ctx.key),
-              Object.values(ctx.dependencies).map((view) => view.result),
+              // A fake is handed the record that refuses to be listed.
+              fake ? [] : Object.values(ctx.dependencies).map((view) => view.result),
               ctx.subscribe(counts)
             );
           },
@@ -1245,7 +1252,10 @@ const runModel = async (seed: number): Promise<void> => {
       if (next() < 0.5) {
         const node = nodes[index] as Node;
         replaced[index] = true;
-        replacements.set(node, replacing(node, nodeOf(index, true)));
+        // The runtime makes nothing under a replaced class.
+        dependsOn[index] = [];
+        const { definition } = Testing.replace(node, nodeOf(index, true))[replacementKey];
+        replacements.set(node, definition);
       }
     }
   }
@@ -1574,6 +1584,10 @@ const runModel = async (seed: number): Promise<void> => {
         if (!(node instanceof Frond.NodeBase)) {
           faults.push(`instance ${instance} is Ready with no node class instance`);
         } else {
+          const hasDependenciesField = !replaced[Math.floor(instance / shardCount)];
+          if (Object.prototype.hasOwnProperty.call(node, "dependencies") !== hasDependenciesField) {
+            faults.push(`instance ${instance} lists the wrong dependency fields`);
+          }
           const shown = shownNode.get(instance);
           if (shown !== undefined && shown.result === node.result && shown.node !== node) {
             faults.push(`instance ${instance} constructed its class twice for one result`);
@@ -2370,8 +2384,9 @@ describe("the glue model", () => {
 // the page from its params; and its `save` operation, under `join`, which stages its token through
 // `ctx.update`. Each step, from the seed: a read, a read's leave, a save, a second caller joining a
 // running save, a save caller's leave, a refresh with a page, a refresh caller's leave, a mark
-// stale followed by a read, an evict, a retry of a failed node, a body let finish, alone or with every caller of a
-// save leaving in that same turn, a save queued behind a running body whose caller leaves in the
+// stale followed by a read, an invalidate during a refresh, an evict, a retry of a failed node,
+// a body let finish, alone or with every caller of a save leaving in that same turn, a save queued
+// behind a running body whose caller leaves in the
 // turn that body is let finish, a failed attempt's close let end, or the turns. Then every gate
 // opens and the runtime stops. Each run checks, each check under its own name:
 // - lastCallerLeaves: a save whose every caller had left when its body was let finish lands nothing.
@@ -2382,6 +2397,7 @@ describe("the glue model", () => {
 //   save's caller waiting on the load included, unless an evict or the stop came while it ran.
 // - refreshLands: no refresh body a caller called is interrupted, though every caller left, unless
 //   an evict or the stop came while it ran.
+// - refreshValidity: a refresh body sees the node's validity on both sides of its gate.
 // - staleBurst: simultaneous reads of a stale value post at most one refresh job.
 // - staleRefreshLands: no refresh body that a read of a stale value started, with no caller, is
 //   interrupted, unless an evict or the stop came while it ran.
@@ -2404,6 +2420,7 @@ type LifecycleCheck =
   | "queuedLeaves"
   | "loadsFinish"
   | "refreshLands"
+  | "refreshValidity"
   | "staleBurst"
   | "staleRefreshLands"
   | "evictRests"
@@ -2415,6 +2432,7 @@ const lifecycleReached: Record<LifecycleCheck, number> = {
   queuedLeaves: 0,
   loadsFinish: 0,
   refreshLands: 0,
+  refreshValidity: 0,
   staleBurst: 0,
   staleRefreshLands: 0,
   evictRests: 0,
@@ -2429,6 +2447,7 @@ type LifecycleStep =
   | "refresh"
   | "leaveRefresh"
   | "stale"
+  | "invalidateRefresh"
   | "evict"
   | "retry"
   | "finish"
@@ -2445,6 +2464,7 @@ const lifecycleWeights: Record<LifecycleStep, number> = {
   refresh: 2,
   leaveRefresh: 1,
   stale: 1,
+  invalidateRefresh: 1,
   evict: 1,
   retry: 2,
   finish: 4,
@@ -2632,9 +2652,24 @@ const runLifecycle = (
           },
           refresh: Frond.Refresh(
             function* (ctx) {
-              const page = ctx.params.page;
-              yield* waitOn(startBody("refresh", ctx.key.shard));
-              ctx.result.page = page;
+              const shard = ctx.key.shard;
+              const body = startBody("refresh", shard);
+              const validity = ctx.validity.state;
+              const checkValidity = () => {
+                const seen = Source.peek(validity)._tag;
+                const expected = Source.peek(handleOf(shard).validity.state)._tag;
+                if (seen !== expected) {
+                  fault("refreshValidity", `shard ${shard} saw ${seen}, expected ${expected}`);
+                }
+                return expected;
+              };
+              const before = checkValidity();
+              yield* waitOn(body);
+              const after = checkValidity();
+              if (before === "Current" && after === "Stale") {
+                lifecycleReached.refreshValidity += 1;
+              }
+              ctx.result.page = ctx.params.page;
             },
             { timeout: "unbounded" }
           ),
@@ -2802,6 +2837,11 @@ const runLifecycle = (
                   `${size} reads on shard ${shard} posted ${posted} refresh jobs`
                 );
               }
+            }
+            break;
+          case "invalidateRefresh":
+            if (running("refresh", shard)) {
+              yield* handleOf(shard).validity.invalidate;
             }
             break;
           case "evict":
@@ -3024,6 +3064,10 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("refreshLands")).toEqual([]);
   });
 
+  test("a refresh body sees the node's validity, including an invalidate while it waits", async () => {
+    expect(await lifecycleFaults("refreshValidity")).toEqual([]);
+  });
+
   test("a burst of stale reads posts at most one automatic refresh", async () => {
     expect(await lifecycleFaults("staleBurst")).toEqual([]);
   });
@@ -3054,6 +3098,7 @@ describe("the lifecycle model", () => {
       queuedLeaves: true,
       loadsFinish: true,
       refreshLands: true,
+      refreshValidity: true,
       staleBurst: true,
       staleRefreshLands: true,
       evictRests: true,

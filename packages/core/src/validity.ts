@@ -85,7 +85,7 @@ export interface ErasedValidity {
  */
 export type ValidityCause = "invalidate" | "staleAfter" | "refresh" | "confirm";
 
-export const current: ValidityState = { _tag: "Current" };
+export const current: ValidityState = Object.freeze({ _tag: "Current" });
 
 /** Whether two validity states read the same. */
 export const sameValidity = (left: ValidityState, right: ValidityState): boolean =>

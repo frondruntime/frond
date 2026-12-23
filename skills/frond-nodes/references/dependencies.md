@@ -281,12 +281,67 @@ test("a thread replies through its channel and shows the reply from the channel'
   ));
 ```
 
+A Sorus model that needs what another node answers, such as a formatter or translations, takes it from the dependencies of the node that builds it. `Cart` declares `Formats` and hands its result to `Price`, so an evict of `Formats` ends `Cart` and the model together.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Computed, Model, type Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+class Formats extends Frond.Node(
+  {
+    name: "Formats",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ money: (cents: number) => string }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.succeed({ money: (cents: number) => (cents / 100).toFixed(2) });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+
+class Price extends Model.Class {
+  readonly $label: Computed<string>;
+
+  constructor(realm: Realm, cents: number, formats: Frond.ViewOf<typeof Formats>["result"]) {
+    super(realm);
+    this.$label = Computed.make(realm, () => formats.money(cents));
+  }
+}
+
+class Cart extends Frond.Node(
+  {
+    name: "Cart",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ total: Price }>(),
+    // The model holds what Formats answered, so the node that builds it depends on Formats.
+    dependencies: Frond.Dependencies(() => ({ formats: Frond.Dependency.on(Formats) })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const { result } = context.dependencies.formats;
+        return yield* Effect.succeed({ total: new Price(context.realm, 1250, result) });
+      },
+      { timeout: "10 seconds" }
+    ),
+  }
+) {}
+```
+
 ## Rules
 
 - Evicting a dependency evicts its dependents, so no dependent needs an evict of its own. A call through a view after that answers `Interrupted` with reason `Evicted`, because a view is pinned to the incarnation it was read from.
 - A dependency that fails or dies fails its dependent with `DependencyFailed`, and the dependent's body does not run. Handle that tag where the dependent is read.
 - Derive from a dependency's boxes with a Sorus computed made in the acquire, never a copy, so the dependent follows every write the dependency lands.
+- A node that builds a model around another node's result, as a constructor argument or a `Model.context` field, declares that node as a dependency and reads it from `context.dependencies`. A refresh keeps the same result object and writes its boxes, so the model stays; an evict ends the owner with its models.
+- The dependency links the node that declares it, not an object made there. A model handed to a node without that dependency, for example as an operation input, keeps the old instance after an evict.
 - A call through a view's `operations` runs in the dependency's lane, queued with the dependency's own calls, so a reply never overtakes a post.
+- Read dependencies only from your own node's `context` or `this`. Reading another node's, as `view.node.dependencies`, is an antipattern: it ties the reader to how that node is built, and on a replaced node ([Testing](https://frondruntime.dev/docs/tools/testing)) reading a name from it throws a `TypeError`.
 - A node may read another key of its own class. A path that meets the same class and key again is a `DependencyCycle`, a defect raised before any body runs.
 
 ## Answers

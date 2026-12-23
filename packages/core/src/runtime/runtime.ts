@@ -277,6 +277,43 @@ export interface Runtime {
   readonly [nodeAtKey]: (name: string) => unknown;
 }
 
+export const replacementKey: unique symbol = Symbol("frond/replacement");
+
+/**
+ * A fake class standing in for an original, made by `Frond.Runtime.replace`, or for a test by
+ * `Testing.ready` from `@frondruntime/core/testing`.
+ */
+export interface Replacement {
+  readonly [replacementKey]: {
+    readonly node: object;
+    readonly definition: Definition<unknown, unknown>;
+  };
+}
+
+/**
+ * Each replaced class's definition, by class; none when nothing is replaced, so a runtime without
+ * replacements looks none up. Dies with a `TypeError` when one class is named twice.
+ */
+export const replacementsOf = (
+  replace: ReadonlyArray<Replacement>
+): Effect.Effect<ReadonlyMap<object, Definition<unknown, unknown>> | undefined> =>
+  Effect.suspend(() => {
+    if (replace.length === 0) {
+      return Effect.succeed(undefined);
+    }
+    const replacements = new Map<object, Definition<unknown, unknown>>();
+    for (const replacement of replace) {
+      const { node, definition } = replacement[replacementKey];
+      if (replacements.has(node)) {
+        return Effect.die(
+          new TypeError(`frond: node ${definition.name} is replaced more than once`)
+        );
+      }
+      replacements.set(node, definition);
+    }
+    return Effect.succeed(replacements);
+  });
+
 export interface RuntimeOptions {
   /** The host's realm; every node's state box is made in it. */
   readonly realm: Realm;
@@ -308,9 +345,17 @@ export interface RuntimeOptions {
    * `TypeError` when it is missing and a `RangeError` when it is not a positive finite duration.
    */
   readonly closeTimeout: Timeout;
+  /**
+   * The classes whose fakes run in their place for the life of this runtime, each at most once, as
+   * for a demo or offline mode. A replaced class stays the instance's identity: its handle, its
+   * dependents and its failures name it. Starting the runtime dies with a `TypeError` when one
+   * class is replaced twice.
+   */
+  readonly replace?: ReadonlyArray<Replacement>;
 }
 
-export interface RuntimeHost extends RuntimeOptions {
+/** What `makeRuntime` takes: it reads `replacements`, which `start` makes from `replace`. */
+export interface RuntimeHost extends Omit<RuntimeOptions, "replace"> {
   readonly scheduler: Scheduler;
   /** The runtime's id; one is minted when absent. */
   readonly id?: string;
@@ -318,7 +363,7 @@ export interface RuntimeHost extends RuntimeOptions {
    * The definition each replaced class runs instead of its own, read on every look at a class's
    * definition. The class stays the instance's identity: its handle and its dependents name it.
    */
-  readonly replacements?: ReadonlyMap<object, Definition<unknown, unknown>>;
+  readonly replacements?: ReadonlyMap<object, Definition<unknown, unknown>> | undefined;
 }
 
 // A close limit as an instance takes it: absent for none.
@@ -562,6 +607,7 @@ export const makeRuntime = ({
           closeTimeout: ownCloseLimit,
           operations,
           dependencies,
+          withoutDependencies,
           refresh,
           live,
           name,
@@ -602,6 +648,7 @@ export const makeRuntime = ({
             ...(dependencies === undefined
               ? {}
               : { dependencies: () => resolveDependencies(named) }),
+            ...(withoutDependencies === undefined ? {} : { withoutDependencies }),
           },
           context
         );
@@ -1030,6 +1077,7 @@ export const makeRuntime = ({
 export const start = (options: RuntimeOptions): Effect.Effect<Runtime> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>();
+    const replacements = yield* replacementsOf(options.replace ?? []);
     const id = mintRuntimeId();
     // The scheduler reports each defect in a dispatcher task of its own, so the log runs there,
     // never on the stack of the job that found it.
@@ -1041,5 +1089,5 @@ export const start = (options: RuntimeOptions): Effect.Effect<Runtime> =>
         })
       );
     });
-    return yield* makeRuntime({ ...options, scheduler, id });
+    return yield* makeRuntime({ ...options, replacements, scheduler, id });
   });

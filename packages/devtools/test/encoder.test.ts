@@ -1,12 +1,54 @@
 import { describe, expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
+import { Testing } from "@frondruntime/core/testing";
 import { Box, Collection, Computed, Realm } from "@frondruntime/sorus";
+import { Effect } from "effect";
 import { encode } from "../src/encoder";
 
 /** What `JSON.stringify` then `JSON.parse` make of a value. */
 const throughJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("encode", () => {
+  test("shows a replaced node's dependencies as unreadable, and the rest of its instance", async () => {
+    class Env extends Frond.Node(
+      { name: "Env", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("env");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Client extends Frond.Node(
+      {
+        name: "Client",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ env: Frond.Dependency.on(Env) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.dependencies.env.result);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await using runtime = await Effect.runPromise(
+      Testing.start({ replace: [Testing.ready(Client, () => "ready")] })
+    );
+    const instance = await Effect.runPromise(runtime.handle(Client).read);
+
+    expect(encode(instance, { realm: runtime.realm })).toMatchObject({
+      name: "Client",
+      dependencies: { _tag: "EncodedUnreadable" },
+      result: "ready",
+    });
+  });
+
   test("keeps plain data as it is", () => {
     const value = { name: "desk", seats: 4, open: true, none: null, tags: ["a", "b"] };
     expect(encode(value)).toStrictEqual(value);

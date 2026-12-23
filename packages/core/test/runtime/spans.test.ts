@@ -285,10 +285,10 @@ describe("the runtime's spans", () => {
     expect(Option.getOrUndefined(call?.parent ?? Option.none())).toBe(acquire);
   });
 
-  test("end a call's span with its body's exit: success, failure and defect", async () => {
+  test("end a call's span without the success value and preserve failures and defects", async () => {
     const { runtime, spans } = traced();
     const ledger = runtime.handle(Ledger);
-    await run(ledger.operations.save(1));
+    expect(await run(ledger.operations.save(1))).toBe(1);
     await run(Effect.exit(ledger.operations.refuse()));
     await run(Effect.exit(ledger.operations.crash()));
     await run(runtime.stop);
@@ -298,13 +298,22 @@ describe("the runtime's spans", () => {
     }));
     expect(calls.map(({ call }) => call)).toEqual(["save", "refuse", "crash"]);
     const [saved, refused, crashed] = calls.map(({ exit }) => exit);
-    expect(saved).toEqual(Exit.succeed(1));
+    expect(saved).toEqual(Exit.void);
     expect(refused !== undefined && Exit.isFailure(refused) && Cause.hasFails(refused.cause)).toBe(
       true
     );
     expect(crashed !== undefined && Exit.isFailure(crashed) && Cause.hasDies(crashed.cause)).toBe(
       true
     );
+  });
+
+  test("end a successful acquire span without retaining the node", async () => {
+    const { runtime, spans } = traced();
+    const node = await run(runtime.handle(Ledger).read);
+    await run(runtime.stop);
+    expect(node).toBeInstanceOf(Ledger);
+    expect(node.result).toBe("ledger");
+    expect(named(spans, "Frond.acquire").map(exitOf)).toEqual([Exit.void]);
   });
 
   test("end an acquire's span with its exit: failure and defect", async () => {
@@ -419,7 +428,41 @@ describe("the runtime's spans", () => {
     expect(failures).toEqual([defect]);
   });
 
-  test("carry no key, params, input or result", async () => {
+  test("end every close's span without a value, whether or not a finalizer died", async () => {
+    const { runtime, spans, failures, recording } = traced();
+    const defect = new Error("finalizer died");
+    class Till extends Frond.Node(
+      {
+        name: "Till",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            yield* Effect.addFinalizer(() => Effect.die(defect));
+            return ctx.dependencies.ledger.result;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Till).read);
+    await run(runtime.stop);
+    const events = await run(Fiber.join(recording));
+    expect(named(spans, "Frond.close").map(exitOf)).toEqual([Exit.void, Exit.void]);
+    const ends = events.flatMap((event) =>
+      event._tag === "CloseEnded" ? [{ node: event.node, end: event.end }] : []
+    );
+    expect(byText(ends)).toEqual([
+      { node: "Ledger", end: "Success" },
+      { node: "Till", end: "Defect" },
+    ]);
+    expect(failures).toEqual([defect]);
+  });
+
+  test("carry no key, params, input or result from a node's work", async () => {
     const { runtime, spans } = traced();
     class Vault extends Frond.Node(
       {
@@ -435,11 +478,19 @@ describe("the runtime's spans", () => {
           },
           { timeout: "unbounded" }
         ),
-        refresh: Frond.Refresh(function* () {}, { timeout: "unbounded" }),
+        refresh: Frond.Refresh(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.result);
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(function* (ctx) {
+          return yield* Effect.succeed(ctx.result);
+        }),
         operations: {
           open: Frond.Operation(
-            function* (_ctx, input: string) {
-              return yield* Effect.succeed(`secret-output ${input}`);
+            function* (ctx, input: string) {
+              return yield* Effect.succeed(`${ctx.result} ${input}`);
             },
             { timeout: "unbounded", admission: "queue" }
           ),
@@ -448,11 +499,22 @@ describe("the runtime's spans", () => {
     ) {}
     const vault = runtime.handle(Vault, { token: "secret-key" });
     await run(vault.read);
-    await run(vault.operations.open("secret-input"));
+    expect(await run(vault.operations.open("secret-input"))).toBe(
+      "secret-result secret-key secret-input"
+    );
     await run(vault.refresh({ filter: "secret-refresh" }));
     await run(runtime.stop);
-    expect(spans.length).toBe(4);
+    expect(spans.length).toBe(6);
     expect(JSON.stringify(spans.map(described))).not.toContain("secret");
+    expect({
+      call: named(spans, "Frond.call").map(exitOf),
+      live: named(spans, "Frond.live").map(exitOf),
+      close: named(spans, "Frond.close").map(exitOf),
+    }).toEqual({
+      call: [Exit.void, Exit.void],
+      live: [Exit.void, Exit.void],
+      close: [Exit.void],
+    });
   });
 
   test("open no span in a runtime whose context holds no tracer of the host's", async () => {
@@ -500,15 +562,18 @@ describe("the runtime's spans", () => {
     const ledger = runtime.handle(Ledger);
     const Save = Frond.Workflow.define({
       name: "save",
-      program: () => ledger.operations.save(1),
+      program: (runtime) => {
+        const handle = runtime.handle(Ledger);
+        return Effect.andThen(handle.operations.save(1), handle.read);
+      },
       recover: () => Effect.void,
     });
     const Refuse = Frond.Workflow.define({
       name: "refuse",
       program: () => ledger.operations.refuse(),
-      recover: () => Effect.void,
+      recover: (_cause, runtime) => runtime.handle(Ledger).read,
     });
-    expect(await run(runtime.workflow(Save))).toBe(1);
+    expect(await run(runtime.workflow(Save))).toBe(await run(ledger.read));
     await run(Effect.exit(runtime.workflow(Refuse)));
     await run(runtime.stop);
     const events = await run(Fiber.join(recording));
@@ -534,7 +599,10 @@ describe("the runtime's spans", () => {
     const calls = named(spans, "Frond.call");
     expect(calls.map((span) => Option.getOrUndefined(span.parent))).toEqual([...workflows]);
     const [saved, refused] = workflows.map(exitOf);
-    expect(saved).toEqual(Exit.succeed(1));
+    expect({ saved, recovered: recovered.map(exitOf) }).toEqual({
+      saved: Exit.void,
+      recovered: [Exit.void],
+    });
     expect(refused !== undefined && Exit.isFailure(refused) && Cause.hasFails(refused.cause)).toBe(
       true
     );

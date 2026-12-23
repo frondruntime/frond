@@ -61,8 +61,11 @@ mind while writing code.
   with `using realm = testRealm()` and records what a select changed to
   with `using values = record(realm, select)`, both from
   `@frondruntime/sorus/testing`; the realm's dispose throws if a watch, an
-  autorun, a `Source.observe`, a `Collection.onRowChange` listener, or a
-  stage is still running, and disposes the realm either way. An autorun,
+  autorun, a `Source.observe`, a `Collection.onRowChange` listener, a view,
+  a `Realm.onUpdate` listener, or a stage is still running, and disposes the
+  realm either way. `Model.restore` of a model that makes a view fails that
+  check, since its temporary instance cannot be disposed: test it in a
+  `Realm.make` realm. An autorun,
   a watch with its own effect, or a `Source.observe` is held with
   `using _ = held(stop)`, so a failed assertion still stops it.
   `retainedKeys($items)` names the keys a collection still keeps something

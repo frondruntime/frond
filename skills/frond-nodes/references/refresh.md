@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/nodes/refresh.md.
 
-Sections: Example, Rules, Answers, See also.
+Sections: Example, A model result, Rules, Answers, See also.
 
 ## Example
 
@@ -112,6 +112,72 @@ export function DirectoryScreen() {
 }
 ```
 
+## A model result
+
+A refresh of a `Model.Schema` result from `@frondruntime/sorus-effect` decodes the answer outside `context.update` and restores it inside the recipe. The result stays the instance the acquire made, and the restore lands or is dropped with the refresh's other writes.
+
+`FloorPlan` holds one floor of rooms as a model. Its acquire decodes the first answer, and its refresh decodes the next one and restores it into the floor the acquire made.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Model } from "@frondruntime/sorus-effect";
+import { Effect, Schema } from "effect";
+
+class Room extends Model.Schema<Room>("Room")({
+  id: Schema.String,
+  $title: Model.boxField(Schema.String),
+}) {}
+
+class Floor extends Model.Schema<Floor>("Floor")({
+  id: Schema.String,
+  $rooms: Model.collectionField(Room, { keyOf: (room) => room.id }),
+}) {}
+
+// Stands for the request: the answer is wire data, not yet a `Floor`.
+const fetchFloor = (filter: string) =>
+  Effect.succeed({
+    id: "ground",
+    rooms: [{ id: "lobby", title: filter === "all" ? "Lobby" : "Main lobby" }],
+  });
+
+class FloorPlan extends Frond.Node(
+  {
+    name: "FloorPlan",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<Floor>(),
+    params: Frond.Params(() => ({ filter: "all" })),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        return Model.decode(context.realm, Floor)(answer);
+      },
+      { timeout: "10 seconds" }
+    ),
+    refresh: Frond.Refresh(
+      function* (context) {
+        const answer = yield* fetchFloor(context.params.filter);
+        const next = Model.decode(context.realm, Floor)(answer);
+        context.update((_read, write) => {
+          write.restore(context.result, next);
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+  }
+) {}
+
+export const refreshFloor = (runtime: Frond.Runtime, filter: string) =>
+  runtime.handle(FloorPlan).refresh({ filter });
+```
+
+A schema whose decoding needs services takes a third argument to `Model.decode`, a `Context.Context` holding them; `Floor` needs none, so it takes two.
+
+Do not call `Model.decode` or `Model.restore` inside the recipe: a decode makes instances, and a recipe runs again when the refresh lands. A refresh whose recipe calls `Model.restore` ends in `Defect`. For `Floor` and an answer that fits it, the defect's code is `sorus/made-in-recipe`, because the decode makes a collection, and a box for each room. An answer that does not fit the schema also ends the refresh in `Defect`, but the schema failure has no code.
+
+`write.restore` requires the held model's own plain fields, those without `$` such as `Floor`'s `id`, to equal the decoded instance's. A difference throws `sorus/restore-plain-field`, and the refresh ends in `Defect`. A collection row is not held to this: when a row under a held key has other plain fields, the decoded row replaces it. The held model's own `Model.context` fields are not compared, and it keeps its services; a context field inside a plain value is compared by default.
+
 ## Rules
 
 - Params are a plain object of plain data, and a refresh aims at the whole object, never a patch, so a field it omits is not carried over. Params compare by value, as a key does.
@@ -126,9 +192,9 @@ export function DirectoryScreen() {
 | --- | --- |
 | `params: Frond.Params((key) => P)` | The node's first params, read once per instance from its key, so params a refresh landed end with the instance. A node that declares `params` declares a `refresh`. |
 | `refresh: Frond.Refresh(body, options)` | Declares how the node fetches again. The body reads `context.params`, the params it aims at. |
-| `RefreshContext` | An operation's context without `validity`, plus `update(recipe)`, which stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. |
+| `RefreshContext` | The body reads its aimed params as `context.params` and the landed params through the computed at `context.self<T>().params`. Its read-only `context.validity.state` is a Sorus computed of `Current` or `Stale` and reflects invalidations during the body. Under `resultValidity: { policy: "timeBound", staleAfter }`, it becomes `Stale`, from expiry, only after a read notices that `staleAfter` has passed; until then the refresh body reads `Current` ([Validity](https://frondruntime.dev/docs/work/validity)). `update(recipe)` stages writes to the result's boxes. The recipe runs again at landing, so it computes from its `read` argument. Use `context` and its `validity` view only while the refresh body runs; a `context` kept afterward keeps the node's instance from being collected. |
 | `RefreshOptions` | `timeout`, required, bounds the body once the lane runs it. |
-| `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. With no params it aims at the params in flight, else the landed ones. |
+| `handle.refresh(params?)` | An Effect that answers `void` once the refresh has landed, or a `ReadError` if it ended without landing. Success does not mean the value is `Current` ([Validity](https://frondruntime.dev/docs/work/validity)). With no params it aims at the params in flight, else the landed ones. |
 | `RefreshCall` | The type of `handle.refresh`: no argument for a node without params. Params that are not plain data, or params for a node that declares none, die with a `TypeError`. |
 | `handle.params` | A Sorus computed of the landed params, or of the params the next acquire aims at. `undefined` for a node without params. |
 | `handle.refreshState` | A Sorus computed of a `RefreshState`: `Settled`, `Running`, `Failed`, or `Defect`. A failure stays until a refresh lands or the incarnation ends. |

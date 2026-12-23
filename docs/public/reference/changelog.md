@@ -6,6 +6,43 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## 1.0.0-beta.1
+
+- Sorus moves to `1.0.0-beta.1`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
+  peers at exactly `1.0.0-beta.1`, installed with `@next`.
+- `Frond.Runtime.start` takes `replace`, as `Testing.start` does, so an app can run a fake in a
+  node's place for a demo or offline mode. `Frond.Runtime.replace(Original, Fake)`
+  on the main entry makes one item of that list; it is the same function as `Testing.replace`.
+  A fake takes no dependencies and stands in for everything under the original.
+  [Lifetime and cleanup](../failures/lifetime.md)
+- **Breaking.** On a replaced node whose original declares dependencies, reading a name from
+  `dependencies` now throws a `TypeError` naming the replacement, and so does listing or copying
+  that record, under `Testing.replace` and `Testing.ready`. It was an empty object. The instance no
+  longer has `dependencies` as its own property, so its keys, its JSON, and a spread copy leave it
+  out. [Testing](../tools/testing.md)
+- **Breaking.** An object typed as `typeof Frond.Runtime`, such as a facade over it, now needs
+  `replace`.
+- **Breaking.** A union of fakes, or of originals, now type-checks in `replace` only when every
+  member fits.
+  [Testing](../tools/testing.md)
+- **Fix.** A span of acquire, operation, refresh, live, close, workflow, or recovery work that
+  succeeds ends with no value: an app's tracer no longer receives the node, a body's result, or how
+  a close ended, which `CloseEnded` carries.
+  [Observability](../tools/observability.md)
+
+### Added
+
+- Refresh bodies can read live result validity through `context.validity.state`. A paging refresh
+  can reload every page when the result is stale. A time-bound value (`resultValidity: { policy:
+  "timeBound", staleAfter }`) becomes `Stale`, from expiry, only after a read notices that
+  `staleAfter` has passed; until then the refresh body reads `Current`.
+  [Params and refresh](../nodes/refresh.md)
+
+### Changed
+
+- A handle's and an operation body's `validity.state` are now read-only projections, so Sorus
+  snapshots and update records no longer store validity values. [Validity](../work/validity.md)
+
 ## 1.0.0-beta.0
 
 Published to npm under the `next` tag. Frond, Sorus, and Sorus Form now share one version: the
