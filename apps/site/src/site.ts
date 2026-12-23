@@ -59,9 +59,9 @@ export const footer = {
 
 /** What the banner on every page says (`components/ReleaseBanner.astro`). */
 export const banner = {
-  label: "1.0 alpha",
+  label: "1.0 beta",
   detail:
-    "Frond 1.0 is in alpha under npm's next tag, and its API may change before 1.0.0. The latest tag is still the 0.x line.",
+    "Frond 1.0 is in beta under npm's next tag, and its API may change before 1.0.0. The latest tag is still the 0.x line.",
 };
 
 /** What `/llms.txt`, `/llms-full.txt`, and each page's Markdown copy say about the site. */
