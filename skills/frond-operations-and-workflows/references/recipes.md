@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/work/recipes.md.
 
-Sections: Load more by cursor, Pages by number, A write whose outcome is unknown, A protocol violation answered as a value, A confirmation over two nodes, Clear a node when its screen is left, See also.
+Sections: Load more by cursor, Pages by number, An answer outside the protocol, A confirmation over two nodes, Clear a node when its screen is left, Write this instead, See also.
 
 ## Load more by cursor
 
@@ -108,69 +108,22 @@ const showPage = (runtime: Frond.Runtime, page: number) =>
   Frond.runEffect(runtime.handle(Archive).refresh({ page }));
 ```
 
-## A write whose outcome is unknown
+## An answer outside the protocol
 
-A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale whether or not the request answered, so the next read asks the server. A write the server has not applied by then is missing from that read. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
+A status the protocol does not name is a failure, not a value such as `"unknown"`: Frond reports only failures that leave a body, so a value hides it from the tracker and makes every caller check for it. The failure names the offending value as a reported field.
+
+A write that did not answer is not this case: mark what it may have changed stale and let the next read ask the server ([Server data](server-data.md)).
 
 ```ts
 import { Frond } from "@frondruntime/core";
-import { Box } from "@frondruntime/sorus";
 import { Effect } from "effect";
 
-class Outbox extends Frond.Node(
-  {
-    name: "Outbox",
-    key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ $sent: Box<Page["rows"]> }>(),
-    resultValidity: { policy: "manual" },
-  },
-  {
-    acquire: Frond.Acquire(
-      function* (context) {
-        const { rows } = yield* (yield* History).page(0);
-        return { $sent: Box.make(context.realm, rows) };
-      },
-      { timeout: "10 seconds" }
-    ),
-    refresh: Frond.Refresh(
-      function* (context) {
-        const { rows } = yield* (yield* History).page(0);
-        context.update((_read, write) => write(context.result.$sent, rows));
-      },
-      { timeout: "10 seconds" }
-    ),
-    operations: {
-      send: Frond.Operation(
-        function* (context, text: string) {
-          const history = yield* History;
-          // Bounded inside the body: past the operation's own timeout the call fails and marks nothing.
-          const answer = yield* Frond.timeout(history.post(text), "5 seconds").pipe(
-            Effect.as("sent" as const),
-            Effect.catchTag("TimedOut", () => Effect.succeed("unknown" as const))
-          );
-          // Answered or not, the server holds the list: the next read asks it.
-          yield* context.validity.invalidate;
-          return answer;
-        },
-        { admission: "queue", timeout: "10 seconds" }
-      ),
-    },
-  }
-) {}
-```
-
-## A protocol violation answered as a value
-
-Frond reports only failures that leave a body. A body that folds an answer outside the protocol into a value records it first, in the app's own tracker.
-
-```ts
-import { Frond } from "@frondruntime/core";
-import { Context, Effect } from "effect";
-
-// The app's tracker, for what a body answers as a value and Frond therefore never reports.
-const Violation = Context.Reference<(message: string) => Effect.Effect<void>>("app/Violation", {
-  defaultValue: () => (message) => Effect.logError(message),
-});
+// An answer outside the protocol is a failure, reported with its offending value; the caller's
+// state stays as it was. Never fold it into a value such as "unknown", which every caller must
+// then check and which nothing reports.
+class ProtocolViolation extends Frond.Failure.Tagged("ProtocolViolation")<{
+  readonly status: string;
+}>({ recovery: "terminal", report: "report", fields: ["status"] }) {}
 
 class Delivery extends Frond.Node(
   { name: "Delivery", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
@@ -187,8 +140,7 @@ class Delivery extends Frond.Node(
           if (status === "sent" || status === "queued") {
             return status;
           }
-          yield* (yield* Violation)("delivery status outside the protocol");
-          return "unknown";
+          return yield* new ProtocolViolation({ status });
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
@@ -342,6 +294,23 @@ const FeedRoute = () => {
   return <Suspense fallback="Loading">{cleared === handle ? <FeedRows /> : "Loading"}</Suspense>;
 };
 ```
+
+## Write this instead
+
+Habits from other state libraries, and what Frond does in their place.
+
+| Writing this | Write instead |
+| --- | --- |
+| A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
+| An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
+| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A `refetch()` call after a write | The next read, which refreshes a stale node |
+| A second store kept in step with the first | A `Computed` over the first |
+| A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
+| `async` methods or Effects on the node class | Functions returning Effects on the acquire's result, or operations |
+| `try`/`catch` around a call | A typed failure from `Frond.Failure.Tagged`, caught by tag or left to report |
+| A timeout of its own around a body's one request | The body's `timeout` option |
+| A status such as `"unknown"` returned for a bad answer | A failure that reports |
 
 ## See also
 

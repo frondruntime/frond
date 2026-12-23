@@ -1,6 +1,6 @@
 ---
 title: Recipes
-description: Read when paging a list, handling a write that did not answer, recording a protocol violation, confirming across two nodes, or clearing a node when its screen is left.
+description: Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead.
 ---
 
 ## Load more by cursor
@@ -17,15 +17,11 @@ The page number is a param, so a refresh aimed at it replaces the rows ([Params 
 
 <!-- region recipes.ts#pages -->
 
-## A write whose outcome is unknown
+## An answer outside the protocol
 
-A request that did not answer may still have written. The body bounds the request, answers `"unknown"` as a value, and marks the list stale whether or not the request answered, so the next read asks the server. A write the server has not applied by then is missing from that read. The bound sits inside the operation's own `timeout`: a call that times out fails, and a failed call's `context.validity.invalidate` marks nothing ([Validity](./validity.md)). The same holds when every caller leaves, so after either the caller runs `handle.validity.invalidate`.
+A status the protocol does not name is a failure, not a value such as `"unknown"`: Frond reports only failures that leave a body, so a value hides it from the tracker and makes every caller check for it. The failure names the offending value as a reported field.
 
-<!-- region recipes.ts#unknown -->
-
-## A protocol violation answered as a value
-
-Frond reports only failures that leave a body. A body that folds an answer outside the protocol into a value records it first, in the app's own tracker.
+A write that did not answer is not this case: mark what it may have changed stale and let the next read ask the server ([Server data](./server-data.md)).
 
 <!-- region recipes.ts#violation -->
 
@@ -42,6 +38,23 @@ The route evicts the node when it is left, and again on entry before anything re
 The rows render only after the entry's eviction answers, so a visit starts no read before React has committed it: a transition into the route that is abandoned first loads nothing. Entry also discards what the node already holds, so a `Feed` warmed ahead of the visit is read twice, and a hidden `Activity` pre-render of the route starts no read. Never put the route under a `Preload` or a `useNode` of `Feed`: under `StrictMode` the entry's eviction and that reader restart each other, and the node is read without end.
 
 <!-- region recipes.leave.tsx#leave -->
+
+## Write this instead
+
+Habits from other state libraries, and what Frond does in their place.
+
+| Writing this | Write instead |
+| --- | --- |
+| A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
+| An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
+| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A `refetch()` call after a write | The next read, which refreshes a stale node |
+| A second store kept in step with the first | A `Computed` over the first |
+| A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
+| `async` methods or Effects on the node class | Functions returning Effects on the acquire's result, or operations |
+| `try`/`catch` around a call | A typed failure from `Frond.Failure.Tagged`, caught by tag or left to report |
+| A timeout of its own around a body's one request | The body's `timeout` option |
+| A status such as `"unknown"` returned for a bad answer | A failure that reports |
 
 ## See also
 

@@ -5,8 +5,8 @@ From docs/public/work/choosing.md.
 
 ## Example
 
-`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
-one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call whose answer
+is the node's new state: the node's `rename` operation writes it back. The draft being typed is UI state, written at once by
 `setDraft` ([Operations](operations.md)).
 
 ```ts
@@ -68,7 +68,8 @@ class Nickname extends Frond.Node(
 
 ## Rules
 
-- Write every change to one node's state as its operation, one server call included, because only an operation lands its writes together, lands none on failure, and runs under its admission and timeout.
+- Write every change to one node's state as its operation, because only an operation lands its writes together, lands none on failure, and runs under its admission and timeout.
+- Write a server change that a node shows from an acting node that depends on it, marking it stale through `Effect.ensuring` ([Server data](server-data.md)), because a failed call may still have written and the showing node's own operation then marks nothing.
 - Use a workflow ([Workflows](workflows.md)) only for ordered steps over several nodes whose landed steps `recover` must put right, because a runtime runs one workflow at a time, so a workflow per change holds the rest.
 - Load a held value again with a `refresh` ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)) and its validity ([Validity](validity.md)), never an operation that loads again, because only a refresh lands new params and a stale read starts only a refresh.
 - Keep a poll, a socket, or a feed in the live body ([Live work and channels](live.md)), never in an operation that loops, because a node runs one call at a time and the loop holds every other call.

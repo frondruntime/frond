@@ -197,6 +197,7 @@ Open a file under `references/` when its condition holds.
 | [nodes.md](references/nodes.md) | Read when declaring a node, addressing one of its instances by key, or reading a node's state and ending its incarnation. |
 | [dependencies.md](references/dependencies.md) | Read when a node needs another node's result, or when an evict or a failure must reach the nodes built on it. |
 | [refresh.md](references/refresh.md) | Read when a node fetches with an input that changes, such as a filter or a page, or when a value must be fetched again without a new instance. |
+| [services.md](references/services.md) | Read when a node needs configuration, a server client, or a third-party SDK, or when a test must replace one. |
 
 ## Another skill applies
 

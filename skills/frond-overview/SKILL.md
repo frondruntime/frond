@@ -90,8 +90,10 @@ devtools or the hub; there is no other entry. Pages are under
 | Change a node's state | `operations`, `context.update` | `frond-operations-and-workflows` |
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
 | Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
+| Load server data, then change it from another node | `acquire`, `refresh`, `Effect.ensuring` of a dependency view's `validity.invalidate` | `frond-operations-and-workflows` |
 | Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
 | Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
+| Provide configuration, a client, or a third-party SDK | `Context.Reference`, a node's acquire with `Effect.acquireRelease`, `Frond.fromPromise` | `frond-nodes` |
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
@@ -106,9 +108,9 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change one node's state, one server call included | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Change server data that a node shows | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | the showing node's own operation, whose `context.validity.invalidate` marks nothing when the call fails, or a workflow |
+| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
-| Change server data that another node holds | the acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | a workflow, or `context.validity.invalidate`, which marks only the acting node |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
 | Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
@@ -122,12 +124,29 @@ own, and lands its writes one by one with nothing to take them back.
 - A workflow's steps are `handle.operations` calls, evicts, and retries,
   so each change lands in its node's lane under that node's timeout.
 
+### Write this instead
+
+Habits from other state libraries, and what Frond does in their place.
+
+| Writing this | Write instead |
+| --- | --- |
+| A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
+| An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
+| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A `refetch()` call after a write | The next read, which refreshes a stale node |
+| A second store kept in step with the first | A `Computed` over the first |
+| A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
+| `async` methods or Effects on the node class | Functions returning Effects on the acquire's result, or operations |
+| `try`/`catch` around a call | A typed failure from `Frond.Failure.Tagged`, caught by tag or left to report |
+| A timeout of its own around a body's one request | The body's `timeout` option |
+| A status such as `"unknown"` returned for a bad answer | A failure that reports |
+
 ## Examples
 
 ### Choosing the body
 
-`Nickname` is the name a person shows in rooms. Saving a new one is one server call that changes
-one node: the node's `rename` operation. The draft being typed is UI state, written at once by
+`Nickname` is the name a person shows in rooms. Saving a new one is one server call whose answer
+is the node's new state: the node's `rename` operation writes it back. The draft being typed is UI state, written at once by
 `setDraft` ([Operations](https://frondruntime.dev/docs/work/operations)).
 
 ```ts

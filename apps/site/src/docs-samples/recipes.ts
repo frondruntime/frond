@@ -11,7 +11,6 @@ interface Page {
 // What the app reads and writes over the wire. The host and each test provide it.
 const History = Context.Reference<{
   readonly page: (cursor: number) => Effect.Effect<Page>;
-  readonly post: (text: string) => Effect.Effect<void>;
 }>("app/History", {
   defaultValue: () => {
     throw new Error("app/History is not provided: provide it around Frond.Runtime.start");
@@ -104,54 +103,13 @@ const showPage = (runtime: Frond.Runtime, page: number) =>
   Frond.runEffect(runtime.handle(Archive).refresh({ page }));
 // #endregion
 
-// #region unknown
-class Outbox extends Frond.Node(
-  {
-    name: "Outbox",
-    key: Frond.Key.singleton(),
-    result: Frond.Result.type<{ $sent: Box<Page["rows"]> }>(),
-    resultValidity: { policy: "manual" },
-  },
-  {
-    acquire: Frond.Acquire(
-      function* (context) {
-        const { rows } = yield* (yield* History).page(0);
-        return { $sent: Box.make(context.realm, rows) };
-      },
-      { timeout: "10 seconds" }
-    ),
-    refresh: Frond.Refresh(
-      function* (context) {
-        const { rows } = yield* (yield* History).page(0);
-        context.update((_read, write) => write(context.result.$sent, rows));
-      },
-      { timeout: "10 seconds" }
-    ),
-    operations: {
-      send: Frond.Operation(
-        function* (context, text: string) {
-          const history = yield* History;
-          // Bounded inside the body: past the operation's own timeout the call fails and marks nothing.
-          const answer = yield* Frond.timeout(history.post(text), "5 seconds").pipe(
-            Effect.as("sent" as const),
-            Effect.catchTag("TimedOut", () => Effect.succeed("unknown" as const))
-          );
-          // Answered or not, the server holds the list: the next read asks it.
-          yield* context.validity.invalidate;
-          return answer;
-        },
-        { admission: "queue", timeout: "10 seconds" }
-      ),
-    },
-  }
-) {}
-// #endregion
-
 // #region violation
-// The app's tracker, for what a body answers as a value and Frond therefore never reports.
-const Violation = Context.Reference<(message: string) => Effect.Effect<void>>("app/Violation", {
-  defaultValue: () => (message) => Effect.logError(message),
-});
+// An answer outside the protocol is a failure, reported with its offending value; the caller's
+// state stays as it was. Never fold it into a value such as "unknown", which every caller must
+// then check and which nothing reports.
+class ProtocolViolation extends Frond.Failure.Tagged("ProtocolViolation")<{
+  readonly status: string;
+}>({ recovery: "terminal", report: "report", fields: ["status"] }) {}
 
 class Delivery extends Frond.Node(
   { name: "Delivery", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
@@ -168,8 +126,7 @@ class Delivery extends Frond.Node(
           if (status === "sent" || status === "queued") {
             return status;
           }
-          yield* (yield* Violation)("delivery status outside the protocol");
-          return "unknown";
+          return yield* new ProtocolViolation({ status });
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
@@ -180,4 +137,4 @@ class Delivery extends Frond.Node(
 // #endregion
 
 export type { Page };
-export { Archive, Delivery, Feed, History, loadMore, Outbox, showPage, Violation };
+export { Archive, Delivery, Feed, History, loadMore, ProtocolViolation, showPage };

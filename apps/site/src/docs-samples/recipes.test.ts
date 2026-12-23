@@ -5,22 +5,11 @@ import { Frond } from "@frondruntime/core";
 import { Testing, type TestRuntime } from "@frondruntime/core/testing";
 import { type Box, Realm } from "@frondruntime/sorus";
 import { Deferred, Effect } from "effect";
-import { TestClock } from "effect/testing";
-import {
-  Archive,
-  Delivery,
-  Feed,
-  History,
-  loadMore,
-  Outbox,
-  type Page,
-  showPage,
-  Violation,
-} from "./recipes";
+import { Archive, Delivery, Feed, History, loadMore, type Page, showPage } from "./recipes";
 import { Book, Seats, Wallet } from "./recipes.booking";
 
-// A server whose rows are two to a page; `post` can write and then never answer.
-const server = (answers = true) => {
+// A server whose rows are two to a page.
+const server = () => {
   const rows = ["a", "b", "c", "d", "e"];
   return {
     rows,
@@ -29,11 +18,6 @@ const server = (answers = true) => {
         rows: rows.slice(cursor * 2, cursor * 2 + 2),
         next: (cursor + 1) * 2 < rows.length ? cursor + 1 : undefined,
       })),
-    post: (text: string) =>
-      Effect.andThen(
-        Effect.sync(() => void rows.unshift(text)),
-        answers ? Effect.void : Effect.never
-      ),
   };
 };
 
@@ -129,50 +113,18 @@ test("a page number is a param, and a refresh lands that page", async () => {
   expect(peek(runtime, result.$rows)).toEqual(["c", "d"]);
 });
 
-test("an answered write shows at the next read", async () => {
+test("a status outside the protocol fails the call and is reported", async () => {
   await using runtime = await startWith();
-  const outbox = runtime.handle(Outbox);
-  const { result } = await Effect.runPromise(outbox.read);
-
-  expect(await Effect.runPromise(outbox.operations.send("hello"))).toBe("sent");
-  await Effect.runPromise(outbox.read);
-  await Effect.runPromise(Testing.settle(runtime));
-  expect(peek(runtime, result.$sent)).toEqual(["hello", "a"]);
-});
-
-test("an unanswered write is answered as unknown and marks the list stale", async () => {
-  const history = server(false);
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const runtime = yield* Testing.start();
-      const outbox = runtime.handle(Outbox);
-      const { result } = yield* outbox.read;
-      const sending = Frond.runEffect(outbox.operations.send("hello"));
-      yield* Effect.promise(() => Promise.resolve());
-      yield* TestClock.adjust("5 seconds");
-
-      expect(yield* Effect.promise(() => sending)).toMatchObject({ value: "unknown" });
-      yield* outbox.read;
-      yield* Testing.settle(runtime);
-      expect(peek(runtime, result.$sent)).toEqual(["hello", "a"]);
-      yield* runtime.stop;
-    }).pipe(Effect.provideService(History, history), Effect.provide(TestClock.layer()))
-  );
-});
-
-test("a status outside the protocol is recorded and answered as a value", async () => {
-  const seen: Array<string> = [];
-  await using runtime = await Effect.runPromise(
-    Testing.start().pipe(
-      Effect.provideService(Violation, (message) => Effect.sync(() => void seen.push(message)))
-    )
-  );
   const delivery = runtime.handle(Delivery);
 
-  expect(await Effect.runPromise(delivery.operations.parse("lost"))).toBe("unknown");
-  expect(seen).toEqual(["delivery status outside the protocol"]);
+  expect(await Effect.runPromise(delivery.operations.parse("queued"))).toBe("queued");
+  const outcome = await Frond.runEffect(delivery.operations.parse("lost"));
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    error: { _tag: "ProtocolViolation", status: "lost" },
+  });
   await Effect.runPromise(Testing.settle(runtime));
-  expect(runtime.reported).toEqual([]);
+  expect(runtime.reported.length).toBe(1);
 });
 
 test("a booking whose charge fails releases its own seat and no other", async () => {
