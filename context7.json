@@ -8,6 +8,7 @@
   "excludeFolders": ["test", "src"],
   "excludeFiles": ["CHANGELOG.md", "changelog.md", "AGENTS.md", "CLAUDE.md", "LICENSE.md"],
   "rules": [
+    "Declare a node as class Room extends Frond.Node({ name, key, result }, { acquire: Frond.Acquire(function* (context) {...}, { timeout }), operations }) {}: two plain objects, no decorators, generic base or field types.",
     "Start one runtime per host with Frond.Runtime.start({ realm, closeTimeout }), passing the host's Sorus realm.",
     "Give every acquire, refresh and operation its own timeout, a duration or \"unbounded\"; bound steps in live bodies and workflows with Frond.timeout, not Effect.timeout.",
     "Write a node result's boxes with context.update; the writes land together only when the body succeeds.",
