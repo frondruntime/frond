@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.0.0-beta.1](https://github.com/frondruntime/frond/compare/hub-v1.0.0-beta.0...hub-v1.0.0-beta.1) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** refuse every read and listing of a replaced node's dependencies
+
+### Features
+
+* **core:** expose read-only result validity in refresh bodies ([89d4f3a](https://github.com/frondruntime/frond/commit/89d4f3a6938ca142f70448e8331c4a0f74dd8b38))
+* **core:** Runtime.start takes replace, and Frond.Runtime.replace is on the main entry ([89d4f3a](https://github.com/frondruntime/frond/commit/89d4f3a6938ca142f70448e8331c4a0f74dd8b38))
+
+
+### Bug Fixes
+
+* **core:** end a successful acquire or close span with no value ([89d4f3a](https://github.com/frondruntime/frond/commit/89d4f3a6938ca142f70448e8331c4a0f74dd8b38))
+* **core:** refuse every read and listing of a replaced node's dependencies ([89d4f3a](https://github.com/frondruntime/frond/commit/89d4f3a6938ca142f70448e8331c4a0f74dd8b38))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @frondruntime/devtools bumped to 1.0.0-beta.1
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-beta.1
+
 ## [1.0.0-beta.0](https://github.com/frondruntime/frond/compare/hub-v1.0.0-alpha.2...hub-v1.0.0-beta.0) (2026-12-21)
 
 
