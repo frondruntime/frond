@@ -13,6 +13,62 @@ bun add @frondruntime/core@next @frondruntime/sorus@next @frondruntime/sorus-eff
 `effect` 4.1 or a later 4.x, `@frondruntime/sorus`, and `@frondruntime/sorus-effect` are peer
 dependencies, and the Sorus packages are pinned to the exact version this package lists.
 
+## A node
+
+A node is a class that extends `Frond.Node(declaration, behavior)`: the declaration names the node
+and types its key and result, and the behavior holds its acquire and its operations, each an Effect
+generator with its own timeout. `Room` loads a title, holds two Sorus boxes, and its `join`
+operation writes both in one `context.update`.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Box } from "@frondruntime/sorus";
+import { Effect } from "effect";
+
+export class Room extends Frond.Node(
+  {
+    name: "Room",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<{ title: string; $joined: Box<boolean>; $viewers: Box<number> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.succeed({
+          title: `Room ${context.key.roomId}`,
+          $joined: Box.make(context.realm, false),
+          $viewers: Box.make(context.realm, 0),
+        });
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      join: Frond.Operation(
+        function* (context) {
+          context.update((read, write) => {
+            write(context.result.$joined, true);
+            write(context.result.$viewers, read(context.result.$viewers) + 1);
+          });
+        },
+        // A second click while the first join runs shares its answer.
+        { admission: "join", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+
+export const joinGeneral = (realm: Frond.RuntimeOptions["realm"]) =>
+  Effect.gen(function* () {
+    const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "5 seconds" });
+    const room = runtime.handle(Room, { roomId: "general" });
+    return yield* Effect.gen(function* () {
+      yield* room.operations.join();
+      const { result } = yield* room.read;
+      return result.title;
+    }).pipe(Effect.ensuring(runtime.stop));
+  });
+```
+
 - Documentation: <https://frondruntime.dev/docs/start>
 - Rules for a coding agent ship in this package, at `node_modules/@frondruntime/core/AGENTS.md`.
 - React hooks: `@frondruntime/react`. Devtools: `@frondruntime/devtools` and `@frondruntime/hub`.
