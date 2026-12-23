@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { stripVTControlCharacters } from "node:util";
 import { Box, Realm } from "@frondruntime/sorus-effect";
 import { Effect, Equal, Exit, Fiber, Hash, HashSet } from "effect";
 import { TestClock } from "effect/testing";
@@ -506,7 +507,14 @@ describe("a replaced node", () => {
     const first = await run(replaced.handle(Client).read);
     const second = await run(ready.handle(Client).read);
 
-    expect(() => expect(first).toEqual(second)).toThrow("expect(received).toEqual(expected)");
+    // A terminal that shows color gets the message with color codes, so they are removed first.
+    let message = "";
+    try {
+      expect(first).toEqual(second);
+    } catch (error) {
+      message = stripVTControlCharacters(error instanceof Error ? error.message : String(error));
+    }
+    expect(message).toContain("expect(received).toEqual(expected)");
   });
 
   // Every way to copy or list the record, none of which may answer an empty one.
