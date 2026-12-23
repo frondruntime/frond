@@ -23,7 +23,8 @@
     "packages/hub": {
       "package-name": "@frondruntime/hub",
       "component": "hub",
-      "release-as": "1.0.0-beta.1"
+      "release-as": "1.0.0-beta.1",
+      "extra-files": ["src/tools.ts"]
     }
   },
   "plugins": [
