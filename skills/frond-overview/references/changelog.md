@@ -18,6 +18,10 @@ pages it links show the current API, with no migration guide.
   `Frond.Journal.invalidate` and `Frond.Journal.confirm` go into the innermost stage, or apply at
   once outside any. A write without a stage fails to compile with `Cannot find name 'stage'`.
   [Operations](https://frondruntime.dev/docs/work/operations), [Errors](https://frondruntime.dev/docs/reference/errors#compile-errors)
+- An operation marks its own node stale after a server write that may have gone through with
+  `Effect.ensuring(Frond.Journal.invalidate)` outside any stage: the word stays when the request
+  fails, dies, times out, or loses its caller. A separate acting node is no longer needed for
+  that. [Server data](https://frondruntime.dev/docs/work/server-data)
 - `Frond.Operation` takes `defects: "opaque"` too, as the other bodies do.
   [Observability](https://frondruntime.dev/docs/tools/observability)
 - **Breaking.** `OperationContext` has no `update`. Wrap each write, and the server call whose
@@ -51,7 +55,10 @@ pages it links show the current API, with no migration guide.
   `[Symbol.asyncDispose]`.
 - **Fix.** An acquire, refresh, or operation body that awaits a call or a refresh of its own node
   dies at once with a defect naming the body and what it awaited. It waited for good, or until its
-  timeout, behind itself.
+  timeout, behind itself. A fiber such a body forks is refused the same way, even one that
+  outlives the body.
+- **Fix.** `stop` starts its shutdown even when a step before it throws. Such a throw left the
+  runtime `Stopping` for good, and every later `stop` waited forever.
 - **Fix.** A caller that leaves while its call settles no longer interrupts that call.
 - **Fix.** A devtools hub request takes only an answer of the kind it asked for, so a state read
   no longer answers an empty list.

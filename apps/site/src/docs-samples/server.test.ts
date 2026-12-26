@@ -6,7 +6,7 @@ import { Testing, type TestRuntime } from "@frondruntime/core/testing";
 import { type Box, type Computed, Realm } from "@frondruntime/sorus";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { type Task, TaskActions, TaskServer, Tasks, Unreachable } from "./server";
+import { type Task, TaskServer, Tasks, Unreachable } from "./server";
 
 // A task server in memory. `complete` writes, then answers as `mode` says.
 const server = (mode: "answers" | "fails" | "hangs" = "answers") => {
@@ -49,7 +49,7 @@ test("a completed task shows at the next read of the list", async () => {
   const tasks = runtime.handle(Tasks);
   const { result } = await Effect.runPromise(tasks.read);
 
-  await Effect.runPromise(runtime.handle(TaskActions).operations.complete("a"));
+  await Effect.runPromise(runtime.handle(Tasks).operations.complete("a"));
   expect(peek(runtime, tasks.validity.state)._tag).toBe("Stale");
   await Effect.runPromise(tasks.read);
   await Effect.runPromise(Testing.settle(runtime));
@@ -62,7 +62,7 @@ test("a request that failed after writing still marks the list stale", async () 
   const tasks = runtime.handle(Tasks);
   const { result } = await Effect.runPromise(tasks.read);
 
-  const outcome = await Frond.runEffect(runtime.handle(TaskActions).operations.complete("a"));
+  const outcome = await Frond.runEffect(runtime.handle(Tasks).operations.complete("a"));
   expect(outcome._tag).toBe("Failure");
   expect(peek(runtime, tasks.validity.state)._tag).toBe("Stale");
   await Effect.runPromise(tasks.read);
@@ -76,7 +76,7 @@ test("a request that never answers marks the list stale when the call times out"
       const runtime = yield* Testing.start();
       const tasks = runtime.handle(Tasks);
       yield* tasks.read;
-      const completing = Frond.runEffect(runtime.handle(TaskActions).operations.complete("a"));
+      const completing = Frond.runEffect(runtime.handle(Tasks).operations.complete("a"));
       // Lets the call start before the clock moves.
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
       yield* TestClock.adjust("10 seconds");
@@ -94,9 +94,22 @@ test("a caller that leaves still leaves the list stale", async () => {
   const tasks = runtime.handle(Tasks);
   await Effect.runPromise(tasks.read);
 
-  const fiber = Effect.runFork(runtime.handle(TaskActions).operations.complete("a"));
+  const fiber = Effect.runFork(runtime.handle(Tasks).operations.complete("a"));
   await new Promise((resolve) => setTimeout(resolve, 10));
   await Effect.runPromise(Fiber.interrupt(fiber));
   await Effect.runPromise(Testing.settle(runtime));
+  expect(peek(runtime, tasks.validity.state)._tag).toBe("Stale");
+});
+
+test("a request that dies still leaves the list stale", async () => {
+  await using runtime = await startWith({
+    ...server(),
+    complete: () => Effect.die(new Error("the client broke")),
+  });
+  const tasks = runtime.handle(Tasks);
+  await Effect.runPromise(tasks.read);
+
+  const outcome = await Frond.runEffect(tasks.operations.complete("a"));
+  expect(outcome._tag).toBe("Defect");
   expect(peek(runtime, tasks.validity.state)._tag).toBe("Stale");
 });

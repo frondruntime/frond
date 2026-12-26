@@ -313,7 +313,7 @@ Habits from other state libraries, and what Frond does in their place.
 | --- | --- |
 | A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
 | An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
-| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A cache key invalidated after a mutation | `Effect.ensuring(Frond.Journal.invalidate)` around the request, outside any stage, in the loading node's operation |
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |

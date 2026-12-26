@@ -60,7 +60,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Load a node again with other params | `params`, `refresh`, `handle.refresh` | `frond-nodes` |
 | Change a node's state | `operations`, `Frond.Journal.stage` | `frond-operations-and-workflows` |
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
-| Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
+| Mark a value stale and refresh it | `resultValidity`, `Frond.Journal.invalidate`, `handle.validity` | `frond-operations-and-workflows` |
 | Load server data, then change it from another node | `acquire`, `refresh`, `Effect.ensuring` of a dependency view's `validity.invalidate` | `frond-operations-and-workflows` |
 | Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
 | Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
@@ -79,10 +79,10 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
+| Change server data a node loads | an entry of that node's `operations`, its request piped through `Effect.ensuring(Frond.Journal.invalidate)` outside any stage; from another node's operation, such as a form's submit, `Effect.ensuring` of the dependency view's `validity.invalidate` | `Frond.Journal.invalidate` inside the request's stage, which marks nothing when the section fails; a node made only to hold the write; or a workflow |
 | Change one node's state, writing back the answer of its call | an entry of its `operations`, writing in a `Frond.Journal.stage` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
-| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity`, or `Frond.Journal.invalidate` in an operation | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
 | Show a change before the server confirms it | `{ optimistic: true }` on the operation's `Frond.Journal.stage`, the guess written before the request | a `Realm.update` guess undone by hand |
 | Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
@@ -103,7 +103,7 @@ Habits from other state libraries, and what Frond does in their place.
 | --- | --- |
 | A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
 | An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
-| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A cache key invalidated after a mutation | `Effect.ensuring(Frond.Journal.invalidate)` around the request, outside any stage, in the loading node's operation |
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
@@ -193,8 +193,8 @@ Habits from other state libraries, and what Frond does in their place.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
    - A call's body is interrupted once its last caller leaves, such as by
-     an aborted `signal`: an open stage is dropped, ended stages stay. A
-     save that must finish takes no signal tied to a closing screen.
+     an aborted `signal`: an open stage drops with all inside it; ended outer
+     stages stay. A save that must finish takes no closing screen's signal.
    - `{ optimistic: true }` on a stage shows its writes while it runs.
    - A write through `Realm.update` outside a journal stage shows at once
      and stays after a failed call. Use it for progress a reader should
@@ -220,8 +220,8 @@ Habits from other state libraries, and what Frond does in their place.
      receives from the call; `runtime.subscribe` only from when its stream
      runs. An earlier publish is lost.
 9. **A node whose validity policy is `manual` or `timeBound` declares a
-   `refresh`.** Nothing else makes a stale value current, and a
-   declaration without one does not compile.
+   `refresh`.** Nothing else loads a stale value again (`confirm` only marks
+   it current), and a declaration without one does not compile.
    - A read of a stale value answers the held result at once and starts
      one refresh, which later reads share.
    - A successful refresh does not mean `Current`: a joined refresh that

@@ -60,28 +60,13 @@ class Tasks extends Frond.Node(
       },
       { timeout: "10 seconds" }
     ),
-  }
-) {}
-// #endregion
-
-// #region change
-class TaskActions extends Frond.Node(
-  {
-    name: "TaskActions",
-    key: Frond.Key.singleton(),
-    result: Frond.Result.type<void>(),
-    dependencies: Frond.Dependencies(() => ({ tasks: Frond.Dependency.on(Tasks) })),
-  },
-  {
-    acquire: Frond.Acquire(function* () {}, { timeout: "unbounded" }),
     operations: {
       complete: Frond.Operation(
-        function* (context, id: string) {
+        function* (_context, id: string) {
           // A request that failed or never answered may still have written, so the list is
-          // marked stale in every case, and the next read of `Tasks` asks the server again.
-          yield* (yield* TaskServer)
-            .complete(id)
-            .pipe(Effect.ensuring(context.dependencies.tasks.validity.invalidate));
+          // marked stale in every case. The word is said outside any stage, so it applies at
+          // once and stays whatever the call does next.
+          yield* (yield* TaskServer).complete(id).pipe(Effect.ensuring(Frond.Journal.invalidate));
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
@@ -91,4 +76,4 @@ class TaskActions extends Frond.Node(
 
 // #endregion
 
-export { type Task, TaskActions, TaskServer, Tasks, Unreachable };
+export { type Task, TaskServer, Tasks, Unreachable };
