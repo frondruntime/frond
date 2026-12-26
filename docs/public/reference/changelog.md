@@ -36,7 +36,10 @@ pages it links show the current API, with no migration guide.
   its incarnation ends.
 - **Breaking.** An optimistic stage whose section fails is taken back as it fails, not when the
   call settles. An optimistic stage that stopped showing, because its recipe threw over a newer
-  value, is the section's answer, a defect.
+  value, owns the call's answer, a defect, even when the body then succeeded.
+- **Breaking.** A recipe that throws as its stage lands drops the stage and reaches only the call,
+  as a defect, not the realm's `onError`. A throw as the realm changes under a shown stage still
+  reaches `onError` too. Under `defects: "opaque"` the call answers its sealed defect instead.
 - **Breaking.** A refresh that a landed `Frond.Journal.invalidate` starts on a watched node runs
   once the operation's body ends, and can run before the caller's own code hears the answer.
 - A write from a fiber a section forked and did not join, made after the section returned, is a

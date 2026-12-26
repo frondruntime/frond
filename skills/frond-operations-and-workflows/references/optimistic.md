@@ -72,7 +72,7 @@ class Likes extends Frond.Node(
 - Write the guess with `Frond.Journal.update` before the first request, because it shows only from that write, and a call waiting for the lane shows nothing until its body runs. Make the request and write the server's answer in the same section, because the stage's writes land together and the answer then replaces the guess.
 - Show a refused change from the call's outcome, because a guess whose section fails is taken back as it fails, with no event. A guess whose call ends early, by a timeout, an interruption, or its last caller leaving, is taken back with the call's answer.
 - Pass `optimistic` only to a stage opened directly in the body. A stage inside another shows through its parent, and passing the option there is a defect.
-- Keep a stage hidden if its recipe guards on another node's value, because an optimistic recipe reads that node's pending guesses and can throw on one that later drops; the section then ends in that defect.
+- Keep a stage hidden if its recipe guards on another node's value, because an optimistic recipe reads that node's pending guesses and can throw on one that later drops. The stage then stops showing at once, the throw reaches the realm's `onError`, and the call answers that defect however the body ended, a success included.
 
 ## Answers
 
