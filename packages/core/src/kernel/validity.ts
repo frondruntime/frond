@@ -68,6 +68,31 @@ export const onInvalidate: Handler<"Invalidate"> = (cell, { at, incarnation }) =
 };
 
 /**
+ * Running + Word from a stage the running call closed while it still runs → the word applies now,
+ * with the stage's writes: `invalidate` marks the value as R58 does; `confirm` makes it current
+ * from `at`, unless a mark came after the word. A word from any other job changes nothing.
+ */
+export const onWord: Handler<"Word"> = (cell, { job, word, at }) => {
+  const { phase } = cell;
+  // The same test as `live` in lane.ts, which imports this module.
+  if (phase._tag !== "Running" || phase.job !== job) {
+    return cell;
+  }
+  if (word._tag === "Invalidate") {
+    return { ...cell, phase: withValuation(phase, marked(phase, at)) };
+  }
+  return word.marks === phase.marks
+    ? {
+        ...cell,
+        phase: withValuation(phase, {
+          validity: { _tag: "Current", from: at },
+          marks: phase.marks,
+        }),
+      }
+    : cell;
+};
+
+/**
  * R59 Ready or Running + Elapse → a current value is stale from `stale`, when given; a held one,
  * when `lift` is set, is stale again. Neither is a mark. With no value it changes nothing.
  */

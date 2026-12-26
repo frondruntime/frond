@@ -11,7 +11,7 @@ import type { Admission } from "./admission";
 import { onClosed, onDispose, onEvict, onRetry } from "./close";
 import { onDemand } from "./demand";
 import { onAbort, onCall, onSettled } from "./lane";
-import { onElapse, onInvalidate, type Valuation } from "./validity";
+import { onElapse, onInvalidate, onWord, type Valuation } from "./validity";
 import type { Waiters } from "./waiters";
 
 export interface Call {
@@ -182,6 +182,14 @@ export type Intent =
       readonly incarnation?: number;
     }
   | {
+      readonly _tag: "Word";
+      /** The running call whose closed stage said the word. */
+      readonly job: number;
+      readonly word: Word;
+      /** When the stage landed. */
+      readonly at: number;
+    }
+  | {
       readonly _tag: "Elapse";
       /** A current value is stale from this time, when given. */
       readonly stale: number | undefined;
@@ -242,6 +250,7 @@ const transitions: { readonly [K in Intent["_tag"]]: Handler<K> } = {
   Retry: onRetry,
   Dispose: onDispose,
   Invalidate: onInvalidate,
+  Word: onWord,
   Elapse: onElapse,
 };
 

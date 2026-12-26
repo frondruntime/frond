@@ -59,8 +59,10 @@ export interface CallRecord {
   readonly fiber: Fiber.Fiber<unknown, unknown>;
   /** Whether the body has entered author code, so an interrupt must not run on a job's stack. */
   bodyStarted: boolean;
-  /** The body's stage, opened at its first `ctx.update`. */
+  /** A refresh body's stage, opened at its first `ctx.update`. */
   stage: CallStage | undefined;
+  /** The stages an operation body opened directly with `Journal.stage` and has not closed. */
+  readonly blocks: Set<CallStage>;
   /** The body's last validity word. */
   word: Word | undefined;
   /** The call's declared name, which its end event carries. */

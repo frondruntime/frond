@@ -9,6 +9,7 @@
 // forked and removed where the call ends, which also emits its end event, once.
 import { Realm } from "@frondruntime/sorus-effect";
 import { Cause, Context, Effect, Exit, Fiber, Scope, Tracer } from "effect";
+import { Journal } from "../journal";
 import type { Call } from "../kernel/cell";
 import { lands } from "../kernel/lane";
 import type { ErasedContext } from "../node";
@@ -24,13 +25,14 @@ import {
   type InstanceState,
   refreshValidityOf,
   reportDefect,
+  validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
+import { callJournal } from "./journal";
 import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
 import { openStage, stoppedStage, writeStage } from "./stage";
-import { callValidity } from "./validity";
 
 type BodyContext<A> = ErasedContext & { readonly result: A; readonly self: () => NodeBase<A> };
 
@@ -114,7 +116,7 @@ export const startCall = <A>(
   }
   const visible =
     call.kind === "operation" && shared.operations.get(call.name)?.optimistic === true;
-  const body = bodyOf(shared, job, call, visible);
+  const body = bodyOf(shared, jobs, job, call, visible);
   if (body === undefined) {
     reportDefect(
       shared,
@@ -136,6 +138,7 @@ export const startCall = <A>(
   const record: CallRecord = {
     bodyStarted: false,
     stage: undefined,
+    blocks: new Set(),
     word: undefined,
     call: call.name,
     incarnation: number,
@@ -239,6 +242,7 @@ const callScoped = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>): Effect.Effe
 // An operation's validity words are held with the call the same way as its writes.
 const bodyOf = <A>(
   shared: InstanceState<A>,
+  jobs: Jobs,
   job: number,
   call: Call,
   visible: boolean
@@ -267,21 +271,16 @@ const bodyOf = <A>(
   if (operation === undefined) {
     return undefined;
   }
-  return (ctx, record) => {
-    const held = heldOf(shared, job, record);
-    return opaqueDefects(
-      operation.body(
-        {
-          ...ctx,
-          update: stagedUpdate(shared, held, call.name, visible),
-          validity: callValidity(shared, held),
-        },
-        call.input
+  return (ctx, record) =>
+    opaqueDefects(
+      Effect.provideService(
+        operation.body({ ...ctx, validity: { state: validityStateOf(shared) } }, call.input),
+        Journal,
+        callJournal(shared, jobs, job, record, call.name)
       ),
       operation.opaque,
       `${shared.options.name ?? "a node"}.${call.name}`
     );
-  };
 };
 
 // The record of the call on `job` while its writes and validity words still count: until its

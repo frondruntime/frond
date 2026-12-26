@@ -49,6 +49,10 @@ export const release = <A>(shared: InstanceState<A>, job: number): void => {
   if (record.stage !== undefined) {
     dropStage(record.stage);
   }
+  for (const stage of record.blocks) {
+    dropStage(stage);
+  }
+  record.blocks.clear();
   const exit = record.fiber.pollUnsafe();
   endCall(shared, job, record, exit === undefined ? "Interrupted" : workEndOf(toJobExit(exit)));
 };

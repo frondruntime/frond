@@ -29,6 +29,7 @@ import type {
   ErasedViews,
   NoDependencies,
 } from "./dependency";
+import type { Journal } from "./journal";
 import {
   type KeyDeclaration,
   type KeyType,
@@ -201,11 +202,11 @@ export interface OperationDefinition<A> {
   body(
     ctx: ErasedContext & {
       readonly result: A;
-      readonly update: RefreshContext<A>["update"];
-      readonly validity: ErasedValidity;
+      readonly self: () => NodeBase<A>;
+      readonly validity: Pick<ErasedValidity, "state">;
     },
     input: unknown
-  ): Effect.Effect<unknown, unknown, Scope.Scope>;
+  ): Effect.Effect<unknown, unknown, Scope.Scope | Journal>;
   readonly admission: Admission;
   /** Whether the body's `update` writes show while it runs. */
   readonly optimistic: boolean;

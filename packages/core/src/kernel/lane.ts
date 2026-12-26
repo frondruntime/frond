@@ -283,3 +283,12 @@ export const lands = (cell: Cell, job: number, left?: ReadonlyArray<number>): bo
     phase._tag === "Running" && phase.job === job && !phase.call.superseded && !deserted(phase.call)
   );
 };
+
+/**
+ * Whether a stage the call on `job` closes may land now: the call is still the lane's running one
+ * on the current incarnation. Unlike `lands`, a superseded call or one its callers all left still
+ * qualifies, since its body still runs and a stage it closed is a fact it recorded; a call whose
+ * incarnation is closing does not.
+ */
+export const live = (cell: Cell, job: number): boolean =>
+  cell.phase._tag === "Running" && cell.phase.job === job;
