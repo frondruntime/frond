@@ -7,7 +7,7 @@
 // said outside any stage applies at once, in a job of its own.
 import { Stage } from "@frondruntime/sorus-effect";
 import { Cause, Effect, Exit } from "effect";
-import type { JournalShape, Recipe, Stage as JournalStage, StageOptions } from "../journal";
+import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "../journal";
 import type { Word } from "../kernel/cell";
 import { live } from "../kernel/lane";
 import { type CallRecord, type InstanceState, marksOf, reportDefect } from "./instanceState";
