@@ -3,8 +3,10 @@
 // kept on the call's record so the close that gives up on the call drops it. As its section
 // succeeds, a job of its own lands it in one update together with the section's last validity word,
 // if the call still runs on its incarnation then; otherwise it is dropped and the body goes on. A
-// stage opened in another is a Sorus savepoint, applied into its parent at once on success. A word
-// said outside any stage applies at once, in a job of its own.
+// stage opened in another is a Sorus savepoint, applied into its parent at once on success; one
+// opened from a finalizer goes into the nearest stage still open. Every stage is landed or dropped
+// as its section ends, and a recipe's throw is kept on the call's record, where `stageAnswer` reads
+// it. A word said outside any stage applies at once, in a job of its own.
 import { Stage } from "@frondruntime/sorus-effect";
 import { Cause, Effect, Exit } from "effect";
 import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "../journal";
@@ -41,6 +43,23 @@ export const replayDefect = <A, E>(defect: unknown, cause: Cause.Cause<E>): Exit
     ])
   );
 
+/**
+ * `effect`, a call's body with its scope, answered with the throw of a stage's recipe the record
+ * kept when the body failed, beside the body's other defects: the throw owns the answer even when
+ * a timeout or an interruption ended the body.
+ */
+export const stageAnswer = <A, E>(
+  record: CallRecord,
+  effect: Effect.Effect<A, E>
+): Effect.Effect<A, E> =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(Effect.exit(restore(effect)), (ended) =>
+      record.replayed !== undefined && Exit.isFailure(ended)
+        ? replayDefect<A, E>(record.replayed.failure, ended.cause)
+        : ended
+    )
+  );
+
 /** The journal of the call `record` holds, running as `job` on `shared`. */
 export const callJournal = <A>(
   shared: InstanceState<A>,
@@ -53,38 +72,46 @@ export const callJournal = <A>(
   // the instance keeps for it, which a close that gave up on it has removed.
   const running = () => live(shared.cell, job) && shared.calls?.get(job) === record;
 
-  // Lands a root stage and its word in one job, or drops it; answers whether it landed, and a
-  // recipe's throw as it replays, which becomes the section's defect.
-  const landRoot = (held: Held): Effect.Effect<boolean> =>
-    Effect.flatten(
-      Effect.callback<Effect.Effect<boolean>>((resume) => {
-        let outcome: Effect.Effect<boolean> = Effect.succeed(false);
-        jobs.postSteps(
-          "Landed",
-          (commits) => {
-            record.blocks.delete(held.stage);
-            if (shared.options.stopped?.() === true || !running()) {
-              dropStage(held.stage);
-              return;
-            }
-            try {
-              landStage(held.stage);
-            } catch (thrown) {
-              outcome = Effect.die(thrown);
-              return;
-            }
-            outcome = Effect.succeed(true);
-            if (held.word !== undefined) {
-              jobs.apply(
-                { _tag: "Word", job, word: held.word, at: shared.clock.currentTimeMillisUnsafe() },
-                commits
-              );
-            }
-          },
-          () => resume(Effect.succeed(outcome))
-        );
-      })
-    );
+  // The one way a root stage ends: it lands when `land` says so and the call still runs, and is
+  // dropped otherwise, or when its landing throws. Either way it leaves the record's blocks only
+  // then, so the close that gives up on the call drops whatever is still open. A recipe's throw,
+  // as the stage lands or as it replayed while shown, is kept on the record, where it owns the
+  // call's answer however the body ended, and is handed back.
+  const endRoot = (held: Held, land: boolean): { readonly failure: unknown } | undefined => {
+    let thrown = land ? undefined : stoppedStage(held.stage);
+    if (land && thrown === undefined) {
+      try {
+        landStage(held.stage);
+      } catch (failure) {
+        thrown = { failure };
+      }
+    }
+    dropStage(held.stage);
+    record.blocks.delete(held.stage);
+    if (thrown !== undefined) record.replayed = thrown;
+    return thrown;
+  };
+
+  // Lands a root stage and its word in one job, or drops it; answers a recipe's throw as it lands,
+  // which becomes the section's defect.
+  const landRoot = (held: Held): Effect.Effect<{ readonly failure: unknown } | undefined> =>
+    Effect.callback((resume) => {
+      let thrown: { readonly failure: unknown } | undefined;
+      jobs.postSteps(
+        "Landed",
+        (commits) => {
+          const lands = shared.options.stopped?.() !== true && running();
+          thrown = endRoot(held, lands);
+          if (lands && thrown === undefined && held.word !== undefined) {
+            jobs.apply(
+              { _tag: "Word", job, word: held.word, at: shared.clock.currentTimeMillisUnsafe() },
+              commits
+            );
+          }
+        },
+        () => resume(Effect.succeed(thrown))
+      );
+    });
 
   const open = (options: StageOptions | undefined, parent: Held | undefined): Held => {
     // A stage opened once the call stopped running, from a finalizer the close gave up on, shows
@@ -111,27 +138,33 @@ export const callJournal = <A>(
   };
 
   // Closes a stage whose section ended: a nested one applies into its parent and hands its word
-  // up; a root one lands in a job. Any other end drops it.
-  // An optimistic stage whose recipe threw as it replayed over a newer value stopped showing: that
-  // throw is the section's answer, a defect, beside any other defect the section ended in.
+  // up; a root one lands in a job. Any other end drops it, and a stage whose applying or landing
+  // throws is dropped too, so no stage outlives its section. A recipe's throw, as a root stage
+  // lands or as it replayed while shown, is the section's answer, a defect, beside any other
+  // defect the section ended in.
   const close = <A2, E>(held: Held, ended: Exit.Exit<A2, E>): Effect.Effect<A2, E> => {
     held.ended = true;
-    if (Exit.isFailure(ended) || !isOpen(held.stage)) {
-      const stopped = held.parent === undefined && running() ? stoppedStage(held.stage) : undefined;
-      if (held.parent === undefined) record.blocks.delete(held.stage);
-      dropStage(held.stage);
-      if (stopped === undefined) return ended;
-      // Kept on the record too, so it owns the call's answer even when a timeout replaces the
-      // body's.
-      record.replayed = stopped;
-      return replayDefect(stopped.failure, Exit.isFailure(ended) ? ended.cause : Cause.empty);
+    const answer = (thrown: { readonly failure: unknown } | undefined) =>
+      thrown === undefined
+        ? ended
+        : replayDefect<A2, E>(thrown.failure, Exit.isFailure(ended) ? ended.cause : Cause.empty);
+    if (held.parent === undefined) {
+      return Exit.isSuccess(ended) && isOpen(held.stage)
+        ? Effect.flatMap(landRoot(held), answer)
+        : answer(endRoot(held, false));
     }
-    if (held.parent !== undefined) {
-      Stage.apply(held.stage);
-      held.parent.word = held.word ?? held.parent.word;
-      return ended;
+    if (Exit.isSuccess(ended) && isOpen(held.stage)) {
+      try {
+        Stage.apply(held.stage);
+        held.parent.word = held.word ?? held.parent.word;
+        return ended;
+      } catch (failure) {
+        dropStage(held.stage);
+        return answer({ failure });
+      }
     }
-    return Effect.flatMap(landRoot(held), () => ended);
+    dropStage(held.stage);
+    return ended;
   };
 
   // A write or a word into a stage whose section has ended: a fiber the section forked and did not
@@ -166,10 +199,14 @@ export const callJournal = <A>(
       Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
           // A stage the body may not open, such as an optimistic one inside another, is a defect.
-          // A parent whose section ended, as for a finalizer that section registered, is none.
+          // A stage opened from a finalizer a section registered goes into the nearest stage still
+          // open around it, whose section has not ended; with none, it is a root.
           Effect.sync(() => {
-            const outer = parent === undefined ? undefined : heldOf(parent);
-            return open(options, outer?.ended === true ? undefined : outer);
+            let outer = parent === undefined ? undefined : heldOf(parent);
+            while (outer !== undefined && (outer.ended || !isOpen(outer.stage))) {
+              outer = outer.parent;
+            }
+            return open(options, outer);
           }),
           (held) =>
             Effect.flatMap(Effect.exit(restore(Effect.suspend(() => section(held)))), (ended) =>

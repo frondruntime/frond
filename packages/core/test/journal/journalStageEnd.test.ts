@@ -1,0 +1,388 @@
+// How a journal stage ends, in the shapes a second review found: a recipe's throw as a stage lands
+// or replays owns the call's answer, sealed when the operation's defects are opaque, however the
+// body ended; a stage opened from a finalizer stays inside the stage still open around it; a stage
+// whose landing is refused drops, so nothing it shows outlives the call.
+import { describe, expect, test } from "bun:test";
+import { Box, Realm, Source } from "@frondruntime/sorus-effect";
+import { Cause, Deferred, Effect, Exit, Fiber, type Scope } from "effect";
+import { TestClock } from "effect/testing";
+import { Frond } from "../../src/index";
+import { Testing } from "../../src/testing";
+
+const run = Effect.runPromise;
+const secret = "private input";
+
+type Save = (ctx: {
+  readonly result: Box<number>;
+  readonly realm: Realm;
+}) => Generator<Effect.Effect<unknown, unknown, Scope.Scope | Frond.Journal.Journal>, void, never>;
+
+/** A node whose result is one box at 0 and whose one operation runs `save`. */
+const deskOf = (
+  save: Save,
+  options: { readonly timeout?: "unbounded" | "1 second"; readonly opaque?: boolean } = {}
+) =>
+  class Desk extends Frond.Node(
+    { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 0));
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        save: Frond.Operation(
+          save,
+          options.opaque === true
+            ? { admission: "queue", timeout: options.timeout ?? "unbounded", defects: "opaque" }
+            : { admission: "queue", timeout: options.timeout ?? "unbounded" }
+        ),
+      },
+    }
+  ) {};
+
+/** A runtime whose reports are collected as text, so a search for the secret sees them. */
+const watched = async (onError?: (error: unknown) => void) => {
+  const reports: string[] = [];
+  const realm = Realm.make({ onError: onError ?? (() => {}) });
+  const runtime = await run(
+    Frond.Runtime.start({
+      realm,
+      closeTimeout: "unbounded",
+      reporters: [
+        {
+          name: "collect",
+          receive: (report) =>
+            Effect.sync(() => {
+              reports.push(textOf(report));
+            }),
+        },
+      ],
+    })
+  );
+  return { realm, runtime, reports };
+};
+
+const textOf = (value: unknown): string =>
+  String(
+    JSON.stringify(value, (_key, held: unknown) => {
+      if (held instanceof Error) {
+        return { name: held.name, message: held.message, stack: held.stack, cause: held.cause };
+      }
+      if (Cause.isCause(held)) {
+        return Cause.pretty(held);
+      }
+      return typeof held === "bigint" ? held.toString() : held;
+    })
+  );
+
+describe('an operation declared with defects: "opaque"', () => {
+  test("seals a recipe's throw as its stage lands", async () => {
+    const { runtime, reports } = await watched();
+    const Desk = deskOf(
+      function* (ctx) {
+        yield* Frond.Journal.stage(
+          (stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (read, write) => {
+                if (read(ctx.result) > 0) throw new Error(secret);
+                write(ctx.result, 1);
+              });
+              Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+              return yield* Effect.fail("offline");
+            }),
+          { optimistic: true }
+        );
+      },
+      { opaque: true }
+    );
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(answer._tag === "Defect" && (answer.defect as Error).message).toBe("Desk.save crashed");
+    expect(textOf(answer)).not.toContain(secret);
+    expect(reports.join("\n")).not.toContain(secret);
+  });
+
+  test("seals a stopped stage's throw that owns a timed-out call", () =>
+    run(
+      Effect.gen(function* () {
+        const ready = Deferred.makeUnsafe<void>();
+        const realm = Realm.make({ onError: () => {} });
+        const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "unbounded" });
+        const Desk = deskOf(
+          function* (ctx) {
+            yield* Frond.Journal.stage(
+              (stage) =>
+                Effect.gen(function* () {
+                  yield* Frond.Journal.update(stage, (read, write) => {
+                    if (read(ctx.result) > 0) throw new Error(secret);
+                    write(ctx.result, 1);
+                  });
+                  yield* Deferred.succeed(ready, undefined);
+                  return yield* Effect.never;
+                }),
+              { optimistic: true }
+            );
+          },
+          { opaque: true, timeout: "1 second" }
+        );
+        const desk = runtime.handle(Desk);
+        const box = (yield* desk.read).result;
+        const call = yield* Effect.forkChild(Effect.exit(desk.operations.save()));
+        yield* Deferred.await(ready);
+        Realm.update(realm, (_, write) => write(box, 2));
+        yield* TestClock.adjust("1 second");
+        const exit = yield* Fiber.join(call);
+        yield* Effect.exit(runtime.stop);
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Desk.save crashed");
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).not.toContain(secret);
+      }).pipe(Effect.provide(TestClock.layer()))
+    ));
+
+  test("seals a throw from a stage the call's own finalizer lands", async () => {
+    const { runtime, reports } = await watched();
+    const Desk = deskOf(
+      function* () {
+        yield* Effect.addFinalizer(() =>
+          Effect.ignore(
+            Frond.Journal.stage((stage) =>
+              Frond.Journal.update(stage, () => {
+                throw new Error(secret);
+              })
+            )
+          )
+        );
+      },
+      { opaque: true }
+    );
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(textOf(answer)).not.toContain(secret);
+    expect(reports.join("\n")).not.toContain(secret);
+  });
+
+  test("seals a defect the call's own finalizer raises", async () => {
+    const { runtime, reports } = await watched();
+    const Desk = deskOf(
+      function* () {
+        yield* Effect.addFinalizer(() => Effect.die(new Error(secret)));
+      },
+      { opaque: true }
+    );
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(textOf(answer)).not.toContain(secret);
+    expect(reports.join("\n")).not.toContain(secret);
+  });
+});
+
+describe("a stage opened from a finalizer", () => {
+  test("stays inside the outer stage still open, which drops it as it fails", async () => {
+    const runtime = await run(Testing.start());
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(() =>
+        Effect.gen(function* () {
+          yield* Effect.scoped(
+            Frond.Journal.stage(() =>
+              Effect.addFinalizer(() =>
+                Frond.Journal.stage((stage) =>
+                  Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
+                )
+              )
+            )
+          );
+          return yield* Effect.fail("rollback");
+        })
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    await run(runtime.stop);
+    expect([answer._tag, Source.peek(box)]).toEqual(["Failure", 0]);
+  });
+
+  test("stays inside the outer stage still open, which lands it as it succeeds", async () => {
+    const runtime = await run(Testing.start());
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(() =>
+        Effect.scoped(
+          Frond.Journal.stage(() =>
+            Effect.addFinalizer(() =>
+              Frond.Journal.stage((stage) =>
+                Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
+              )
+            )
+          )
+        )
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    await run(runtime.stop);
+    expect([answer._tag, Source.peek(box)]).toEqual(["Success", 1]);
+  });
+});
+
+describe("a stage whose landing is refused", () => {
+  test("drops, so its guess does not outlive the call", async () => {
+    const runtime = await run(Testing.start());
+    const ready = Deferred.makeUnsafe<void>();
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(
+        (stage) =>
+          Effect.gen(function* () {
+            yield* Frond.Journal.update(stage, (_, write) => write(ctx.result, 1));
+            yield* Effect.forkScoped(
+              Frond.Journal.stage(() =>
+                Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)
+              )
+            );
+            yield* Deferred.await(ready);
+          }),
+        { optimistic: true }
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    const shown = Source.peek(box);
+    await Effect.runPromiseExit(runtime.stop);
+    expect([answer._tag, shown, Source.peek(box)]).toEqual(["Defect", 0, 0]);
+  });
+
+  test("drops inside another stage, which then drops too", async () => {
+    const runtime = await run(Testing.start());
+    const ready = Deferred.makeUnsafe<void>();
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(
+        (outer) =>
+          Effect.gen(function* () {
+            yield* Frond.Journal.update(outer, (_, write) => write(ctx.result, 1));
+            yield* Frond.Journal.stage(() =>
+              Effect.gen(function* () {
+                yield* Effect.forkScoped(
+                  Frond.Journal.stage(() =>
+                    Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)
+                  )
+                );
+                yield* Deferred.await(ready);
+              })
+            );
+          }),
+        { optimistic: true }
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    const shown = Source.peek(box);
+    await Effect.runPromiseExit(runtime.stop);
+    expect([answer._tag, shown, Source.peek(box)]).toEqual(["Defect", 0, 0]);
+  });
+});
+
+describe("a recipe's throw as shown writes replay", () => {
+  test("owns a call that timed out, from a stage its finalizer opened", () =>
+    run(
+      Effect.gen(function* () {
+        const full = new Error("full");
+        const errors: unknown[] = [];
+        const ready = Deferred.makeUnsafe<void>();
+        const realm = Realm.make({
+          onError: (error) => {
+            errors.push(error);
+          },
+        });
+        const runtime = yield* Frond.Runtime.start({ realm, closeTimeout: "unbounded" });
+        const Desk = deskOf(
+          function* (ctx) {
+            yield* Effect.onInterrupt(
+              Effect.andThen(Deferred.succeed(ready, undefined), Effect.never),
+              () =>
+                Frond.Journal.stage(
+                  (stage) =>
+                    Effect.gen(function* () {
+                      yield* Frond.Journal.update(stage, (read, write) => {
+                        if (read(ctx.result) > 0) throw full;
+                        write(ctx.result, 1);
+                      });
+                      Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+                    }),
+                  { optimistic: true }
+                )
+            );
+          },
+          { timeout: "1 second" }
+        );
+        const call = yield* Effect.forkChild(Effect.flip(runtime.handle(Desk).operations.save()));
+        yield* Deferred.await(ready);
+        yield* TestClock.adjust("1 second");
+        const answer = yield* Fiber.join(call);
+        yield* Effect.exit(runtime.stop);
+        expect(errors).toEqual([full]);
+        expect(answer).toEqual({ _tag: "Defect", defect: full });
+      }).pipe(Effect.provide(TestClock.layer()))
+    ));
+
+  // A stage forked into the acquire's scope outlives its call, past the golden path: the call
+  // ends before the stage is asked how it ended, so its answer is the body's own, and the throw
+  // reaches only the realm's `onError`.
+  test("of a stage forked past its call reaches only onError", async () => {
+    const errors: unknown[] = [];
+    const full = new Error("full");
+    const ready = Deferred.makeUnsafe<void>();
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<{ box: Box<number>; scope: Scope.Scope }>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return { box: Box.make(ctx.realm, 0), scope: yield* Effect.scope };
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* (ctx) {
+              yield* Effect.forkIn(
+                Frond.Journal.stage(
+                  (stage) =>
+                    Effect.gen(function* () {
+                      yield* Frond.Journal.update(stage, (read, write) => {
+                        if (read(ctx.result.box) > 0) throw full;
+                        write(ctx.result.box, 1);
+                      });
+                      yield* Deferred.succeed(ready, undefined);
+                      return yield* Effect.never;
+                    }),
+                  { optimistic: true }
+                ),
+                ctx.result.scope
+              );
+              yield* Deferred.await(ready);
+              Realm.update(ctx.realm, (_, write) => write(ctx.result.box, 2));
+              return yield* Effect.fail("offline");
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(errors).toEqual([full]);
+    expect(answer).toEqual({ _tag: "Failure", error: "offline" });
+  });
+});

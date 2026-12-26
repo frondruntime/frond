@@ -27,7 +27,7 @@ import {
   validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
-import { callJournal, replayDefect } from "./journal";
+import { callJournal, stageAnswer } from "./journal";
 import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
@@ -153,12 +153,22 @@ export const startCall = <A>(
             record.bodyStarted = true;
             // The call's own scope: what the body adds to it is released as the body ends, before
             // its callers are answered, so a node that lives long holds nothing of a settled call.
-            return callScoped(
-              onLane(
-                shared.self ?? shared,
-                `${call.kind} ${call.name} of ${options.name ?? "a node"}`,
-                body(ctx, record)
-              )
+            // A stage's recipe that threw owns the answer once the scope has closed, so a stage a
+            // finalizer lands counts, and an opaque body's defects are replaced after both, so
+            // neither a finalizer's defect nor a recipe's throw escapes with its own text.
+            return opaqueDefects(
+              stageAnswer(
+                record,
+                callScoped(
+                  onLane(
+                    shared.self ?? shared,
+                    `${call.kind} ${call.name} of ${options.name ?? "a node"}`,
+                    body.run(ctx, record)
+                  )
+                )
+              ),
+              body.opaque,
+              body.where
             );
           })
         ),
@@ -176,11 +186,7 @@ export const startCall = <A>(
     // A body may end with an exit it shares with other runs, such as a module-level
     // `Effect.fail`, so the exit its callers are answered from is made anew for this occurrence,
     // and its report is filed under it.
-    const occurred = occurrenceOf(ran);
-    const exit =
-      record.replayed !== undefined && Exit.isFailure(occurred)
-        ? replayDefect(record.replayed.failure, occurred.cause)
-        : occurred;
+    const exit = occurrenceOf(ran);
     const settled = toJobExit(exit);
     shared.reports.settled(settled, exit, callAt(record, job));
     jobs.postSteps("Settled", (commits) => {
@@ -219,15 +225,13 @@ const bodyOf = <A>(
   jobs: Jobs,
   job: number,
   call: Call
-):
-  | ((ctx: BodyContext<A>, record: CallRecord) => Effect.Effect<unknown, unknown, Scope.Scope>)
-  | undefined => {
+): Body<A> | undefined => {
   if (call.kind === "refresh") {
     const refresh = shared.options.refresh;
     return refresh === undefined
       ? undefined
-      : (ctx, record) =>
-          opaqueDefects(
+      : {
+          run: (ctx, record) =>
             refresh.body(
               new RefreshBodyContext(
                 shared,
@@ -236,25 +240,36 @@ const bodyOf = <A>(
                 stagedUpdate(shared, heldOf(shared, job, record), call.name)
               )
             ),
-            refresh.opaque,
-            `${shared.options.name ?? "a node"}.refresh`
-          );
+          opaque: refresh.opaque,
+          where: `${shared.options.name ?? "a node"}.refresh`,
+        };
   }
   const operation = shared.operations.get(call.name);
   if (operation === undefined) {
     return undefined;
   }
-  return (ctx, record) =>
-    opaqueDefects(
+  return {
+    run: (ctx, record) =>
       Effect.provideService(
         operation.body({ ...ctx, validity: { state: validityStateOf(shared) } }, call.input),
         Journal,
         callJournal(shared, jobs, job, record, call.name)
       ),
-      operation.opaque,
-      `${shared.options.name ?? "a node"}.${call.name}`
-    );
+    opaque: operation.opaque,
+    where: `${shared.options.name ?? "a node"}.${call.name}`,
+  };
 };
+
+// A body as `startCall` runs it: the Effect, whether its defects are opaque, and the name an opaque
+// defect gives.
+interface Body<A> {
+  readonly run: (
+    ctx: BodyContext<A>,
+    record: CallRecord
+  ) => Effect.Effect<unknown, unknown, Scope.Scope>;
+  readonly opaque: boolean | undefined;
+  readonly where: string;
+}
 
 // The record of the call on `job` while its writes and validity words still count: until its
 // body's fiber ends, and while the call has not ended, as its close gives up on it at the limit.

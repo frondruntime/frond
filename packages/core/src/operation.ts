@@ -86,8 +86,10 @@ export interface OperationOptions<T = Timeout> {
   /**
    * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
    * event or caller sees it, with one error naming the node and the operation, such as
-   * `Room.submit crashed`, which carries no message, cause or stack from the original. The
-   * defect is still filed, with its node, body and span. Typed failures are untouched.
+   * `Room.submit crashed`, which carries no message, cause or stack from the original. That
+   * covers a defect of a finalizer the body added to its scope, and a journal recipe's throw that
+   * owns the call's answer. The defect is still filed, with its node, body and span. Typed
+   * failures are untouched.
    */
   readonly defects?: "opaque";
 }

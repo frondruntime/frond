@@ -89,7 +89,9 @@ call superseded it, as long as the body still runs on its incarnation, so a stag
 finalizer, recording that the outcome is unknown, lands too. Once the incarnation ends, `stop`
 answers, or the close limit gives up on the call, a stage still open is dropped and a section that
 ends later lands nothing. A stage opened inside another is a Sorus savepoint: it lands into the
-outer stage, which lands or drops all of it. The body does not see staged writes outside its
+outer stage, which lands or drops all of it. A stage opened from a finalizer a section registered
+goes into the nearest stage still open around it. A stage that cannot land, such as one with a
+forked inner stage still open, is dropped, and the section ends in that defect. The body does not see staged writes outside its
 recipes, and each recipe runs again as its stage lands, so it is a function of its `read`. A write
 into a stage whose section has ended, from a fiber the section forked and did not join, is a
 defect of that fiber, reported by the runtime. A write through a method on the result is not
@@ -106,8 +108,11 @@ Each node has its own lane. When two nodes run optimistic operations in the same
 later stage can read writes that the earlier stage still shows. A guard in the later recipe can
 throw on a dependency's pending value even if the dependency later rolls back. Hidden stages
 and commit replays read confirmed values. In every case the recipe also sees its own stage's
-earlier writes. If a recipe throws as the realm changes under shown writes, the stage stops
-showing them at once, the error reaches the realm's `onError`, and the call ends in that defect.
+earlier writes. If a recipe throws as the realm changes under shown writes, or as its stage
+lands, the stage stops showing them at once, the error reaches the realm's `onError`, and the call
+ends in that defect, even when a timeout or an interruption ended the body; a body declared with
+`defects: "opaque"` answers its sealed defect instead. A stage forked to outlive its call, such as
+into the acquire's scope, ends after the call answered, so its throw reaches only `onError`.
 
 ## A handle shows work in flight and when its value landed
 

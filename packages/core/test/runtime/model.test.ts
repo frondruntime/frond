@@ -496,6 +496,9 @@ const runModel = async (seed: number): Promise<void> => {
   // The stream that picks which page bodies register a finalizer inside their stage that opens a
   // stage of its own, so it leaves every other choice as it was.
   const nextSectionFinalizer = random(seed + 2_100_000);
+  // The stream that picks which of those register it inside a stage nested in their own, so it
+  // leaves every other choice as it was.
+  const nextNestedFinalizer = random(seed + 2_200_000);
   const pick = <T>(items: ReadonlyArray<T>): T | undefined =>
     items[Math.floor(next() * items.length)];
 
@@ -917,14 +920,33 @@ const runModel = async (seed: number): Promise<void> => {
         // opens is a root stage of its own, which lands whenever the call still runs, so its
         // token goes to a box no check reads, and a death of its own would be a body's defect the
         // model did not make.
+        //
+        // One registered in a scope of its own around a stage nested in the body's runs as that
+        // scope closes, and opens its stage into the body's, still open, so it writes the body's
+        // token into the box the checks read: it lands only as the body's stage lands, once the
+        // body succeeded.
         if (nextSectionFinalizer() < 0.2) {
-          yield* Effect.addFinalizer(() =>
-            Frond.Journal.stage((closing) =>
-              Frond.Journal.update(closing, (_read, write) => {
-                write(finalizerTokens[instance] as Box<number>, token);
-              })
-            )
-          );
+          if (nextNestedFinalizer() < 0.5) {
+            yield* Effect.scoped(
+              Frond.Journal.stage(() =>
+                Effect.addFinalizer(() =>
+                  Frond.Journal.stage((closing) =>
+                    Frond.Journal.update(closing, (_read, write) => {
+                      write(stagedTokens[instance] as Box<number>, token);
+                    })
+                  )
+                )
+              )
+            );
+          } else {
+            yield* Effect.addFinalizer(() =>
+              Frond.Journal.stage((closing) =>
+                Frond.Journal.update(closing, (_read, write) => {
+                  write(finalizerTokens[instance] as Box<number>, token);
+                })
+              )
+            );
+          }
         }
         yield* bodyOf(instance, result, publish);
         succeededTokens.add(token);
