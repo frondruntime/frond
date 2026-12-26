@@ -63,16 +63,26 @@ class Basket extends Frond.Node(
     operations: {
       add: Frond.Operation(
         function* (ctx, item: string) {
-          yield* Effect.void;
-          ctx.update((read, write) => write(ctx.result.items, [...read(ctx.result.items), item]));
-          return `${ctx.key.shop}:${item}:${ctx.params.page}`;
+          return yield* Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Effect.void;
+              yield* Frond.Journal.update(stage, (read, write) =>
+                write(ctx.result.items, [...read(ctx.result.items), item])
+              );
+              return `${ctx.key.shop}:${item}:${ctx.params.page}`;
+            })
+          );
         },
         { timeout: "unbounded", admission: "queue" }
       ),
       clear: Frond.Operation(
         function* (ctx) {
-          yield* Effect.void;
-          ctx.update((_read, write) => write(ctx.result.items, []));
+          return yield* Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Effect.void;
+              yield* Frond.Journal.update(stage, (_read, write) => write(ctx.result.items, []));
+            })
+          );
         },
         { timeout: "unbounded", admission: "latest" }
       ),

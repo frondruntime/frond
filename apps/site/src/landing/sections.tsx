@@ -125,10 +125,12 @@ class Room extends Frond.Node(
         function* (context) {
           const { viewers } = yield* context.dependencies.transport.result.join;
           // Both writes land in one update, or neither does.
-          context.update((_read, write) => {
-            write(context.result.$joined, true);
-            write(context.result.$viewers, viewers);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => {
+              write(context.result.$joined, true);
+              write(context.result.$viewers, viewers);
+            })
+          );
         },
         // A second call while the first is in flight joins it: one request.
         { timeout: "5 seconds", admission: "join" }
@@ -222,9 +224,11 @@ class Chat extends Frond.Node(
           yield* Frond.Failure.classify(context.dependencies.transport.result.post(text), {
             Undelivered: { recovery: "retry", report: "report", fields: ["status"] },
           });
-          context.update((read, write) => {
-            write(context.result.$sent, [...read(context.result.$sent), text]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$sent, [...read(context.result.$sent), text]);
+            })
+          );
         },
         { timeout: "10 seconds", admission: "queue" }
       ),

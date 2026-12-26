@@ -6,6 +6,70 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## 1.0.0-beta.2
+
+- Sorus moves to `1.0.0-beta.2`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
+  peers at exactly `1.0.0-beta.2`, installed with `@next`. The state machine recipe uses
+  `@frondruntime/sorus-machine` at the same version. [Recipes](../work/recipes.md)
+- An operation body writes its node's result through `Frond.Journal`:
+  `Frond.Journal.stage((stage) => section, { optimistic })` opens a Sorus stage around a section,
+  and `Frond.Journal.update(stage, (read, write) => …)` writes into it. A stage lands, with the
+  validity word said in it, as its section succeeds, and stays landed whatever the call does after;
+  a section that fails, dies, or is interrupted drops it. A stage inside another lands into it.
+  `Frond.Journal.invalidate` and `Frond.Journal.confirm` go into the innermost stage, or apply at
+  once outside any. A write without a stage fails to compile with `Cannot find name 'stage'`.
+  [Operations](../work/operations.md), [Errors](./errors.md#compile-errors)
+- An operation marks its own node stale after a server write that may have gone through with
+  `Effect.ensuring(Frond.Journal.invalidate)` outside any stage: the word stays when the request
+  fails, dies, times out, or loses its caller. A separate acting node is no longer needed for
+  that. [Server data](../work/server-data.md)
+- `Frond.Operation` takes `defects: "opaque"` too, as the other bodies do.
+  [Observability](../tools/observability.md)
+- **Breaking.** `Frond.Acquire` answers an `opaque` field, so a structural `NodeBehavior.acquire`
+  written without `Frond.Acquire` no longer compiles: build it with `Frond.Acquire(body, options)`.
+- **Breaking.** `OperationContext` has no `update`. Wrap each write, and the server call whose
+  result it records, in `yield* Frond.Journal.stage((stage) => Frond.Journal.update(stage, recipe))`;
+  a body whose writes span several awaits returns `yield* Frond.Journal.stage((stage) =>
+  Effect.gen(…))`. Refresh and live bodies keep `context.update`.
+- **Breaking.** `Frond.Operation` takes no `optimistic` option: pass `{ optimistic: true }` to
+  `Frond.Journal.stage`. [Optimistic operations](../work/optimistic.md)
+- **Breaking.** An operation's `context.validity` holds only `state`: say `Frond.Journal.invalidate`
+  or `Frond.Journal.confirm`. The `OperationValidity` type is removed. [Validity](../work/validity.md)
+- **Breaking.** A call's writes no longer land all at once as it settles. Each stage lands as its
+  section ends, so a stage whose section succeeded stays even if the call then fails, times out,
+  is superseded, or loses its last caller; an open stage is dropped when the call ends early or
+  its incarnation ends.
+- **Breaking.** An optimistic stage whose section fails is taken back as it fails, not when the
+  call settles. An optimistic stage that stopped showing, because its recipe threw over a newer
+  value, owns the call's answer, a defect, even when the body then succeeded.
+- **Breaking.** A recipe that throws as its stage lands drops the stage and reaches only the call,
+  as a defect, not the realm's `onError`. A throw as the realm changes under a shown stage still
+  reaches `onError` too. Under `defects: "opaque"` the call answers its sealed defect instead.
+- **Breaking.** A refresh that a landed `Frond.Journal.invalidate` starts on a watched node runs
+  once the operation's body ends, and can run before the caller's own code hears the answer.
+- A write from a fiber a section forked and did not join, made after the section returned, is a
+  defect of that fiber and is reported. [Errors](./errors.md#errors-a-call-throws)
+- `Frond.Acquire`, `Frond.Refresh`, and `Frond.Live`'s new second argument, `LiveOptions`, take
+  `defects: "opaque"`: a defect that ends the body reaches reports, spans, logs, devtools, and the
+  caller as one error naming the node and the body, such as `Vault.acquire crashed`, with no text
+  from the original. A defect the body forwards from a call it made keeps the called node's own
+  report and text. [Observability](../tools/observability.md)
+- `failureOf(error)` in `@frondruntime/react` answers the `Failure`, `Defect`, or `Interrupted`
+  outcome a hook threw, for an error boundary's fallback. [React](../react/react.md)
+- A runtime from `Frond.Runtime.start` is `AsyncDisposable`: `await using` runs `stop`.
+  [Lifetime and cleanup](../failures/lifetime.md)
+- **Breaking.** An object typed as `Frond.Runtime`, such as a facade over it, now needs
+  `[Symbol.asyncDispose]`.
+- **Fix.** An acquire, refresh, or operation body that awaits a call or a refresh of its own node
+  dies at once with a defect naming the body and what it awaited. It waited for good, or until its
+  timeout, behind itself. A fiber such a body forks is refused the same way, even one that
+  outlives the body.
+- **Fix.** `stop` starts its shutdown even when a step before it throws. Such a throw left the
+  runtime `Stopping` for good, and every later `stop` waited forever.
+- **Fix.** A caller that leaves while its call settles no longer interrupts that call.
+- **Fix.** A devtools hub request takes only an answer of the kind it asked for, so a state read
+  no longer answers an empty list.
+
 ## 1.0.0-beta.1
 
 - Sorus moves to `1.0.0-beta.1`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are

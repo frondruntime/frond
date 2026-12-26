@@ -55,10 +55,12 @@ class Feed extends Frond.Node(
             return;
           }
           const page = yield* (yield* History).page(cursor);
-          context.update((read, write) => {
-            write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
-            write(context.result.$next, page.next);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
+              write(context.result.$next, page.next);
+            })
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),

@@ -1,9 +1,21 @@
-# Forms: React, Answers, Errors
+# Forms: Install, React, Answers, Errors
 
 <!-- Generated in the Sorus repository (github.com/frondruntime/sorus) by scripts/skills/build.ts; a change goes there, not in this file. -->
-From docs/public/forms/forms.md, its sections "React", "Answers", "Errors".
+From docs/public/forms/forms.md, its sections "Install", "React", "Answers", "Errors".
 
-Sections: React, Answers, Errors.
+Sections: Install, React, Answers, Errors.
+
+## Install
+
+Every package installs with `@next`: `latest` names an older line, which
+the peer range `^1.0.0-beta.1` does not accept. `sorus-form-react` adds the
+hooks, with React 19 or later as a peer dependency.
+
+```bash
+bun add @frondruntime/sorus@next @frondruntime/sorus-form@next effect
+bun add @frondruntime/sorus-react@next @frondruntime/sorus-form-react@next
+# or npm install, pnpm add, yarn add
+```
 
 ## React
 

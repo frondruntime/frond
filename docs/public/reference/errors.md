@@ -65,10 +65,19 @@ Built-in errors the code throws, or dies with. Messages in `@frondruntime/core` 
 | `Error` | `Frond.Sensitive.unseal` read a value after `wipe`. Source: `core/sensitive.ts`. | [Observability](../tools/observability.md) |
 | `TypeError` | `Frond.Runtime.replace`, or `Testing.replace`, got a fake that declares dependencies. `Testing.start` and `Frond.Runtime.start` die when one node is replaced twice, and `Testing.settle` when its runtime was not made by `Testing.start`. Source: `core/replacement.ts`, `core/testing/testing.ts`, `core/runtime/runtime.ts` (a node replaced twice). | [Testing](../tools/testing.md) |
 | `TypeError` | A dependency of a replaced node was read, or its `dependencies` listed or copied: `frond: <Original> was replaced by <Fake>; a fake has no dependencies, so <name> cannot be read`, or `so they cannot be listed`, where `<Fake>` is `a ready fake` for `Testing.ready`. It is thrown where the read is, so a body that reads it dies with it, and a constructor that does fails with `NodeConstructionFailed`. Source: `core/replacement.ts`. | [Testing](../tools/testing.md) |
+| `Error` | The writing fiber dies, and the runtime reports it: `frond: Journal.update into a stage of the operation "<name>" after its section ended; join a fiber the section forks before Journal.stage's section returns`. A fiber a section forked wrote, or said `Journal.invalidate` or `confirm`, after the section returned. Source: `core/runtime/journal.ts`. | [Operations](../work/operations.md) |
+| `Error` | The section dies: `frond: a stage inside another takes no optimistic option; it shows through the stage it is in`. Source: `core/runtime/journal.ts`. | [Optimistic operations](../work/optimistic.md) |
 | `AggregateError` | A test runtime's `stop` dies after its scheduler reported defects. Source: `core/testing/testing.ts`. | [Testing](../tools/testing.md) |
 | `TypeError`, `Error` | `useNodes` got other names than on its first render; `useRuntime` ran with no `FrondProvider` above it. Source: `react/useNodes.ts`, `provider.tsx`. | [React](../react/react.md) |
 | `RangeError` | An attachment option out of range: `backlogCapacity`, `depthLimit`, `reconnectDelay`, or a tap's `capacity`. Source: `devtools/attach.ts`, `tap.ts`. | [Devtools](../tools/devtools.md) |
 | `RangeError` | A hub start option out of range: `port`, `ringSize`, `answerTimeout`; or an unknown flag to the hub command. Source: `hub/server.ts`, `main.ts`. | [Devtools](../tools/devtools.md) |
+
+## Compile errors
+
+| Error | When | Fix |
+| --- | --- | --- |
+| `Cannot find name 'stage'.`, with a guess such as `Did you mean 'Storage'?` | An operation body calls `Frond.Journal.update(stage, recipe)` outside a `Frond.Journal.stage` section, so no `stage` is in scope. An operation's `context` has no `update`. | Wrap the write, and the server call whose result it records, in `yield* Frond.Journal.stage((stage) => Frond.Journal.update(stage, recipe))`. [Operations](../work/operations.md) |
+| `Property 'update' does not exist on type 'OperationContext<…>'.` | Code written for an earlier beta calls `context.update` in an operation. | The same: write through `Frond.Journal.stage` and `Frond.Journal.update`. |
 
 ## Devtools refusals
 

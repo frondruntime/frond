@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/react/forms.md.
 
-Sections: Example, Rules, See also.
+Sections: Example, A draft held by a node, Rules, See also.
 
 ## Example
 
@@ -43,9 +43,11 @@ export class Lobby extends Frond.Node(
           if (Source.peek(context.result.$titles).includes(title)) {
             return yield* Effect.fail(new TitleTaken({ title }));
           }
-          context.update((read, write) => {
-            write(context.result.$titles, [...read(context.result.$titles), title]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$titles, [...read(context.result.$titles), title]);
+            })
+          );
           return title;
         },
         { admission: "queue", timeout: "5 seconds" }
@@ -152,6 +154,98 @@ export function NewRoomScreen(props: { readonly runtime: Frond.Runtime; readonly
 }
 ```
 
+## A draft held by a node
+
+`useForm` disposes its form when the component unmounts, so a draft that must outlive its screen
+belongs to a node. `RoomDraft` makes the form on the runtime's realm in its acquire and disposes it
+in the release, so the draft keeps its text while the node lives and goes when the node is evicted.
+A component reads it with `useNode` and submits it with `useSubmit` as before. A submit started
+outside React runs `form.submit` itself and settles both refusals: `FormInvalidError` means the
+form already shows its issues, and `FormSubmittingError` means another submit holds the form and
+goes on.
+
+```tsx
+import { Frond } from "@frondruntime/core";
+import { useHandle, useNode } from "@frondruntime/react";
+import { Source } from "@frondruntime/sorus";
+import { Form } from "@frondruntime/sorus-form";
+import { useField, useSubmit } from "@frondruntime/sorus-form-react";
+import { useValue } from "@frondruntime/sorus-react";
+import { Effect } from "effect";
+
+// The draft outlives the screen: a node made it, so leaving the screen keeps what was typed.
+export class RoomDraft extends Frond.Node(
+  { name: "RoomDraft", key: Frond.Key.singleton(), result: Frond.Result.type<NewRoom>() },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.acquireRelease(
+          Effect.sync(() => NewRoom.make(context.realm)),
+          (form) => Effect.sync(() => Form.dispose(form))
+        );
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+// The run of a draft's submit. Only a created room empties the draft, and only when the user
+// typed nothing while it was made; a taken title keeps the text and shows its issue.
+const createFromDraft =
+  (lobby: Frond.OperationsOf<typeof Lobby>, draft: NewRoom) =>
+  ({ title }: { readonly title: string }) =>
+    unwrapped(lobby.create(title)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (Source.peek(draft.fields.title.$value) === title) {
+            draft.reset();
+          }
+        })
+      ),
+      Effect.catchTag("TitleTaken", () =>
+        Effect.sync(() => draft.reject([{ path: ["title"], code: "taken", params: {} }]))
+      )
+    );
+
+export function DraftForm() {
+  const draft = useNode(RoomDraft).result;
+  const lobby = useHandle(Lobby);
+  // `useSubmit` already settles issues and a refused second submit on the form.
+  const submit = useSubmit(draft, createFromDraft(lobby.operations, draft));
+  const isBusy = useValue(draft.$isBusy);
+  const title = useField(draft.fields.title);
+  return (
+    <form action={submit}>
+      <input
+        id={title.id}
+        aria-label="Title"
+        value={title.value}
+        onChange={(event) => title.onChange(event.target.value)}
+        ref={title.ref}
+      />
+      {title.error === undefined ? null : <p id={title.errorId}>{messages[title.error.code]}</p>}
+      <button type="submit" disabled={isBusy}>
+        Create
+      </button>
+    </form>
+  );
+}
+
+// A submit started outside React, such as from a keyboard shortcut. The form shows its issues
+// and the submit already running goes on, so both refusals end the submit with nothing to do.
+export const submitDraft = (runtime: Frond.Runtime) =>
+  Effect.gen(function* () {
+    const { result: draft } = yield* runtime.handle(RoomDraft).read;
+    yield* draft.submit(createFromDraft(runtime.handle(Lobby).operations, draft)).pipe(
+      Effect.asVoid,
+      Effect.catchTags({
+        FormInvalidError: () => Effect.void,
+        FormSubmittingError: () => Effect.void,
+      })
+    );
+  });
+```
+
 ## Rules
 
 - Unwrap a call before `run` answers. A call passed as it is ends every submit `Failure`, a failure under
@@ -162,6 +256,12 @@ export function NewRoomScreen(props: { readonly runtime: Frond.Runtime; readonly
   every issue, and an untouched empty field reads invalid while showing none.
 - Put Sorus React's `RealmProvider` under `FrondProvider`, with the realm the runtime started with,
   because `useForm` makes the form in the provider's realm and `FrondProvider` gives none.
+- Reset or change a form after the call answers, from the component or the form's own methods, never inside a `Frond.Journal.update` recipe. `form.reset()` runs its own `Realm.update`, which Sorus refuses inside a stage recipe (`sorus/realm-write-in-recipe`): the section dies and nothing of its stage lands. A reset after the stage lands is a separate update, so a watcher can see the operation's result with the draft still filled for one notification.
+- Make a form that outlives its screen in a node's acquire, on `context.realm`, with
+  `Form.dispose` as its release ([Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime)). Evicting the
+  node interrupts a submit still running on it.
+- Settle `FormInvalidError` and `FormSubmittingError` where a submit starts outside `useSubmit`.
+  `useSubmit` already does: its promise rejects only when `run` dies.
 - Pass the handler as `<form action>`, not `onSubmit`: a submit that dies rejects the handler's
   promise, which React sends to the error boundary only from an action.
 

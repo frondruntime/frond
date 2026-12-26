@@ -47,9 +47,10 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | call | One run of an operation. | [Operations](https://frondruntime.dev/docs/work/operations) |
 | lane | A node's queue: it runs one call or refresh at a time and holds the others. | [Operations](https://frondruntime.dev/docs/work/operations) |
 | admission, `Admission` | What a second call of the same operation does while one runs or waits: `queue`, `reject`, `join`, or `latest`. | [Operations](https://frondruntime.dev/docs/work/operations) |
-| optimistic operation, `optimistic` | An operation whose `context.update` writes show while its body runs, landing or taken back as the call ends: an optimistic change. | [Optimistic operations](https://frondruntime.dev/docs/work/optimistic) |
+| journal, `Frond.Journal.stage`, `Frond.Journal.update`, `Stage`, `StageOptions` | How an operation body writes its node's result: a stage, opened around a section, lands its writes as the section succeeds and drops them as it fails. | [Operations](https://frondruntime.dev/docs/work/operations) |
+| optimistic stage, `optimistic` | A journal stage whose writes show while its section runs, landing or taken back as the section ends: an optimistic change. | [Optimistic operations](https://frondruntime.dev/docs/work/optimistic) |
 | `context.self` | What an operation, refresh, or live body calls, with its class as the type argument, to reach its own instance's members. | [Operations](https://frondruntime.dev/docs/work/operations) |
-| `context.update` | Writes the result's boxes from an operation, refresh, or live body. In a call or a refresh the writes land together when it succeeds; in a live body they land at once. | [Operations](https://frondruntime.dev/docs/work/operations) |
+| `context.update` | Writes the result's boxes from a refresh or live body. In a refresh the writes land together when it succeeds; in a live body they land at once. An operation writes through `Frond.Journal`. | [Operations](https://frondruntime.dev/docs/work/operations) |
 | `handle.operations`, `handle.busy` | The functions that call a node's operations, and a Sorus computed that is true while work is in flight on the node. | [Operations](https://frondruntime.dev/docs/work/operations) |
 | `Frond.runEffect` | Runs an Effect of a handle to a promise of its `Outcome`. The promise never rejects. | [Operations](https://frondruntime.dev/docs/work/operations) |
 | live body, `live`, `LiveContext` | A generator that runs after the acquire lands `Ready`, for a poll or a socket, and ends with the incarnation. | [Live work and channels](https://frondruntime.dev/docs/work/live) |
@@ -57,7 +58,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `context.publish`, `context.subscribe`, `runtime.publish`, `runtime.subscribe`, `SubscribeOptions` | Hand a value to a channel's current subscribers, and read a channel as a `Stream`. `capacity` bounds a subscription's queue. | [Live work and channels](https://frondruntime.dev/docs/work/live) |
 | validity, `resultValidity`, `ValidityPolicy`, `ResultValidity` | Whether a held result is `Current` or `Stale`. The policy is `static`, `manual`, or `timeBound` with a `staleAfter` duration. | [Validity](https://frondruntime.dev/docs/work/validity) |
 | `handle.validity`, `ValidityState`, `ValidityCause`, `Validity` | The validity state of a handle, `Current` or `Stale`, and, when the policy is not `static`, the `invalidate` that marks a value stale. | [Validity](https://frondruntime.dev/docs/work/validity) |
-| `OperationValidity`, `confirm` | An operation's `context.validity`. `confirm` marks the value current as the call lands. | [Validity](https://frondruntime.dev/docs/work/validity) |
+| `Frond.Journal.invalidate`, `Frond.Journal.confirm` | An operation body's validity word: it marks the value stale or current as its stage lands, or at once outside any stage. | [Validity](https://frondruntime.dev/docs/work/validity) |
 | `handle.landedAt` | When the held value last landed, in epoch milliseconds, as a Sorus computed. | [Validity](https://frondruntime.dev/docs/work/validity) |
 | workflow, `Frond.Workflow.define`, `WorkflowSpec`, `runtime.workflow` | Work over several nodes in steps: a `name`, a `program`, and a `recover`, each handed the run's input. A runtime runs one at a time. | [Workflows](https://frondruntime.dev/docs/work/workflows) |
 | run | One execution of a workflow, which belongs to the runtime, not to its caller. | [Workflows](https://frondruntime.dev/docs/work/workflows) |
@@ -103,6 +104,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `useHandle`, `usePublish` | Return a node's handle, and a function that publishes on a channel. | [React](https://frondruntime.dev/docs/react/react) |
 | `Preload` | Reads layers of nodes in order, then renders its children. | [React](https://frondruntime.dev/docs/react/react) |
 | `handleOf`, `ThrownHandle` | Find the handle of the node a hook threw for, so an error boundary can retry it. | [React](https://frondruntime.dev/docs/react/react) |
+| `failureOf` | Read why a node a hook threw for failed, so an error boundary can show it. | [React](https://frondruntime.dev/docs/react/react) |
 
 ## Testing
 

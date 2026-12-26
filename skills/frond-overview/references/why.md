@@ -48,13 +48,14 @@ also discards what its dependents loaded, which they load again on the next read
 ## An operation's writes land together
 
 A reader that sees `$joined` flip before `$viewers` has seen a state that never existed. An operation
-stages its box writes through `context.update`, and they land together as the call succeeds, before
-the caller is answered. A call that fails, times out, is interrupted, or is superseded leaves every
-box as it was.
+stages its box writes in a journal stage, `Frond.Journal.stage`, and they land together as the
+stage's section succeeds. A section that fails or is interrupted leaves every box as it was. A
+stage that landed stays: it records a fact, such as a server write that went through, so a later
+failure in the same call does not take it back.
 
 The cost is that a staged write is invisible until landing, even to the body that made it, which
-sees the stage only inside a recipe; an operation declared `optimistic` shows its writes while it
-runs, and takes them back if it does not land. Each recipe also runs again as the stage lands, against the
+sees the stage only inside a recipe; a stage opened `optimistic` shows its writes while its section
+runs, and takes them back if the section fails. Each recipe also runs again as the stage lands, against the
 values then present, so a write must be a function of what it reads, not of what it read earlier.
 [Operations](https://frondruntime.dev/docs/work/operations)
 

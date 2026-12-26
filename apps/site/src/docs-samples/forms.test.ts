@@ -1,11 +1,11 @@
 /// <reference types="bun" />
-// Backs docs/public/react/forms.md; its printed regions are `lobby`, `unwrap`, and `form`.
+// Backs docs/public/react/forms.md; its printed regions are `lobby`, `unwrap`, `form`, and `draft`.
 import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Realm } from "@frondruntime/sorus";
-import { Effect } from "effect";
-import { createRoom, Lobby, NewRoom, unwrapped } from "./forms";
+import { Cause, Deferred, Effect, Fiber } from "effect";
+import { createRoom, Lobby, NewRoom, RoomDraft, submitDraft, unwrapped } from "./forms";
 
 const outcomeOf = (realm: Realm, form: NewRoom) =>
   Realm.untracked(realm, (read) => read(form.$submitOutcome));
@@ -99,4 +99,54 @@ test("an untouched empty form reads invalid with no error shown until a submit",
   await Effect.runPromiseExit(form.submit(createRoom(runtime.handle(Lobby).operations, form)));
 
   expect(shown()).toMatchObject({ code: "required" });
+});
+
+test("a draft held by a node keeps its text across reads, and empties when its room is made", async () => {
+  await using runtime = await Effect.runPromise(Testing.start());
+  const first = await Effect.runPromise(runtime.handle(RoomDraft).read);
+  first.result.fields.title.change("general");
+
+  await Effect.runPromise(submitDraft(runtime));
+  const again = await Effect.runPromise(runtime.handle(RoomDraft).read);
+  expect(again.result).toBe(first.result);
+  expect(outcomeOf(runtime.realm, again.result)).toEqual({ _tag: "Invalid" });
+  // A taken title keeps the text and its issue.
+  expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$value))).toBe(
+    "general"
+  );
+  expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$issues))).toEqual(
+    [{ code: "taken", params: {}, path: [] }]
+  );
+
+  again.result.fields.title.change("random");
+  await Effect.all([submitDraft(runtime), submitDraft(runtime)], { concurrency: 2 }).pipe(
+    Effect.runPromise
+  );
+  const { result } = await Effect.runPromise(runtime.handle(Lobby).read);
+  expect(Realm.untracked(runtime.realm, (read) => read(result.$titles))).toEqual([
+    "general",
+    "random",
+  ]);
+  expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$value))).toBe("");
+});
+
+test("evicting the draft interrupts a submit running on it and disposes its form", async () => {
+  await using runtime = await Effect.runPromise(Testing.start());
+  const draft = runtime.handle(RoomDraft);
+  const { result: form } = await Effect.runPromise(draft.read);
+  form.fields.title.change("random");
+  const started = await Effect.runPromise(Deferred.make<void>());
+  const submit = Effect.runFork(
+    form.submit(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
+  );
+  await Effect.runPromise(Deferred.await(started));
+
+  await Effect.runPromise(draft.evict);
+  const exit = await Effect.runPromise(Fiber.await(submit));
+  expect(exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+
+  const later = await Effect.runPromiseExit(
+    form.submit(createRoom(runtime.handle(Lobby).operations, form))
+  );
+  expect(later._tag === "Failure" && Cause.hasInterruptsOnly(later.cause)).toBe(true);
 });

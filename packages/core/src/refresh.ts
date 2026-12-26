@@ -53,6 +53,13 @@ export interface RefreshOptions<T = Timeout> {
    * acquire's timeout bounds.
    */
   readonly timeout: T;
+  /**
+   * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
+   * event or caller sees it, with one error naming the node and the body, such as
+   * `Room.refresh crashed`, which carries no message, cause or stack from the original. The
+   * defect is still filed, with its node, body and span. Typed failures are untouched.
+   */
+  readonly defects?: "opaque";
 }
 
 /** A node's refresh, typed by the node's result, its dependency views, its key, and its params. */
@@ -160,9 +167,12 @@ export const Refresh = <
     ctx: unknown
   ) => Generator<Effect.Effect<unknown, unknown, Scope.Scope>, void, never>;
   // `bounded` adds `TimedOut` unless the refresh runs `"unbounded"`.
-  return ((ctx: unknown) =>
+  const run = (ctx: unknown) =>
     bounded(
       generated(() => generator(ctx)),
       timeout
-    )) as unknown as RefreshOf<F, T, A, Views, K, P>;
+    );
+  return Object.assign(run, {
+    opaque: options.defects === "opaque",
+  }) as unknown as RefreshOf<F, T, A, Views, K, P>;
 };

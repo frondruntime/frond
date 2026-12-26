@@ -194,6 +194,9 @@ const foreign: ReadonlySet<string> = new Set([
   // Sorus Form React's hooks, which the Forms page names; React's package does not install them.
   "useForm",
   "useSubmit",
+  // Sorus Form's refusals of a submit, which the Forms page settles where a submit starts.
+  "FormInvalidError",
+  "FormSubmittingError",
 ]);
 
 /**

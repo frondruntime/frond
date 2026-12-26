@@ -23,6 +23,7 @@ export type { RecoverEnd, RuntimeEvent, Sink, WorkEnd } from "./event";
  * `Frond.Failure.SchemaTagged` for an app's errors, `Frond.Failure.classify` around a call.
  */
 export * as Failure from "./failure";
+export * as Journal from "./journal";
 export type {
   ExactGivenKey,
   ExactKey,
@@ -32,7 +33,7 @@ export type {
   PlainData,
 } from "./key";
 export { Key } from "./key";
-export type { LiveContext } from "./live";
+export type { LiveContext, LiveOptions } from "./live";
 export { Live } from "./live";
 export type {
   AcquireOptions,
@@ -73,7 +74,6 @@ export type { Handle, RuntimeOptions } from "./runtime/runtime";
 export type { Bound, Timeout } from "./timeout";
 export { TimedOut, timeout } from "./timeout";
 export type {
-  OperationValidity,
   ResultValidity,
   Validity,
   ValidityCause,

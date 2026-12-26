@@ -1,6 +1,6 @@
 ---
 title: Recipes
-description: Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead.
+description: Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, holding a state machine in a node, or checking a habit against what Frond does instead.
 ---
 
 ## Load more by cursor
@@ -39,6 +39,22 @@ The rows render only after the entry's eviction answers, so a visit starts no re
 
 <!-- region recipes.leave.tsx#leave -->
 
+## A state machine held by a node
+
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies. A delivery that stalls needs its own deadline, since a crash event fires only when the runner dies.
+
+`InviteFlow` is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale. Its table, with the spec and handlers beside it in the sample file:
+
+<!-- region machine.ts#table -->
+
+An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
+
+<!-- region machine.ts#machine -->
+
+`Machine.check` reads the table: every state is reachable, every state can reach `Sent`, and the crash event `Failed` ends the wait in `Sending`. A new state that waits fails the test until its crash event is named.
+
+<!-- region machine.test.ts#check -->
+
 ## Write this instead
 
 Habits from other state libraries, and what Frond does in their place.
@@ -47,7 +63,7 @@ Habits from other state libraries, and what Frond does in their place.
 | --- | --- |
 | A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
 | An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
-| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A cache key invalidated after a mutation | `Effect.ensuring(Frond.Journal.invalidate)` around the request, outside any stage, in the loading node's operation |
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |

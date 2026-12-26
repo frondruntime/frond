@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/work/recipes.md.
 
-Sections: Load more by cursor, Pages by number, An answer outside the protocol, A confirmation over two nodes, Clear a node when its screen is left, Write this instead, See also.
+Sections: Load more by cursor, Pages by number, An answer outside the protocol, A confirmation over two nodes, Clear a node when its screen is left, A state machine held by a node, Write this instead, See also.
 
 ## Load more by cursor
 
@@ -51,10 +51,12 @@ class Feed extends Frond.Node(
             return;
           }
           const page = yield* (yield* History).page(cursor);
-          context.update((read, write) => {
-            write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
-            write(context.result.$next, page.next);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
+              write(context.result.$next, page.next);
+            })
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
@@ -177,8 +179,10 @@ class Seats extends Frond.Node(
       hold: Frond.Operation(
         function* (context, booking: string) {
           yield* Effect.void;
-          context.update((read, write) =>
-            write(context.result.$held, [...read(context.result.$held), booking])
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) =>
+              write(context.result.$held, [...read(context.result.$held), booking])
+            )
           );
         },
         { admission: "join", timeout: "10 seconds" }
@@ -187,10 +191,12 @@ class Seats extends Frond.Node(
       release: Frond.Operation(
         function* (context, booking: string) {
           yield* Effect.void;
-          context.update((read, write) =>
-            write(
-              context.result.$held,
-              read(context.result.$held).filter((held) => held !== booking)
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) =>
+              write(
+                context.result.$held,
+                read(context.result.$held).filter((held) => held !== booking)
+              )
             )
           );
         },
@@ -220,7 +226,11 @@ class Wallet extends Frond.Node(
           if (price > balance) {
             return yield* Effect.fail("insufficient funds" as const);
           }
-          context.update((_read, write) => write(context.result.$balance, balance - price));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) =>
+              write(context.result.$balance, balance - price)
+            )
+          );
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
@@ -295,6 +305,122 @@ const FeedRoute = () => {
 };
 ```
 
+## A state machine held by a node
+
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies. A delivery that stalls needs its own deadline, since a crash event fires only when the runner dies.
+
+`InviteFlow` is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale. Its table, with the spec and handlers beside it in the sample file:
+
+```ts
+import { Machine } from "@frondruntime/sorus-machine";
+
+export const definition = Machine.definition(spec, {
+  Idle: {
+    Send: Machine.handle({ to: ["Sending"], commands: ["Deliver"] }),
+    Delivered: Machine.ignore("late"),
+    Failed: Machine.ignore("late"),
+  },
+  Sending: {
+    Send: Machine.reject("busy"),
+    Delivered: Machine.handle({ to: ["Sent"], ignore: ["stale"] }),
+    Failed: Machine.handle({ to: ["Idle"], ignore: ["stale"] }),
+  },
+  Sent: {
+    Send: Machine.reject("sent"),
+    Delivered: Machine.ignore("late"),
+    Failed: Machine.ignore("late"),
+  },
+});
+```
+
+An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Machine } from "@frondruntime/sorus-machine";
+import { Context, Effect } from "effect";
+
+// How the app delivers an invite. The host and each test provide it.
+export const DeliverInvite = Context.Reference<(roomId: string) => Effect.Effect<string, Error>>(
+  "app/DeliverInvite",
+  { defaultValue: () => () => Effect.die("app/DeliverInvite is not provided") }
+);
+
+// The machine lives as long as the node: the acquire makes it on the runtime's realm, and its
+// scope holds the runner, so an evict or `stop` detaches it and interrupts a delivery in flight.
+export class Invite extends Frond.Node(
+  {
+    name: "Invite",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<InviteFlow>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const flow = InviteFlow.make(context.realm, { _tag: "Idle" });
+        const deliver = yield* DeliverInvite;
+        yield* Machine.attachScoped(flow, {
+          // A delivery that stalls fails after 30 seconds, so a wait always ends.
+          run: (command) =>
+            deliver(context.key.roomId).pipe(
+              Effect.timeoutOrElse({
+                duration: "30 seconds",
+                orElse: () => Effect.fail(new Error("timed out")),
+              }),
+              Effect.matchEffect({
+                onSuccess: (code) =>
+                  Effect.sync(() =>
+                    flow.send({ _tag: "Delivered", attempt: command.attempt, code })
+                  ),
+                onFailure: (error) =>
+                  Effect.sync(() =>
+                    flow.send({ _tag: "Failed", attempt: command.attempt, error: error.message })
+                  ),
+              })
+            ),
+          // A delivery that dies sends Failed too.
+          onCrash: (command) => ({ _tag: "Failed", attempt: command.attempt, error: "crashed" }),
+        });
+        return flow;
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      // A send moves the machine outside any journal stage: the move lands at once, and the
+      // operation answers the state it left. A second tap while it waits is the table's to refuse.
+      send: Frond.Operation(
+        function* (context) {
+          const flow = context.result;
+          return yield* Effect.sync(() => {
+            const state = flow.peek();
+            flow.send({
+              _tag: "Send",
+              attempt: state._tag === "Sending" ? state.attempt : Date.now(),
+            });
+            return flow.peek()._tag;
+          });
+        },
+        { admission: "queue", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+`Machine.check` reads the table: every state is reachable, every state can reach `Sent`, and the crash event `Failed` ends the wait in `Sending`. A new state that waits fails the test until its crash event is named.
+
+```ts
+import { expect, test } from "bun:test";
+import { Machine } from "@frondruntime/sorus-machine";
+import { definition } from "./machine";
+
+test("every state of the invite is reachable, ends, and stops waiting on a crash", () => {
+  expect(
+    Machine.check(definition, { initial: "Idle", final: ["Sent"], crashed: { Sending: "Failed" } })
+  ).toEqual({ unreachable: [], stuck: [], waitsForever: [] });
+});
+```
+
 ## Write this instead
 
 Habits from other state libraries, and what Frond does in their place.
@@ -303,7 +429,7 @@ Habits from other state libraries, and what Frond does in their place.
 | --- | --- |
 | A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
 | An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
-| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A cache key invalidated after a mutation | `Effect.ensuring(Frond.Journal.invalidate)` around the request, outside any stage, in the loading node's operation |
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |

@@ -75,6 +75,7 @@ no other entry. `@frondruntime/sorus-effect` holds every member of
 | `Source` | `Source.peek`, `Source.observe`, `Source.onObserved`, `Source.inspect` | `Source.observeScoped` | `state/boxes`, `state/lifecycles` |
 | `Program` | | `Program.watchScoped`, `Program.changes`, `Program.updates`, `Program.fromStream`, `Program.fromEffect`, `Program.whileObserved` | `effect/programs` |
 | `Form`, from `@frondruntime/sorus-form` (rule 13; needs Effect) | `Form.Class`, `Form.rules`, `Form.field`, `Form.group`, `Form.list`, `Form.dependencies`, `Form.checkEffect`, `Form.bind`, `Form.NumberInput`, `Form.DateInput`, `Form.dispose`, `Form.status` | | `forms/forms` |
+| `Machine`, from `@frondruntime/sorus-machine` (rule 14; needs Effect) | `Machine(definition, behavior)`, `Machine.spec`, `Machine.definition`, `Machine.handle`, `Machine.ignore`, `Machine.reject`, `Machine.attach`, `Machine.attached`, `Machine.attachScoped`, `Machine.check` | | `machines/machines` |
 
 | Handed out | Calls | Page |
 | --- | --- | --- |
@@ -102,6 +103,7 @@ no other entry. `@frondruntime/sorus-effect` holds every member of
 | Load a request's answer, or a feed while it is observed | `Computed.fromPromise`, `Source.onObserved`, `Program.fromStream` | `sorus-stages-and-live-data` |
 | Save, restore, undo, or log every write | `read.snapshot`, `write.restore`, `Realm.onUpdate`, `write.revert` | `sorus-saving-and-history` |
 | Build a form: fields, validation, errors, submit | `Form.Class`, `Form.rules`, `useField`, `useSubmit` | `sorus-forms` |
+| Move state through named steps, and run the work a step asks for | `Machine.spec`, `Machine.definition`, `send`, `Machine.attach` | `sorus-machines` |
 | Test code on Sorus, or trace an error | `testRealm`, `record`, `isSorusError` | `sorus-testing-and-errors` |
 | Move code from MobX | the table under "MobX habits that do not carry over" | `sorus-from-mobx` |
 
@@ -119,9 +121,10 @@ Open a file under `references/` when its condition holds.
 - `sorus-state`: declaring, writing, or reacting to state: boxes, computed values, models, collections, views, watches, and autoruns.
 - `sorus-react-components`: a React component that shows or changes state.
 - `sorus-with-effect`: a value checked by Effect Schema, decoded from the wire, or run by an Effect program.
-- `sorus-stages-and-live-data`: writes that wait for asynchronous work or show optimistically, and state from a request or a socket.
+- `sorus-stages-and-live-data`: writes that wait for asynchronous work or show optimistically, state from a request or a socket, and recipes for server data, services, and third-party clients.
 - `sorus-saving-and-history`: saving and restoring state, undo, redo, or a log of every write.
 - `sorus-forms`: a form: fields, validation, issue codes, and submit, with `@frondruntime/sorus-form`.
+- `sorus-machines`: state that moves through named steps, and the work each step asks for, with `@frondruntime/sorus-machine`.
 - `sorus-testing-and-errors`: a test of code on Sorus, or an error to trace.
 - `sorus-from-mobx`: code moving from MobX.
 

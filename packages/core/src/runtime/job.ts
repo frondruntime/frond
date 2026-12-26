@@ -12,21 +12,13 @@ import { Realm, type Write } from "@frondruntime/sorus-effect";
 import { Effect } from "effect";
 import { type Intent, type Exit as JobExit, type Order, step } from "../kernel/cell";
 import type { Output } from "../kernel/scheduler";
-import { hasValue } from "../kernel/value";
 import { idsOf } from "../kernel/waiters";
 import { answeredIn, deliver, deliverCalls, logUnlessHeard, unheard } from "./answer";
 import { interruptCall, startCall } from "./call";
 import { endCurrent, startAcquire, startClose, startLive } from "./incarnation";
-import {
-  commitBoxes,
-  type InstanceState,
-  reportDefect,
-  rest,
-  settled,
-  stampLanding,
-} from "./instanceState";
-import { land, release } from "./landing";
-import { owedRefresh } from "./validity";
+import { commitBoxes, type InstanceState, reportDefect, rest, settled } from "./instanceState";
+import { endSettled, land, release } from "./landing";
+import { owedRefresh, traceValidity } from "./validity";
 
 /** The projection writes one job owes, each written in the job's one Sorus `Realm.update`. */
 export type Commits = Set<(write: Write) => undefined>;
@@ -112,14 +104,18 @@ export class InstanceJobs<A> implements Jobs {
   // body's defect it reaches none of, and an acquire's defect, answered to each reader and queued
   // caller in a job of its own, is logged by a job posted behind those answers when none heard it.
   // A caller that left before the settle has left its call, though its own `Abort` is queued behind
-  // it: the step hears every such leave first, so the settle neither answers a running call for
-  // nobody nor starts a queued call none of whose callers still waits.
+  // it: the settle carries every such leave, so it neither answers a running call for nobody, nor
+  // lands a refresh's stage for nobody, nor starts a queued call none of whose callers still waits.
+  // An operation's journal stages are not the settle's: each landed as its section ended.
   settle(job: number, exit: JobExit, incarnation: number, commits: Commits): void {
     const shared = this.#shared;
-    for (const caller of leftCallers(shared, job)) {
-      this.#step({ _tag: "Abort", caller }, commits);
-    }
-    const [landed, orders] = this.#step({ _tag: "Settled", job, exit }, commits);
+    const left = leftCallers(shared, job);
+    const at = shared.clock.currentTimeMillisUnsafe();
+    const settled: Intent =
+      left.length === 0
+        ? { _tag: "Settled", job, exit, at }
+        : { _tag: "Settled", job, exit, left, at };
+    const [landed, orders] = this.#step(settled, commits);
     if (landed._tag !== "Settled") {
       return;
     }
@@ -138,12 +134,8 @@ export class InstanceJobs<A> implements Jobs {
     // lands drops, as a body that failed does.
     const landed = land(shared, intent);
     const [next, orders] = step(shared.cell, landed, shared.options.mint);
-    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value.
-    if (shared.cell.phase._tag === "Acquiring" && hasValue(next.phase)) {
-      // Each incarnation's value lands current, a state of its own and no transition, so no
-      // event: a mark of the incarnation before it was a mark of a value that is gone.
-      shared.validity = { _tag: "Current", from: stampLanding(shared) };
-    }
+    traceValidity(shared, landed, shared.cell, next);
+    endSettled(shared, landed);
     const resting = shared.cell.phase._tag === "Empty";
     // An evict ends a failed incarnation whether or not its close still runs: a dependent a
     // retry's cascade returns from failure starts again from its first params, as at rest, though
@@ -290,11 +282,6 @@ export class InstanceJobs<A> implements Jobs {
 const leftCallers = <A>(shared: InstanceState<A>, job: number): ReadonlyArray<number> => {
   const { phase } = shared.cell;
   if ((phase._tag !== "Running" && phase._tag !== "Acquiring") || phase.job !== job) {
-    return [];
-  }
-  // Only leaveCall removes a live caller before the cell hears about it. Once every
-  // posted Abort has run, settling needs no walk of the inbox.
-  if (shared.pendingAborts === 0) {
     return [];
   }
   const calls = phase._tag === "Running" ? [phase.call, ...phase.inbox] : phase.inbox;

@@ -211,10 +211,12 @@ const roomAdmitting = (admission: Frond.Admission) =>
         join: Frond.Operation(
           function* (context) {
             const { viewers } = yield* context.dependencies.transport.result.join;
-            context.update((_read, write) => {
-              write(context.result.$joined, true);
-              write(context.result.$viewers, viewers);
-            });
+            yield* Frond.Journal.stage((stage) =>
+              Frond.Journal.update(stage, (_read, write) => {
+                write(context.result.$joined, true);
+                write(context.result.$viewers, viewers);
+              })
+            );
           },
           { timeout: "5 seconds", admission }
         ),

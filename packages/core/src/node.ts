@@ -29,6 +29,7 @@ import type {
   ErasedViews,
   NoDependencies,
 } from "./dependency";
+import type { Journal } from "./journal";
 import {
   type KeyDeclaration,
   type KeyType,
@@ -113,6 +114,13 @@ export interface AcquireOptions<T = Timeout> {
    * `"unbounded"` for no limit. The runtime's applies when absent.
    */
   readonly closeTimeout?: Timeout;
+  /**
+   * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
+   * event or caller sees it, with one error naming the node and the body, such as
+   * `Room.refresh crashed`, which carries no message, cause or stack from the original. The
+   * defect is still filed, with its node, body and span. Typed failures are untouched.
+   */
+  readonly defects?: "opaque";
 }
 
 /**
@@ -125,6 +133,8 @@ export interface Acquire<A, Failure, Deps = NoDependencies, K = undefined, P = u
   (ctx: NodeContext<Deps, K, P>): Effect.Effect<A, Failure, Scope.Scope>;
   /** The node's own close limit; the runtime's applies when absent. */
   readonly closeTimeout: CloseLimit | undefined;
+  /** Whether a defect of the body is replaced by one that names only the node and the body. */
+  readonly opaque: boolean;
 }
 
 /**
@@ -157,8 +167,12 @@ export const Acquire = <
       generated(() => body(ctx)),
       timeout
     ) as Effect.Effect<A, FailureYielded<Yielded> | TimedOutOf<T>, Scope.Scope>;
-  return Object.assign(run, { closeTimeout });
+  return Object.assign(run, { closeTimeout, opaque: options?.defects === "opaque" });
 };
+
+/** Whether a declared refresh or live body replaces its defects, as `defects: "opaque"` asks. */
+const opaqueOf = (body: unknown): boolean =>
+  (body as { readonly opaque?: boolean }).opaque === true;
 
 /** The key a node class keeps its definition under. */
 export const definitionKey: unique symbol = Symbol("frond/node-definition");
@@ -188,14 +202,14 @@ export interface OperationDefinition<A> {
   body(
     ctx: ErasedContext & {
       readonly result: A;
-      readonly update: RefreshContext<A>["update"];
-      readonly validity: ErasedValidity;
+      readonly self: () => NodeBase<A>;
+      readonly validity: Pick<ErasedValidity, "state">;
     },
     input: unknown
-  ): Effect.Effect<unknown, unknown, Scope.Scope>;
+  ): Effect.Effect<unknown, unknown, Scope.Scope | Journal>;
   readonly admission: Admission;
-  /** Whether the body's `update` writes show while it runs. */
-  readonly optimistic: boolean;
+  /** Whether a defect of the body is replaced by one that names only the node and the body. */
+  readonly opaque: boolean;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -208,6 +222,8 @@ export interface RefreshDefinition<A> {
       readonly validity: RefreshContext<A>["validity"];
     }
   ): Effect.Effect<void, unknown, Scope.Scope>;
+  /** Whether a defect of the body is replaced by one that names only the node and the body. */
+  readonly opaque: boolean;
 }
 
 /**
@@ -223,6 +239,8 @@ export interface LiveDefinition<A> {
       readonly update: RefreshContext<A>["update"];
     }
   ): Effect.Effect<void, unknown, Scope.Scope | RealmService>;
+  /** Whether a defect of the body is replaced by one that names only the node and the body. */
+  readonly opaque: boolean;
 }
 
 /**
@@ -243,6 +261,8 @@ export interface Definition<A, E> {
   readonly acquire: (ctx: ErasedSubscribingContext) => Effect.Effect<A, E, Scope.Scope>;
   /** How long the node's close may run; the runtime's close limit applies when absent. */
   readonly closeTimeout?: CloseLimit;
+  /** Whether a defect of the acquire is replaced by one that names only the node and the body. */
+  readonly opaqueAcquire: boolean;
   readonly operations: ReadonlyMap<string, OperationDefinition<A>>;
   /** The node's first params, read from an instance's key; absent without params. */
   readonly params?: (key: unknown) => unknown;
@@ -541,6 +561,7 @@ export const Node = <
     // hands the key typed as `K` above and the params' canonical copy, which `params` typed as `P`.
     acquire: acquire as unknown as Definition<A, AcquireFailure>["acquire"],
     ...(acquire.closeTimeout === undefined ? {} : { closeTimeout: acquire.closeTimeout }),
+    opaqueAcquire: acquire.opaque,
     // Each body is kept with its input erased: the handle's call types the input, and the runtime
     // hands each body the input its own call was made with.
     operations: new Map(
@@ -549,7 +570,7 @@ export const Node = <
         {
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
-          optimistic: declared.optimistic,
+          opaque: declared.opaque,
         },
       ])
     ),
@@ -559,7 +580,10 @@ export const Node = <
     ...(refresh === undefined
       ? {}
       : {
-          refresh: { body: refresh as RefreshDefinition<A>["body"] },
+          refresh: {
+            body: refresh as RefreshDefinition<A>["body"],
+            opaque: opaqueOf(refresh),
+          },
         }),
     resultValidity,
     // The live body's failure is `never` by `Live`'s bound. The runtime hands it the views,
@@ -567,7 +591,10 @@ export const Node = <
     ...(live === undefined
       ? {}
       : {
-          live: { body: live as LiveDefinition<A>["body"] },
+          live: {
+            body: live as LiveDefinition<A>["body"],
+            opaque: opaqueOf(live),
+          },
         }),
   };
   // The class `Frond.Node` answers is the base each node class extends; the casts restore the

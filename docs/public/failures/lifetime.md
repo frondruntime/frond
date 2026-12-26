@@ -13,6 +13,12 @@ The test reads `Transport`, stops the runtime, and checks that the socket closed
 
 <!-- region cleanup.test.ts#stop -->
 
+## A host app
+
+The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and waits until the tree has committed it before the old one shuts down; with React, `render` calls `root.render` inside `flushSync` from `react-dom`, since `root.render` alone returns before the tree commits ([React](../react/react.md)). A handoff that fails shuts the next app down and keeps the old one.
+
+<!-- region host.ts#host -->
+
 ## Rules
 
 - A resource an acquire adds to its scope closes when its incarnation ends, by an evict or
@@ -35,6 +41,7 @@ The test reads `Transport`, stops the runtime, and checks that the socket closed
 | --- | --- |
 | `Frond.Runtime.start(options)` | An Effect answering a `Frond.Runtime`. `options.realm` and `options.closeTimeout`, a duration or `"unbounded"`, are required; `sinks`, `reporters` and `replace` are optional. `replace` lists the classes whose fakes run in their place for the life of the runtime, as for a demo or offline mode, each at most once: `Frond.Runtime.replace(Original, Fake)` makes one entry, and [Testing](../tools/testing.md) says what a fake must match. A fake takes no dependencies and stands in for everything under the original, so replacing `Transport` here makes no `Session`. Handles, dependents and `DependencyFailed` keep naming the original, and a class replaced twice makes the start die with a `TypeError`. Node work runs in the context it started in: a `Context.Reference` provided on this Effect reaches every body and every workflow, one provided on a read, on `stop`, or in host code outside the runtime does not, and an unprovided one reads its default. A reference's default is built once and shared by every runtime in the process, so it holds no state of its own, or throws; state that belongs to one runtime goes in a node, or is provided around `Frond.Runtime.start`. |
 | `runtime.stop` | An Effect that ends every node and answers once every close has ended or run past its limit. Every caller waits on one shutdown, which a leaving caller does not cancel. |
+| `runtime[Symbol.asyncDispose]` | Runs `stop` as a promise, so `await using runtime = await Effect.runPromise(Frond.Runtime.start(options))` stops the runtime when the scope ends. The realm stays the host's to dispose. |
 
 ## See also
 

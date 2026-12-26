@@ -18,7 +18,7 @@ dependencies, and the Sorus packages are pinned to the exact version this packag
 A node is a class that extends `Frond.Node(declaration, behavior)`: the declaration names the node
 and types its key and result, and the behavior holds its acquire and its operations, each an Effect
 generator with its own timeout. `Room` loads a title, holds two Sorus boxes, and its `join`
-operation writes both in one `context.update`.
+operation writes both in one journal stage, which lands as its section ends.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -45,10 +45,12 @@ export class Room extends Frond.Node(
     operations: {
       join: Frond.Operation(
         function* (context) {
-          context.update((read, write) => {
-            write(context.result.$joined, true);
-            write(context.result.$viewers, read(context.result.$viewers) + 1);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$joined, true);
+              write(context.result.$viewers, read(context.result.$viewers) + 1);
+            })
+          );
         },
         // A second click while the first join runs shares its answer.
         { admission: "join", timeout: "5 seconds" }

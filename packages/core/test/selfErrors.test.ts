@@ -38,7 +38,7 @@ test("each mistake is one error at its own line, naming what to write", async ()
   );
   expect(byLine.get(lineOf(source, "runtime.handle(WrongBodies)"))).toContain(
     "Property 'needsService' is incompatible with index signature.\n" +
-      "Type '\"frond: an operation body is a generator that yields Effects needing only Scope\"'"
+      "Type '\"frond: an operation body is a generator that yields Effects needing only Scope and Journal\"'"
   );
   expect(byLine.get(lineOf(source, "runtime.handle(FailingLive)"))).toContain(
     "Type '\"frond: a live body yields only Effects that cannot fail and need only Scope or the " +

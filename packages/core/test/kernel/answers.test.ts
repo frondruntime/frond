@@ -22,8 +22,11 @@ import {
   type Order,
   step,
 } from "../../src/kernel/cell";
+import { landedAt } from "../../src/kernel/validity";
 import { hasWaiter, idsOf, waitersOf } from "../../src/kernel/waiters";
 import { random } from "../randomTestFixtures";
+
+const valued = landedAt(0);
 
 /**
  * The insert rules, checked on the inbox every step leaves: a reject never behind a call of its
@@ -204,7 +207,7 @@ const runSeed = (seed: number): Leaves => {
       apply({ _tag: "Closed", job: done.job });
       return;
     }
-    apply({ _tag: "Settled", job: done.job, exit: exitOf() });
+    apply({ _tag: "Settled", at: 0, job: done.job, exit: exitOf() });
   };
 
   const turn = (): void => {
@@ -433,9 +436,9 @@ const intentsFrom = (cell: Cell, id: number, jobs: number): ReadonlyArray<Intent
   const job = phase._tag === "Acquiring" ? phase.job : slotOwner(cell);
   if (job !== undefined) {
     intents.push(
-      { _tag: "Settled", job, exit: { _tag: "Success", value: 1, exit: 1 } },
-      { _tag: "Settled", job, exit: { _tag: "Interrupted", exit: 0 } },
-      { _tag: "Settled", job, exit: { _tag: "Failure", failure: 0, exit: 0 } }
+      { _tag: "Settled", at: 0, job, exit: { _tag: "Success", value: 1, exit: 1 } },
+      { _tag: "Settled", at: 0, job, exit: { _tag: "Interrupted", exit: 0 } },
+      { _tag: "Settled", at: 0, job, exit: { _tag: "Failure", failure: 0, exit: 0 } }
     );
   }
   const close =
@@ -452,7 +455,7 @@ const intentsFrom = (cell: Cell, id: number, jobs: number): ReadonlyArray<Intent
   // A settle and a close of an earlier job arrive late, and the step refuses them.
   const stale = Math.max(0, jobs - 2);
   intents.push(
-    { _tag: "Settled", job: stale, exit: { _tag: "Success", value: 1, exit: 1 } },
+    { _tag: "Settled", at: 0, job: stale, exit: { _tag: "Success", value: 1, exit: 1 } },
     { _tag: "Closed", job: stale }
   );
   return intents;
@@ -467,7 +470,7 @@ describe("the call slot", () => {
     const start: Cell = {
       ...emptyCell,
       incarnation: 1,
-      phase: { _tag: "Ready", value: 1 },
+      phase: { _tag: "Ready", value: 1, ...valued },
     };
     const walk = (cell: Cell, id: number, jobs: number): void => {
       const key = JSON.stringify([cell, id, jobs]);

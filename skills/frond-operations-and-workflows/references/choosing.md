@@ -51,7 +51,9 @@ class Nickname extends Frond.Node(
       rename: Frond.Operation(
         function* (context, name: string) {
           const saved = yield* (yield* Accounts).rename(name);
-          context.update((_read, write) => write(context.result.$name, saved));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => write(context.result.$name, saved))
+          );
           return saved;
         },
         { admission: "queue", timeout: "10 seconds" }
@@ -68,8 +70,8 @@ class Nickname extends Frond.Node(
 
 ## Rules
 
-- Write every change to one node's state as its operation, because only an operation lands its writes together, lands none on failure, and runs under its admission and timeout.
-- Write a server change that another node loads from an acting node that depends on it, marking it stale through `Effect.ensuring` ([Server data](server-data.md)), because a failed call may still have written and an operation of the loading node then marks nothing.
+- Write every change to one node's state as its operation, because only an operation's journal stages land their writes together, land none when their section fails, and run under the operation's admission and timeout.
+- Write a server change as an operation of the node that loads the data, its request piped through `Effect.ensuring(Frond.Journal.invalidate)` outside any stage ([Server data](server-data.md)), because a failed call may still have written and a word in a stage lands only with the stage. Give that node a `manual` or `timeBound` validity and a `refresh`: the default `static` value never goes stale, so the word has nothing to mark.
 - Use a workflow ([Workflows](workflows.md)) only for ordered steps over several nodes whose landed steps `recover` must put right, because a runtime runs one workflow at a time, so a workflow per change holds the rest.
 - Load a held value again with a `refresh` ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)) and its validity ([Validity](validity.md)), never an operation that loads again, because only a refresh lands new params and a stale read starts only a refresh.
 - Keep a poll, a socket, or a feed in the live body ([Live work and channels](live.md)), never in an operation that loops, because a node runs one call at a time and the loop holds every other call.

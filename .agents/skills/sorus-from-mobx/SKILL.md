@@ -77,7 +77,7 @@ Open a file under `references/` when its condition holds.
 
 | File | Read when |
 | --- | --- |
-| [mobx.md](references/mobx.md) | Read when moving an app from MobX. The chat's composer as a MobX store and as a Sorus model, the Sorus call for each MobX one, and the habits that do not carry over. |
+| [mobx.md](references/mobx.md) | Read when moving an app from MobX or choosing between the two. The chat's composer as a MobX store and as a Sorus model, when each fits, the Sorus call for each MobX one, and the habits that do not carry over. |
 
 ## Another skill applies
 

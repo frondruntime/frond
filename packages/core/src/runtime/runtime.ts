@@ -83,6 +83,7 @@ import { makeEvents } from "./events";
 import { type Inspection, inspect } from "./inspection";
 import { type Instance, newInstance, type ResolvedDependency } from "./instance";
 import { settled } from "./instanceState";
+import { currentLane, offOwnLaneRequest } from "./ownLane";
 import { idle, type Projection } from "./projection";
 import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
@@ -203,7 +204,11 @@ type AnyHandle = HandleFields<unknown, unknown, unknown, unknown, unknown> & {
  */
 export const nodeAtKey: unique symbol = Symbol("frond/node-at");
 
-export interface Runtime {
+/**
+ * A runtime is `AsyncDisposable`: `await using runtime = await Effect.runPromise(Frond.Runtime.start(...))`
+ * runs `stop` when the scope ends. The realm stays the host's to dispose.
+ */
+export interface Runtime extends AsyncDisposable {
   /**
    * The runtime's id, `runtime_<n>_<6 hex>`: `n` counts the runtimes this process started, from
    * 1, and the hex is random. It tells runtimes apart on every span their work opens.
@@ -604,6 +609,7 @@ export const makeRuntime = ({
         const named = this.#named;
         const {
           acquire,
+          opaqueAcquire,
           closeTimeout: ownCloseLimit,
           operations,
           dependencies,
@@ -622,6 +628,7 @@ export const makeRuntime = ({
             key: named.key,
             params: this.#first,
             acquire,
+            opaqueAcquire,
             ...closeTimeoutOf(ownCloseLimit ?? closeLimit),
             node: constructs ?? named.node,
             name,
@@ -731,7 +738,13 @@ export const makeRuntime = ({
         this.#operations ??= callsOf(this.#definition.operations.keys(), (name, input) =>
           takingInput(input, (taken) =>
             withCallerSpan((parent) =>
-              this.using((each) => each.callRequest(name, taken ?? noValue, parent))
+              Effect.flatMap(currentLane, (inside) =>
+                this.using(
+                  offOwnLaneRequest(`operation ${name}`, (each: Instance<unknown>) =>
+                    each.callRequest(name, taken ?? noValue, parent)
+                  )(inside)
+                )
+              )
             )
           )
         );
@@ -782,7 +795,15 @@ export const makeRuntime = ({
       get refresh(): (params?: unknown) => Effect.Effect<void, ReadError> {
         this.#refresh ??= (params) =>
           takingParams(this.#declares, params, (taken) =>
-            withCallerSpan((parent) => this.using((each) => each.refreshRequest(taken, parent)))
+            withCallerSpan((parent) =>
+              Effect.flatMap(currentLane, (inside) =>
+                this.using(
+                  offOwnLaneRequest("a refresh", (each: Instance<unknown>) =>
+                    each.refreshRequest(taken, parent)
+                  )(inside)
+                )
+              )
+            )
           );
         return this.#refresh;
       }
@@ -993,33 +1014,37 @@ export const makeRuntime = ({
     // bodies are interrupted by their close fibers, so no author cleanup runs on this stack. Every
     // instance any record made is disposed, at rest or not, so a request posted before `stop` on
     // one at rest meets its dispose. The wait runs in a fiber of its own, which a waiting caller
-    // cannot interrupt. It completes `shutdown` as it ends.
+    // cannot interrupt. It completes `shutdown` as it ends, and it starts even if a step before it
+    // throws, so the runtime never stays `Stopping` with every later `stop` waiting for good.
     const begin = (shutdown: Deferred.Deferred<void>): void => {
-      channels.stop();
       const disposes: Array<Fiber.Fiber<void>> = [];
-      for (const byKey of handles.values()) {
-        for (const ref of byKey.values()) {
-          const made = ref.deref()?.made();
-          if (made !== undefined) {
-            // A dispose posts its intent as it starts, so every one is posted when the loop ends.
-            disposes.push(Effect.runForkWith(context)(made.dispose));
-            made.interruptUnstarted();
+      try {
+        channels.stop();
+        for (const byKey of handles.values()) {
+          for (const ref of byKey.values()) {
+            const made = ref.deref()?.made();
+            if (made !== undefined) {
+              // A dispose posts its intent as it starts, so every one is posted when the loop ends.
+              disposes.push(Effect.runForkWith(context)(made.dispose));
+              made.interruptUnstarted();
+            }
           }
         }
+      } finally {
+        // The workflow runs end before the closes are waited for, and the events stop once they
+        // have ended, so the ends both emit are read.
+        Effect.runForkWith(context)(
+          Effect.ensuring(
+            Effect.andThen(workflows.stop, settle(disposes)),
+            Effect.sync(() => {
+              resident.clear();
+              phase = stoppedPhase;
+              events.stop();
+              Deferred.doneUnsafe(shutdown, Exit.void);
+            })
+          )
+        );
       }
-      // The workflow runs end before the closes are waited for, and the events stop once they
-      // have ended, so the ends both emit are read.
-      Effect.runForkWith(context)(
-        Effect.ensuring(
-          Effect.andThen(workflows.stop, settle(disposes)),
-          Effect.sync(() => {
-            resident.clear();
-            phase = stoppedPhase;
-            events.stop();
-            Deferred.doneUnsafe(shutdown, Exit.void);
-          })
-        )
-      );
     };
     // The runtime is `Stopping` before the shutdown begins, so a caller that anything the shutdown
     // does answers, such as a workflow run it interrupts, meets a runtime that admits no new work.
@@ -1063,6 +1088,7 @@ export const makeRuntime = ({
               })
             ),
       [nodeAtKey]: (name) => classByName.get(name),
+      [Symbol.asyncDispose]: () => Effect.runPromise(stop),
     };
     return runtime;
   });

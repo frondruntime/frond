@@ -27,8 +27,8 @@ The host starts the runtime once with its realm, takes a handle for each node, r
 - The Sorus packages are pinned to the exact version core lists, so one copy of Sorus serves Frond and the app.
 - Start one runtime per host with the host's Sorus realm. Every box a node makes belongs to that
   realm, so a box read elsewhere throws.
-- Make a result's boxes with `context.realm`, and write them in an operation with
-  `context.update`. [Operations](../work/operations.md) says when the writes land.
+- Make a result's boxes with `context.realm`, and write them in an operation through a journal stage,
+  `Frond.Journal.stage` and `Frond.Journal.update`. [Operations](../work/operations.md) says when the writes land.
 
 ## Answers
 

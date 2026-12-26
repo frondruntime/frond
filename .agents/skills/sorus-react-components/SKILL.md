@@ -1,6 +1,6 @@
 ---
 name: sorus-react-components
-description: "Use when a React component shows or changes Sorus state: useValue, useValues, useSelect, useRealm, RealmProvider, reads in event handlers, rerendering less. For the model behind the component use sorus-state; for component tests use sorus-testing-and-errors."
+description: "Use when a React component shows or changes Sorus state: useValue, useValues, useSelect, useRealm, RealmProvider, reads in event handlers, rerendering less. For the model behind the component use sorus-state; to test that model without rendering use sorus-testing-and-errors."
 ---
 
 <!-- Generated in the Sorus repository (github.com/frondruntime/sorus) by scripts/skills/build.ts; a change goes there, not in this file. -->

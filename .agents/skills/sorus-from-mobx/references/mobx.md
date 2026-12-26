@@ -3,7 +3,7 @@
 <!-- Generated in the Sorus repository (github.com/frondruntime/sorus) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/start/mobx.md.
 
-Sections: Example, Rules, Answers, With Effect, See also.
+Sections: Example, Which to pick, Rules, Answers, With Effect, See also.
 
 ## Example
 
@@ -87,6 +87,32 @@ class Chat extends Model.Class {
   }
 }
 ```
+
+## Which to pick
+
+Both are the same model: a class with the fields that change, a value
+derived from them, and actions that write them. They differ in how a read is
+tracked. MobX tracks a property access made inside an `observer` component,
+a `computed`, or a reaction: `store.hasText` in a component left without
+`observer` returns the current value and subscribes to nothing, so the
+button stops updating. By default nothing reports it; `configure({
+observableRequiresReaction: true })` logs a warning for the read in a
+development build, at run time and only on the path that runs. In Sorus
+`chat.$composer` is a box, not its value: `chat.$composer.text` fails with error TS2339, and a component
+reads it only through `useValue(chat.$composer)`. A missed read is a type
+error, and a write outside `Realm.update` has no `write` to call
+([Why Sorus](why.md#reads-are-explicit)).
+
+- **MobX fits** an application whose MobX code already works; code where
+  plain property syntax and fewer lines weigh more than a compile error for
+  a missed read; objects mutated in place through deep proxies; and many
+  single-row inserts into a large list: in `apps/rn-bench`, 100 inserts at
+  10,000 rows took MobX 2.7 ms and Sorus 14 ms (2026-11-16, before the 0.2
+  core).
+- **Sorus fits** code an agent writes and a person reviews, where a missed
+  read or a write in the wrong place must fail where it is written; state
+  checked against an Effect Schema on every write (`Model.Schema`); and the
+  cases in [When to pick it](why.md#when-to-pick-it).
 
 ## Rules
 

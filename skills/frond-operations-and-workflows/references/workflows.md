@@ -47,6 +47,12 @@ const signIn = (runtime: Frond.Runtime, name: string) =>
   Frond.runEffect(runtime.workflow(SignIn, name));
 ```
 
+## Handing off from an operation
+
+An operation cannot start a workflow: its body is handed its node, the realm, and its dependencies, never the runtime. When a save must be followed by steps over other nodes, invert it: the workflow calls the operation as its first step, through a handle in `program`, and the screen runs the workflow instead of the operation. The save then lands as a step, so `recover` runs when a later step fails and can put the save right.
+
+A save that also stands alone stays an operation, and the screen calls it directly; only the flow that needs the later steps runs the workflow. Do not chain the two from the screen, the operation and then `runtime.workflow`: a failure between them leaves the save landed with no `recover` to put it right.
+
 ## Rules
 
 - A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.

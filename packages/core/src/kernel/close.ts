@@ -9,7 +9,7 @@
 // Either way the call ends for the cell there, with a `Released` order, so nothing it held back
 // outlives it: a later settle of its body finds no call to end.
 
-import type { InterruptReason } from "../interruption/interruptReason";
+import type { CloseReason } from "../interruption/interruptReason";
 import { answerCallers, answerWaiters, callers } from "./answer";
 import type { Cell, Handler, Mint, Orders, Phase, Releasing, Waiting } from "./cell";
 import { hasValue } from "./value";
@@ -43,7 +43,7 @@ export const closingPhase = (job: number): Extract<Phase, { readonly _tag: "Clos
  * Every waiter and queued caller on `phase` answers that it was interrupted for `reason`. A
  * running call's callers are not among them: the call is releasing, and they hear from its end.
  */
-const answerWaiting = (phase: Phase, reason: InterruptReason, orders: Orders): void => {
+const answerWaiting = (phase: Phase, reason: CloseReason, orders: Orders): void => {
   const answer = { _tag: "Interrupted", reason } as const;
   answerWaiters(orders, "waiters" in phase ? phase.waiters : noWaiters, answer);
   answerCallers(orders, callers("inbox" in phase ? phase.inbox : []), answer);
@@ -54,11 +54,7 @@ const answerWaiting = (phase: Phase, reason: InterruptReason, orders: Orders): v
  * any are left on it, are answered `reason`, unless `latest` already superseded it, which its
  * callers hear.
  */
-const releasingOf = (
-  phase: Phase,
-  reason: InterruptReason,
-  close: number
-): Releasing | undefined => {
+const releasingOf = (phase: Phase, reason: CloseReason, close: number): Releasing | undefined => {
   if (phase._tag !== "Running") {
     return undefined;
   }
@@ -89,7 +85,7 @@ const answerReleasing = (releasing: Releasing | undefined, orders: Orders): void
  * A Failed cell's incarnation, a failed acquire's, has not ended yet: it ends when the cell leaves
  * Failed, so it ends once.
  */
-const endFailed = (phase: Phase, reason: InterruptReason, orders: Orders): void => {
+const endFailed = (phase: Phase, reason: CloseReason, orders: Orders): void => {
   if (phase._tag === "Failed") {
     orders.push({ _tag: "Ended", reason });
   }
@@ -98,7 +94,7 @@ const endFailed = (phase: Phase, reason: InterruptReason, orders: Orders): void 
 /**
  * Ends the incarnation: what waits on it answers `reason`, its scope closes, and its dependents go.
  */
-export const close = (cell: Cell, reason: InterruptReason, orders: Orders, mint: Mint): Cell => {
+export const close = (cell: Cell, reason: CloseReason, orders: Orders, mint: Mint): Cell => {
   const job = mint();
   const { phase } = cell;
   orders.push({ _tag: "Ended", reason });

@@ -9,6 +9,7 @@ import { OpenSocket } from "./cleanup";
 import { memoryNames, Names } from "./session";
 import { Room } from "./start";
 import { Directory } from "./validity";
+import { pull, showAgain } from "./validity.screen";
 
 // #region staleRead
 test("a stale read answers the held list, and the refresh lands the new one", async () => {
@@ -58,11 +59,15 @@ test("a confirm marks the held value current when its call succeeds", async () =
       refresh: Frond.Refresh(function* () {}, { timeout: "5 seconds" }),
       operations: {
         confirm: Frond.Operation(
-          function* (context, succeed: boolean) {
-            yield* context.validity.confirm;
-            if (!succeed) {
-              return yield* Effect.fail("rejected" as const);
-            }
+          function* (_context, succeed: boolean) {
+            return yield* Frond.Journal.stage(() =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.confirm;
+                if (!succeed) {
+                  return yield* Effect.fail("rejected" as const);
+                }
+              })
+            );
           },
           { admission: "queue", timeout: "5 seconds" }
         ),
@@ -81,4 +86,28 @@ test("a confirm marks the held value current when its call succeeds", async () =
   expect(state()).toBe("Stale");
   await Effect.runPromise(counter.operations.confirm(true));
   expect(state()).toBe("Current");
+});
+
+test("a list shown again fetches once more, and a pull answers after its rooms land", async () => {
+  const rooms = ["general"];
+  const open = () => ({ rooms: () => [...rooms], close: () => {} });
+  await using runtime = await Effect.runPromise(
+    Testing.start().pipe(
+      Effect.provideService(OpenSocket, open),
+      Effect.provideService(Names, memoryNames("ada"))
+    )
+  );
+  const directory = runtime.handle(Directory);
+  const { result } = await Effect.runPromise(directory.read);
+  const seen = () => Realm.untracked(runtime.realm, (read) => read(result.$rooms));
+
+  rooms.push("garden");
+  await Effect.runPromise(showAgain(runtime));
+  expect(seen()).toEqual(["general"]);
+  await Effect.runPromise(Testing.settle(runtime));
+  expect(seen()).toEqual(["general", "garden"]);
+
+  rooms.push("attic");
+  await Effect.runPromise(pull(runtime));
+  expect(seen()).toEqual(["general", "garden", "attic"]);
 });

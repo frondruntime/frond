@@ -2126,3 +2126,33 @@ describe("a runtime started with replace", () => {
     expect((died as TypeError).message).toBe("frond: node Catalog is replaced more than once");
   });
 });
+
+describe("await using", () => {
+  test("a runtime started with Frond.Runtime.start stops when its scope ends, and its closes run", async () => {
+    const realm = Realm.make();
+    const closed = Deferred.makeUnsafe<void>();
+    class Desk extends Frond.Node(
+      { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            yield* released(closed);
+            return 1;
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    let kept: Frond.Runtime | undefined;
+    {
+      await using runtime = await Effect.runPromise(
+        Frond.Runtime.start({ realm, closeTimeout: "5 seconds" })
+      );
+      kept = runtime;
+      expect((await Effect.runPromise(runtime.handle(Desk).read)).result).toBe(1);
+    }
+    expect(Deferred.isDoneUnsafe(closed)).toBe(true);
+    const after = await Effect.runPromise(Effect.exit(kept.handle(Desk).read));
+    expect(Exit.isFailure(after)).toBe(true);
+  });
+});

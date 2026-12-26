@@ -1,6 +1,6 @@
 ---
 name: frond-overview
-description: "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, writes through context.update), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react."
+description: "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, operation writes in Frond.Journal stages), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -42,11 +42,11 @@ while writing code.
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
 
-3. **Write a result's boxes with `context.update`.** Its writes land
-   together once the body succeeds, before the caller is answered; a body
-   that fails, times out, or is interrupted lands none of them. The recipe
-   runs when called and again as the writes land, so keep it a function of
-   its `read`.
+3. **An operation writes in `Frond.Journal.stage((stage) => section)`,
+   through `Frond.Journal.update(stage, recipe)`.** The stage lands as its
+   section succeeds and stays; a section that fails or is interrupted
+   lands none of it. One stage per server change. A refresh writes with
+   `context.update`. Keep a recipe a function of its `read`: it runs again.
 
 ### Where each call lives
 
@@ -76,8 +76,9 @@ devtools or the hub; there is no other entry. Pages are under
 | --- | --- | --- |
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
 | `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
-| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
-| `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `usePublish` | `react/react` |
+| `Frond.Journal`, in an operation body | `Frond.Journal.stage`, `Frond.Journal.update`, `Frond.Journal.invalidate`, `Frond.Journal.confirm` | `work/operations`, `work/optimistic`, `work/validity` |
+| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update` (refresh and live), `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
+| `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `failureOf`, `usePublish` | `react/react` |
 | `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
 | `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
 
@@ -87,15 +88,15 @@ devtools or the hub; there is no other entry. Pages are under
 | Declare a node class, its key, and its acquire | `Frond.Node`, `Frond.Key.structure` | `frond-nodes` |
 | Read another node inside a body | `dependencies`, `Frond.Dependency.on` | `frond-nodes` |
 | Load a node again with other params | `params`, `refresh`, `handle.refresh` | `frond-nodes` |
-| Change a node's state | `operations`, `context.update` | `frond-operations-and-workflows` |
+| Change a node's state | `operations`, `Frond.Journal.stage` | `frond-operations-and-workflows` |
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
-| Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
+| Mark a value stale and refresh it | `resultValidity`, `Frond.Journal.invalidate`, `handle.validity` | `frond-operations-and-workflows` |
 | Load server data, then change it from another node | `acquire`, `refresh`, `Effect.ensuring` of a dependency view's `validity.invalidate` | `frond-operations-and-workflows` |
 | Run steps across nodes, and put right the ones that landed | `Frond.Workflow.define`, `recover` | `frond-operations-and-workflows` |
 | Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
 | Provide configuration, a client, or a third-party SDK | `Context.Reference`, a node's acquire with `Effect.acquireRelease`, `Frond.fromPromise` | `frond-nodes` |
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
-| Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
+| Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf`, `failureOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
 | Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
 
@@ -108,12 +109,12 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
-| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Change server data a node loads | an entry of that node's `operations`, its request piped through `Effect.ensuring(Frond.Journal.invalidate)` outside any stage; from another node's operation, such as a form's submit, `Effect.ensuring` of the dependency view's `validity.invalidate` | `Frond.Journal.invalidate` inside the request's stage, which marks nothing when the section fails; a node made only to hold the write; or a workflow |
+| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing in a `Frond.Journal.stage` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
-| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity`, or `Frond.Journal.invalidate` in an operation | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
-| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Show a change before the server confirms it | `{ optimistic: true }` on the operation's `Frond.Journal.stage`, the guess written before the request | a `Realm.update` guess undone by hand |
 | Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
 | Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
 
@@ -132,7 +133,7 @@ Habits from other state libraries, and what Frond does in their place.
 | --- | --- |
 | A fetch in a component effect, its answer kept in component state | A node whose `acquire` loads it, read with `useNode` |
 | An `isLoading` flag and an `error` field beside the data | The node's `Frond.State`, through `useNodeRead`, or `useNode` under Suspense and an error boundary |
-| A cache key invalidated after a mutation | `Effect.ensuring` of the dependency view's `validity.invalidate` in the acting node's operation |
+| A cache key invalidated after a mutation | `Effect.ensuring(Frond.Journal.invalidate)` around the request, outside any stage, in the loading node's operation |
 | A `refetch()` call after a write | The next read, which refreshes a stale node |
 | A second store kept in step with the first | A `Computed` over the first |
 | A client or SDK built at module level | A `Context.Reference`, or a node whose acquire opens and closes it |
@@ -191,7 +192,9 @@ class Nickname extends Frond.Node(
       rename: Frond.Operation(
         function* (context, name: string) {
           const saved = yield* (yield* Accounts).rename(name);
-          context.update((_read, write) => write(context.result.$name, saved));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => write(context.result.$name, saved))
+          );
           return saved;
         },
         { admission: "queue", timeout: "10 seconds" }

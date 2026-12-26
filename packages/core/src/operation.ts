@@ -1,11 +1,9 @@
 // An operation is a node's one change concept: an Effect body that runs in the node's lane, one
 // call at a time, under the admission it declares. A change with no I/O needs no operation: it is a
 // method on the result that writes the result's boxes with Sorus's `update`, at once. A body writes
-// the result's boxes with `ctx.update`, which holds them back until the call lands, so a call that
-// fails, times out, is interrupted, or is superseded leaves no half-written value. A write through
-// a result method stays unstaged and shows at once, for a body that wants its progress seen. An
-// operation declared `optimistic` shows its staged writes while its body runs, as an optimistic
-// change: they still land only as the call succeeds, and are taken back otherwise.
+// the result's boxes through its `Journal`: `Journal.stage(section)` holds the section's writes
+// back and lands them as the section succeeds, while the call still runs, and drops them otherwise;
+// see `journal.ts`. A write through a result method stays unstaged and shows at once.
 //
 // A node declares them as `operations: { name: Frond.Operation(body, { admission, timeout }) }`.
 // Each body's `ctx.result` takes its type from the node's declared `result`, which the node
@@ -16,14 +14,15 @@
 // `Frond.Failure.classify` wrap in the body, never by its options.
 // The required `timeout` bounds the body's run and adds `TimedOut` to its failures, unless it is
 // `"unbounded"`.
-import type { Read, Realm, Write } from "@frondruntime/sorus-effect";
+import type { Realm } from "@frondruntime/sorus-effect";
 import { Effect, type Scope } from "effect";
 import type { Publish } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
+import type { Journal } from "./journal";
 import type { Admission } from "./kernel/admission";
 import type { NodeBase } from "./nodeBase";
 import { bounded, type TimedOutOf, type Timeout, timeoutOf } from "./timeout";
-import type { OperationValidity, ValidityPolicy } from "./validity";
+import type { Validity, ValidityPolicy } from "./validity";
 
 export type { Admission } from "./kernel/admission";
 
@@ -68,24 +67,10 @@ export interface OperationContext<
   /** Publishes a value on a channel of the runtime. */
   readonly publish: Publish;
   /**
-   * Writes boxes of the result into the call's stage: nothing shows until the call lands, and then
-   * all of it shows in one update, with the validity this body marked, before its caller is
-   * answered. A call that fails, times out, is interrupted or superseded, or whose incarnation
-   * ends, lands none of it. The body does not see its writes outside its recipes: a recipe's `read`
-   * sees the stage, a read elsewhere sees the boxes as they are. An operation declared
-   * `optimistic` differs here: its writes show at once to every read at rest, and are taken back if
-   * it does not land.
-   * An optimistic recipe can read a dependency's pending optimistic writes. A hidden recipe
-   * and the replay at commit read confirmed values. Each sees this call's own earlier writes.
-   * Keep the recipe a function of its `read`.
+   * Whether the node's own value is current. The body moves it with `Journal.invalidate` and
+   * `Journal.confirm`.
    */
-  readonly update: (recipe: (read: Read, write: Write) => undefined) => void;
-  /**
-   * The node's own validity: its `invalidate` marks the value this body's incarnation holds stale,
-   * and does nothing once that incarnation has ended; its `confirm` makes the value current as
-   * this call lands.
-   */
-  readonly validity: OperationValidity<V>;
+  readonly validity: Pick<Validity<V>, "state">;
 }
 
 /** What an operation takes beside its body. */
@@ -99,15 +84,14 @@ export interface OperationOptions<T = Timeout> {
    */
   readonly timeout: T;
   /**
-   * `true` shows the body's `update` writes over earlier visible stages in the same realm.
-   * They land as the call succeeds and are taken back if it fails, times out, is interrupted
-   * or superseded, or its incarnation ends.
-   * Every read at rest sees them meanwhile. A call waiting for the lane shows nothing.
-   * A guard in another node's optimistic recipe can throw on a pending value even if this
-   * call later rolls back. Omit `optimistic` or set it to `false` on the reading operation
-   * to check confirmed values and keep its writes hidden until it lands.
+   * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
+   * event or caller sees it, with one error naming the node and the operation, such as
+   * `Room.submit crashed`, which carries no message, cause or stack from the original. That
+   * covers a defect of a finalizer the body added to its scope, and a journal recipe's throw that
+   * owns the call's answer. The defect is still filed, with its node, body and span. Typed
+   * failures are untouched.
    */
-  readonly optimistic?: boolean;
+  readonly defects?: "opaque";
 }
 
 /**
@@ -129,9 +113,9 @@ export interface Operation<
   (
     ctx: OperationContext<A, Views, K, P, V>,
     input: Input
-  ): Effect.Effect<Output, Failure, Scope.Scope>;
+  ): Effect.Effect<Output, Failure, Scope.Scope | Journal>;
   readonly admission: Admission;
-  readonly optimistic: boolean;
+  readonly opaque: boolean;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -146,7 +130,11 @@ export type FailureYielded<Yielded> = [Yielded] extends [never]
  * requirement is a conditional type TypeScript cannot reduce, though `Yielded`'s bound holds it to
  * `R`.
  */
-export const generated = <Yielded extends Effect.Effect<unknown, unknown, R>, A, R = Scope.Scope>(
+export const generated = <
+  Yielded extends Effect.Effect<unknown, unknown, R>,
+  A,
+  R = Scope.Scope | Journal,
+>(
   body: () => Generator<Yielded, A, never>
 ): Effect.Effect<A, FailureYielded<Yielded>, R> =>
   Effect.gen(body) as Effect.Effect<A, FailureYielded<Yielded>, R>;
@@ -202,7 +190,7 @@ type InputOfBody<F, None = void> = F extends (ctx: never, ...input: infer I) => 
 
 /** What a body that is not a generator of Effects needing only a scope reads as where it is used. */
 export interface BodyRefused {
-  readonly "frond: an operation body is a generator that yields Effects needing only Scope": never;
+  readonly "frond: an operation body is a generator that yields Effects needing only Scope and Journal": never;
 }
 
 /** A declared operation read as its input, output and failure: resolved where a consumer uses it. */
@@ -210,7 +198,7 @@ export type Shaped<O> = O extends {
   readonly [bodyKey]?: infer F;
   readonly [timeoutKey]?: infer T extends Timeout;
 }
-  ? [YieldedOf<F>] extends [Effect.Effect<unknown, unknown, Scope.Scope>]
+  ? [YieldedOf<F>] extends [Effect.Effect<unknown, unknown, Scope.Scope | Journal>]
     ? F extends (...input: never) => Generator<unknown, unknown, never>
       ? Operation<
           unknown,
@@ -235,11 +223,13 @@ export type BodyChecked<F, Allowed, Message> = F extends (...input: never) => in
   : Message;
 
 /** Whether a declared operation's body has the shape an operation needs. */
+// The body's answer is read here, where the node class is used, and not where `Frond.Operation` is
+// called: a body may answer members of its own class, which reading it there would make circular.
 export type OperationChecked<O> = O extends { readonly [bodyKey]?: infer F }
   ? BodyChecked<
       F,
-      Effect.Effect<unknown, unknown, Scope.Scope>,
-      "frond: an operation body is a generator that yields Effects needing only Scope"
+      Effect.Effect<unknown, unknown, Scope.Scope | Journal>,
+      "frond: an operation body is a generator that yields Effects needing only Scope and Journal"
     >
   : true;
 
@@ -273,7 +263,7 @@ export const Operation = <
   const generator = body as unknown as (
     ctx: unknown,
     input: unknown
-  ) => Generator<Effect.Effect<unknown, unknown, Scope.Scope>, unknown, never>;
+  ) => Generator<Effect.Effect<unknown, unknown, Scope.Scope | Journal>, unknown, never>;
   // `bounded` adds `TimedOut` unless the timeout is `"unbounded"`.
   const run = (ctx: unknown, input: unknown) =>
     bounded(
@@ -282,6 +272,6 @@ export const Operation = <
     );
   return Object.assign(run, {
     admission: options.admission,
-    optimistic: options.optimistic === true,
+    opaque: options.defects === "opaque",
   }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };

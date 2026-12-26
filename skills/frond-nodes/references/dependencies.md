@@ -199,10 +199,12 @@ class Channel extends Frond.Node(
     operations: {
       post: Frond.Operation(
         function* (context, input: { readonly text: string; readonly replyTo: number | null }) {
-          context.update((read, write) => {
-            const posts = read(context.result.$posts);
-            write(context.result.$posts, [...posts, { id: posts.length + 1, ...input }]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              const posts = read(context.result.$posts);
+              write(context.result.$posts, [...posts, { id: posts.length + 1, ...input }]);
+            })
+          );
           return yield* Effect.void;
         },
         { admission: "queue", timeout: "10 seconds" }

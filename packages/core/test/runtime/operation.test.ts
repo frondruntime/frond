@@ -710,18 +710,22 @@ describe("a call's lifetime", () => {
           operations: {
             save: Frond.Operation(
               function* (ctx, label: string) {
-                bodies.started += 1;
-                yield* Deferred.await(gate).pipe(
-                  Effect.onInterrupt(() =>
-                    Effect.sync(() => {
-                      bodies.interrupted += 1;
-                    })
-                  )
+                return yield* Frond.Journal.stage((stage) =>
+                  Effect.gen(function* () {
+                    bodies.started += 1;
+                    yield* Deferred.await(gate).pipe(
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() => {
+                          bodies.interrupted += 1;
+                        })
+                      )
+                    );
+                    yield* Frond.Journal.update(stage, (read, write) => {
+                      write(ctx.result.count, read(ctx.result.count) + 1);
+                    });
+                    return label;
+                  })
                 );
-                ctx.update((read, write) => {
-                  write(ctx.result.count, read(ctx.result.count) + 1);
-                });
-                return label;
               },
               { timeout: "unbounded", admission: "join" }
             ),
@@ -1220,20 +1224,24 @@ const cartOf = (realm: Realm, gates: Array<Deferred.Deferred<void>> = []) =>
       operations: {
         save: Frond.Operation(
           function* (ctx, input: { readonly count: number; readonly fail?: true }) {
-            ctx.update((_read, write) => {
-              write(ctx.result.count, input.count);
-            });
-            ctx.update((read, write) => {
-              write(ctx.result.label, `saved ${read(ctx.result.count)}`);
-            });
-            const gate = gates.shift();
-            if (gate !== undefined) {
-              yield* Deferred.await(gate);
-            }
-            if (input.fail === true) {
-              return yield* Effect.fail("save failed" as const);
-            }
-            return input.count;
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (_read, write) => {
+                  write(ctx.result.count, input.count);
+                });
+                yield* Frond.Journal.update(stage, (read, write) => {
+                  write(ctx.result.label, `saved ${read(ctx.result.count)}`);
+                });
+                const gate = gates.shift();
+                if (gate !== undefined) {
+                  yield* Deferred.await(gate);
+                }
+                if (input.fail === true) {
+                  return yield* Effect.fail("save failed" as const);
+                }
+                return input.count;
+              })
+            );
           },
           { timeout: "unbounded", admission: "latest" }
         ),
@@ -1277,22 +1285,30 @@ const priceOf = (
       operations: {
         save: Frond.Operation(
           function* (ctx) {
-            bodies.count += 1;
-            ctx.update((_read, write) => {
-              write(ctx.result.$price, 2);
-            });
-            yield* ctx.validity.confirm;
-            yield* Deferred.succeed(started, undefined);
-            yield* Deferred.await(finish);
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                bodies.count += 1;
+                yield* Frond.Journal.update(stage, (_read, write) => {
+                  write(ctx.result.$price, 2);
+                });
+                yield* Frond.Journal.confirm;
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(finish);
+              })
+            );
           },
           { admission, timeout: "unbounded" }
         ),
         add: Frond.Operation(
           function* (ctx) {
-            ctx.update((read, write) => {
-              write(ctx.result.$price, read(ctx.result.$price) + 10);
-            });
-            yield* Effect.void;
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) => {
+                  write(ctx.result.$price, read(ctx.result.$price) + 10);
+                });
+                yield* Effect.void;
+              })
+            );
           },
           { admission: "queue", timeout: "unbounded" }
         ),
@@ -1367,14 +1383,18 @@ describe("an operation body's staged writes", () => {
         operations: {
           save: Frond.Operation(
             function* (ctx) {
-              ctx.update((_read, write) => {
-                write(ctx.result.count, 7);
-              });
-              seen.push(Realm.untracked(realm, (read) => read(ctx.result.count)));
-              ctx.update((read) => {
-                seen.push(read(ctx.result.count));
-              });
-              return yield* Effect.void;
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  yield* Frond.Journal.update(stage, (_read, write) => {
+                    write(ctx.result.count, 7);
+                  });
+                  seen.push(Realm.untracked(realm, (read) => read(ctx.result.count)));
+                  yield* Frond.Journal.update(stage, (read) => {
+                    seen.push(read(ctx.result.count));
+                  });
+                  return yield* Effect.void;
+                })
+              );
             },
             { timeout: "unbounded", admission: "queue" }
           ),
@@ -1469,15 +1489,19 @@ describe("an operation body's staged writes", () => {
         operations: {
           save: Frond.Operation(
             function* (ctx) {
-              // The write comes first, so a replay that throws has already written.
-              ctx.update((read, write) => {
-                write(ctx.result.count, read(ctx.result.count) + 1);
-                if (read(ctx.result.locked)) {
-                  throw new Error("locked");
-                }
-              });
-              yield* Deferred.await(gate);
-              return "saved";
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  // The write comes first, so a replay that throws has already written.
+                  yield* Frond.Journal.update(stage, (read, write) => {
+                    write(ctx.result.count, read(ctx.result.count) + 1);
+                    if (read(ctx.result.locked)) {
+                      throw new Error("locked");
+                    }
+                  });
+                  yield* Deferred.await(gate);
+                  return "saved";
+                })
+              );
             },
             { timeout: "unbounded", admission: "queue" }
           ),
@@ -1541,10 +1565,11 @@ describe("an operation body's staged writes", () => {
     expect(failures).toEqual([]);
   });
 
-  // The caller leaves in the same turn as the body is let finish, so the body's settle may reach
-  // the lane before the caller's leaving does; either way the caller was answered as it left.
+  // The caller leaves in the same turn as the body is let finish, so the body's section ends
+  // before the caller's leaving reaches it; the caller was answered as it left, and the stage whose
+  // section ended lands all the same.
   for (const order of ["after", "before"] as const) {
-    test(`land nothing, nor their validity word, when the only caller leaves just ${order} the body is let finish`, async () => {
+    test(`land with their validity word, though the only caller leaves just ${order} the body is let finish`, async () => {
       const { runtime, failures, price, started, finish, seen } = await stalePrice("queue");
       const leaving = new AbortController();
       const saving = Frond.runEffect(price.operations.save(), { signal: leaving.signal });
@@ -1558,7 +1583,7 @@ describe("an operation body's staged writes", () => {
       }
       expect(await saving).toEqual(aborted);
       await run(turns);
-      expect(seen()).toEqual([1, "Stale", false]);
+      expect(seen()).toEqual([2, "Current", false]);
       await run(runtime.stop);
       expect(failures).toEqual([]);
     });
@@ -1570,7 +1595,7 @@ describe("an operation body's staged writes", () => {
     for (const order of ["after", "before"] as const) {
       const outcome =
         survivor === "neither"
-          ? "land nothing, and the queued call runs on the value as it was"
+          ? "land though neither caller stays, and the queued call runs on what landed"
           : `land for the ${survivor} caller, who stays, and the queued call runs on what landed`;
       test(`${outcome}, when ${survivor === "neither" ? "both callers of a joined body leave" : "the other caller of a joined body leaves"} just ${order} it is let finish`, async () => {
         const { runtime, failures, price, started, finish, bodies, seen } =
@@ -1604,9 +1629,7 @@ describe("an operation body's staged writes", () => {
           survivor === "second" ? { _tag: "Success", value: undefined } : aborted,
           { _tag: "Success", value: undefined },
         ]);
-        expect(seen()).toEqual(
-          survivor === "neither" ? [11, "Stale", false] : [12, "Current", false]
-        );
+        expect(seen()).toEqual([12, "Current", false]);
         await run(runtime.stop);
         expect(failures).toEqual([]);
       });
@@ -1850,12 +1873,16 @@ describe("a queued call whose caller leaves while an invalidation of the node ru
                   { timeout: "unbounded", admission: "queue" }
                 ),
                 save: Frond.Operation(
-                  function* (ctx) {
-                    bodies.push("save");
-                    ctx.update((_read, write) => {
-                      write(saved, "yes");
-                    });
-                    yield* Effect.void;
+                  function* () {
+                    return yield* Frond.Journal.stage((stage) =>
+                      Effect.gen(function* () {
+                        bodies.push("save");
+                        yield* Frond.Journal.update(stage, (_read, write) => {
+                          write(saved, "yes");
+                        });
+                        yield* Effect.void;
+                      })
+                    );
                   },
                   { timeout: "unbounded", admission: "queue" }
                 ),
@@ -1910,8 +1937,8 @@ describe("a queued call whose caller leaves while an invalidation of the node ru
   test("never runs its body behind a refresh", () => deserted("refresh"));
 });
 
-describe("a write a body's own fiber makes after its call settled", () => {
-  test("shows nothing and is held by nothing", async () => {
+describe("a write a body's own fiber makes after its stage's section ended", () => {
+  test("shows nothing, is held by nothing, and is reported", async () => {
     const { realm, runtime, failures } = host();
     const gate = open();
     const written = open();
@@ -1935,19 +1962,25 @@ describe("a write a body's own fiber makes after its call settled", () => {
         operations: {
           save: Frond.Operation(
             function* (ctx) {
-              // Work the body leaves running in its incarnation's scope, which the acquire kept in
-              // the result, and which writes once the call has landed.
-              yield* Effect.forkIn(
+              return yield* Frond.Journal.stage((stage) =>
                 Effect.gen(function* () {
-                  yield* Deferred.await(gate);
-                  const late = { text: "late" };
-                  registry.register(late, "late");
-                  ctx.update((_read, write) => {
-                    write(ctx.result.text, late.text);
-                  });
-                  release(written);
-                }),
-                ctx.result.scope
+                  // Work the body leaves running in its incarnation's scope, which the acquire kept in
+                  // the result, and which writes into the stage once it has landed.
+                  yield* Effect.forkIn(
+                    Effect.gen(function* () {
+                      yield* Deferred.await(gate);
+                      const late = { text: "late" };
+                      registry.register(late, "late");
+                      yield* Effect.ensuring(
+                        Frond.Journal.update(stage, (_read, write) => {
+                          write(ctx.result.text, late.text);
+                        }),
+                        Effect.sync(() => release(written))
+                      );
+                    }),
+                    ctx.result.scope
+                  );
+                })
               );
             },
             { timeout: "unbounded", admission: "queue" }
@@ -1969,7 +2002,11 @@ describe("a write a body's own fiber makes after its call settled", () => {
     expect(peek(realm, text)).toBe("");
     expect(finalized).toBe(1);
     await run(runtime.stop);
-    expect(failures).toEqual([]);
+    expect(failures.map((failure) => String(failure))).toEqual([
+      'Error: frond: Journal.update into a stage of the operation "save" after its section ended; ' +
+        "join a fiber the section forks before Journal.stage's section returns, and put cleanup " +
+        "around the stage, not inside it",
+    ]);
   });
 });
 
@@ -2314,22 +2351,30 @@ describe("a call whose last caller leaves as its body ends", () => {
         operations: {
           save: Frond.Operation(
             function* (ctx) {
-              saves.count += 1;
-              ctx.update((_read, write) => {
-                write(ctx.result.$price, 2);
-              });
-              yield* ctx.validity.confirm;
-              yield* Deferred.succeed(started, undefined);
-              yield* Deferred.await(finish);
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  saves.count += 1;
+                  yield* Frond.Journal.update(stage, (_read, write) => {
+                    write(ctx.result.$price, 2);
+                  });
+                  yield* Frond.Journal.confirm;
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(finish);
+                })
+              );
             },
             { admission: "join", timeout: "unbounded" }
           ),
           add: Frond.Operation(
             function* (ctx) {
-              ctx.update((read, write) => {
-                write(ctx.result.$price, read(ctx.result.$price) + 10);
-              });
-              yield* Effect.void;
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  yield* Frond.Journal.update(stage, (read, write) => {
+                    write(ctx.result.$price, read(ctx.result.$price) + 10);
+                  });
+                  yield* Effect.void;
+                })
+              );
             },
             { admission: "queue", timeout: "unbounded" }
           ),
@@ -2352,7 +2397,7 @@ describe("a call whose last caller leaves as its body ends", () => {
     ]);
 
   for (const first of ["leaves", "ends"] as const) {
-    test(`lands nothing when the caller leaves in the turn its body ends, and the body ${first} first`, async () => {
+    test(`lands when the caller leaves in the turn its body ends, and the body ${first} first`, async () => {
       const started = open();
       const finish = open();
       const { Price } = priceOf(started, finish);
@@ -2363,7 +2408,8 @@ describe("a call whose last caller leaves as its body ends", () => {
       const controller = new AbortController();
       const call = Frond.runEffect(handle.operations.save(), { signal: controller.signal });
       await run(Deferred.await(started));
-      // Both happen in one turn: a leave the body's end overtakes still deserts the call.
+      // Both happen in one turn: the body's section ends before the leave reaches it, so its stage
+      // lands, though the caller was answered as it left.
       if (first === "leaves") {
         controller.abort();
       }
@@ -2373,7 +2419,7 @@ describe("a call whose last caller leaves as its body ends", () => {
       }
       expect(await call).toEqual({ _tag: "Interrupted", reason: "Aborted" });
       await run(Testing.settle(runtime));
-      expect(snapshot(runtime, handle, $price)).toEqual([1, "Stale", false]);
+      expect(snapshot(runtime, handle, $price)).toEqual([2, "Current", false]);
     });
   }
 
@@ -2417,10 +2463,9 @@ describe("a call whose last caller leaves as its body ends", () => {
           remaining === "the second" ? "Success" : "Interrupted",
           "Success",
         ]);
-        // A deserted call lands nothing, so only the queued call's 10 shows, over a stale value.
-        expect(snapshot(runtime, handle, $price)).toEqual(
-          remaining === "neither" ? [11, "Stale", false] : [12, "Current", false]
-        );
+        // The save's section ended in that turn, so it lands whoever stays, and the queued call's
+        // 10 shows over it.
+        expect(snapshot(runtime, handle, $price)).toEqual([12, "Current", false]);
       });
     }
   }

@@ -14,10 +14,16 @@
  * runtime's stop ended or refused: the kernel answers it to a call its disposal ends, and the
  * runtime to a call made after `stop`.
  */
-export type InterruptReason =
-  | "Evicted"
-  | "AcquireInterrupted"
-  | "Superseded"
-  | "Aborted"
-  | "Rejected"
-  | "Stopped";
+export type InterruptReason = CallerReason | "Aborted" | "Rejected";
+
+/** Why an incarnation's close began: an eviction, or the runtime's stop. */
+export type CloseReason = "Evicted" | "Stopped";
+
+/** Why the kernel ended a reader's wait: its incarnation closed, or its acquire was interrupted. */
+export type WaiterReason = CloseReason | "AcquireInterrupted";
+
+/**
+ * Why the kernel ended a call: as for a reader, or the call was superseded. A refused call is
+ * answered with no reason, and the runtime names it `Rejected`.
+ */
+export type CallerReason = WaiterReason | "Superseded";

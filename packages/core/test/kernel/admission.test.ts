@@ -5,7 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { admit } from "../../src/kernel/admission";
 import { type Call, type Cell, emptyCell, type Intent, step } from "../../src/kernel/cell";
+import { landedAt } from "../../src/kernel/validity";
 import { waitersOf } from "../../src/kernel/waiters";
+
+const valued = landedAt(0);
 
 // A call's input text defaults to its id's, so two calls share an input only when a case says so.
 const call = (id: number, name: string, admission: Call["admission"], text = `${id}`): Call => ({
@@ -39,7 +42,7 @@ const run = (cell: Cell, ...intents: ReadonlyArray<Intent>) => {
 
 const ready = (value: unknown): Cell => ({
   ...emptyCell,
-  phase: { _tag: "Ready", value },
+  phase: { _tag: "Ready", value, ...valued },
   incarnation: 1,
 });
 
@@ -54,6 +57,7 @@ describe("the superseded-at-insert witness", () => {
     // The stale call already staged its replace and settles with Success before the interrupt lands.
     const settled = run(inserted.cell, {
       _tag: "Settled",
+      at: 0,
       job: 2,
       exit: { _tag: "Success", value: undefined, exit: "stale" },
     });
@@ -63,13 +67,14 @@ describe("the superseded-at-insert witness", () => {
     ]);
     const done = run(settled.cell, {
       _tag: "Settled",
+      at: 0,
       job: 3,
       exit: { _tag: "Success", value: undefined, exit: "fresh" },
     });
     expect(done.orders).toEqual([
       { _tag: "AnswerCallers", to: [11], answer: { _tag: "Exit", exit: "fresh" } },
     ]);
-    expect(done.cell.phase).toEqual({ _tag: "Ready", value: { estimate: "none" } });
+    expect(done.cell.phase).toEqual({ _tag: "Ready", value: { estimate: "none" }, ...valued });
   });
 
   test("a queued estimate is answered Superseded the moment a newer one is inserted", () => {

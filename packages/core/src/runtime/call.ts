@@ -9,8 +9,8 @@
 // forked and removed where the call ends, which also emits its end event, once.
 import { Realm } from "@frondruntime/sorus-effect";
 import { Cause, Context, Effect, Exit, Fiber, Scope, Tracer } from "effect";
+import { Journal } from "../journal";
 import type { Call } from "../kernel/cell";
-import { lands } from "../kernel/lane";
 import type { ErasedContext } from "../node";
 import type { NodeBase } from "../nodeBase";
 import type { RefreshContext } from "../refresh";
@@ -24,11 +24,14 @@ import {
   type InstanceState,
   refreshValidityOf,
   reportDefect,
+  validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
+import { callJournal, stageAnswer } from "./journal";
+import { opaqueDefects } from "./opaque";
+import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
-import { openStage, stoppedStage, writeStage } from "./stage";
-import { callValidity } from "./validity";
+import { openStage, writeStage } from "./stage";
 
 type BodyContext<A> = ErasedContext & { readonly result: A; readonly self: () => NodeBase<A> };
 
@@ -110,9 +113,7 @@ export const startCall = <A>(
     );
     return;
   }
-  const visible =
-    call.kind === "operation" && shared.operations.get(call.name)?.optimistic === true;
-  const body = bodyOf(shared, job, call, visible);
+  const body = bodyOf(shared, jobs, job, call);
   if (body === undefined) {
     reportDefect(
       shared,
@@ -134,9 +135,9 @@ export const startCall = <A>(
   const record: CallRecord = {
     bodyStarted: false,
     stage: undefined,
-    word: undefined,
+    blocks: new Set(),
+    replayed: undefined,
     call: call.name,
-    marks: shared.staleMarks,
     incarnation: number,
     span: undefined,
     // The fork yields first, so the body reads the record only once it is made.
@@ -152,7 +153,24 @@ export const startCall = <A>(
             record.bodyStarted = true;
             // The call's own scope: what the body adds to it is released as the body ends, before
             // its callers are answered, so a node that lives long holds nothing of a settled call.
-            return callScoped(body(ctx, record));
+            // A stage's recipe that threw owns the answer once the scope has closed, so a stage a
+            // finalizer lands counts, and an opaque body's defects are replaced after both, so
+            // neither a finalizer's defect nor a recipe's throw escapes with its own text. The
+            // body's own defect is replaced inside the scope too, before a span it scoped ends.
+            return opaqueDefects(
+              stageAnswer(
+                record,
+                callScoped(
+                  onLane(
+                    shared.self ?? shared,
+                    `${call.kind} ${call.name} of ${options.name ?? "a node"}`,
+                    opaqueDefects(body.run(ctx, record), body.opaque, body.where)
+                  )
+                )
+              ),
+              body.opaque,
+              body.where
+            );
           })
         ),
         number,
@@ -169,41 +187,14 @@ export const startCall = <A>(
     // A body may end with an exit it shares with other runs, such as a module-level
     // `Effect.fail`, so the exit its callers are answered from is made anew for this occurrence,
     // and its report is filed under it.
-    let exit = occurrenceOf(ran);
-    let settled = toJobExit(exit);
-    const report = () => shared.reports.settled(settled, exit, callAt(record, job));
-    // A failed body's preview can still stop before its settle drops it. File
-    // that call's report after the job, off its stack and before any answer.
-    // A successful body meets the same defect when the stage lands.
-    const preview = visible && Exit.isFailure(ran) ? record.stage : undefined;
-    if (preview === undefined) report();
-    jobs.postSteps(
-      "Settled",
-      (commits) => {
-        const stopped =
-          preview !== undefined && lands(shared.cell, job) ? stoppedStage(preview) : undefined;
-        if (stopped !== undefined && Exit.isFailure(ran)) {
-          exit = replayDefect(stopped.failure, ran.cause);
-          settled = toJobExit(exit);
-        }
-        jobs.settle(job, settled, number, commits);
-      },
-      preview === undefined ? undefined : report
-    );
+    const exit = occurrenceOf(ran);
+    const settled = toJobExit(exit);
+    shared.reports.settled(settled, exit, callAt(record, job));
+    jobs.postSteps("Settled", (commits) => {
+      jobs.settle(job, settled, number, commits);
+    });
   });
 };
-
-// The replay owns the answer. Keep independent defects, such as a finalizer's,
-// beside it, even if the body failed after the preview stopped.
-const replayDefect = (defect: unknown, cause: Cause.Cause<unknown>) =>
-  Exit.failCause(
-    Cause.fromReasons([
-      Cause.makeDieReason(defect),
-      ...cause.reasons.filter(
-        (reason) => Cause.isDieReason(reason) && !Object.is(reason.defect, defect)
-      ),
-    ])
-  );
 
 /**
  * `effect` in a scope of its own, closed as it ends. Its exit is the body's, with what its
@@ -232,42 +223,62 @@ const callScoped = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>): Effect.Effe
 // An operation's validity words are held with the call the same way as its writes.
 const bodyOf = <A>(
   shared: InstanceState<A>,
+  jobs: Jobs,
   job: number,
-  call: Call,
-  visible: boolean
-):
-  | ((ctx: BodyContext<A>, record: CallRecord) => Effect.Effect<unknown, unknown, Scope.Scope>)
-  | undefined => {
+  call: Call
+): Body<A> | undefined => {
   if (call.kind === "refresh") {
     const refresh = shared.options.refresh;
     return refresh === undefined
       ? undefined
-      : (ctx, record) =>
-          refresh.body(
-            new RefreshBodyContext(
-              shared,
-              ctx,
-              call.input,
-              stagedUpdate(shared, heldOf(shared, job, record), call.name, visible)
-            )
-          );
+      : {
+          run: (ctx, record) =>
+            refresh.body(
+              new RefreshBodyContext(
+                shared,
+                ctx,
+                call.input,
+                stagedUpdate(shared, heldOf(shared, job, record), call.name)
+              )
+            ),
+          opaque: refresh.opaque,
+          where: `${shared.options.name ?? "a node"}.refresh`,
+        };
   }
   const operation = shared.operations.get(call.name);
   if (operation === undefined) {
     return undefined;
   }
-  return (ctx, record) => {
-    const held = heldOf(shared, job, record);
-    return operation.body(
-      {
-        ...ctx,
-        update: stagedUpdate(shared, held, call.name, visible),
-        validity: callValidity(shared, held),
-      },
-      call.input
-    );
+  const where = `${shared.options.name ?? "a node"}.${call.name}`;
+  return {
+    run: (ctx, record) =>
+      Effect.provideService(
+        operation.body({ ...ctx, validity: { state: validityStateOf(shared) } }, call.input),
+        Journal,
+        callJournal(
+          shared,
+          jobs,
+          job,
+          record,
+          call.name,
+          operation.opaque === true ? where : undefined
+        )
+      ),
+    opaque: operation.opaque,
+    where,
   };
 };
+
+// A body as `startCall` runs it: the Effect, whether its defects are opaque, and the name an opaque
+// defect gives.
+interface Body<A> {
+  readonly run: (
+    ctx: BodyContext<A>,
+    record: CallRecord
+  ) => Effect.Effect<unknown, unknown, Scope.Scope>;
+  readonly opaque: boolean | undefined;
+  readonly where: string;
+}
 
 // The record of the call on `job` while its writes and validity words still count: until its
 // body's fiber ends, and while the call has not ended, as its close gives up on it at the limit.
@@ -280,21 +291,20 @@ const heldOf =
       ? record
       : undefined;
 
-// The `update` a body is handed: its first write opens the call's stage, named for the call and
-// visible when its operation is optimistic, and every write goes into it while the call is held.
+// The `update` a refresh body is handed: its first write opens the call's hidden stage, named for
+// the call, and every write goes into it while the call is held.
 const stagedUpdate =
   <A>(
     shared: InstanceState<A>,
     held: () => CallRecord | undefined,
-    name: string,
-    visible: boolean
+    name: string
   ): RefreshContext<unknown>["update"] =>
   (recipe) => {
     const holding = held();
     if (holding === undefined) {
       return;
     }
-    holding.stage ??= openStage(shared.realm, name, visible);
+    holding.stage ??= openStage(shared.realm, name, false);
     writeStage(holding.stage, recipe);
   };
 

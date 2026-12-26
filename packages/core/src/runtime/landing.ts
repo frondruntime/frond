@@ -1,11 +1,12 @@
 // A call's landing: what its settle does, in its job, before the job steps it.
 //
-// A body that succeeded while its call was still the lane's lands: its stage, the writes its
-// `ctx.update` held back, lands in the job's one Sorus update, and a refresh's params land with it,
-// and so does an operation body's last validity word, once its stage has landed. Every other end
-// drops the stage and the word, so a body that failed, timed out, was interrupted or superseded,
-// or ran on an incarnation that has ended leaves every box as it was, and its validity mark with
-// them. A refresh that failed records its failure until the incarnation ends.
+// A refresh body that succeeded while its call was still the lane's lands: its stage, the writes its
+// `ctx.update` held back, lands in the job's one Sorus update, and its params land with it. Every
+// other end drops the stage, so a refresh that failed, timed out, was interrupted or superseded, or
+// ran on an incarnation that has ended leaves every box as it was. A refresh that failed records
+// its failure until the incarnation ends. An operation body holds no stage here: its journal lands
+// each stage as its section ends (`journal.ts`), and this settle only drops the stages a body that
+// was given up on left open.
 import { Exit } from "effect";
 import type { WorkEnd } from "../event";
 import type { Intent } from "../kernel/cell";
@@ -21,9 +22,9 @@ import {
 } from "./instanceState";
 import { paramsOf } from "./refreshRouting";
 import { dropStage, landStage } from "./stage";
-import { becomeCurrent, failRefresh, landWord, liftHold } from "./validity";
 
-// Ends the call on `job` that `record` holds, once what it staged has landed or dropped: its
+// Ends the call on `job` that `record` holds, once what it staged has landed or dropped: a journal
+// stage still open, carried by a fiber that outlives the call, drops with the call's answer, its
 // record goes, and its end event is emitted. Every call ends here, once, whatever ended it.
 const endCall = <A>(
   shared: InstanceState<A>,
@@ -31,14 +32,18 @@ const endCall = <A>(
   record: CallRecord,
   end: WorkEnd
 ): void => {
+  for (const stage of record.blocks) {
+    dropStage(stage);
+  }
+  record.blocks.clear();
   shared.calls?.delete(job);
   shared.trace.callEnded(record.incarnation, job, record.call, end);
 };
 
 /**
  * The releasing call on `job` ended for the cell, at its own settle or at the close limit. One
- * whose settle has not run yet ends here: its stage and its validity word are dropped now, in this
- * job, so an optimistic write is taken back with the call's answer, never later, after a `stop`
+ * whose settle has not run yet ends here: its stage and the journal stages it left open are dropped
+ * now, in this job, so an optimistic write is taken back with the call's answer, never later, after a `stop`
  * that has answered. Its end is the one its body ended with, or `Interrupted` for a body that still
  * runs, which its close gave up on.
  */
@@ -59,7 +64,8 @@ type Settled = Extract<Intent, { readonly _tag: "Settled" }>;
 
 /**
  * Lands or drops what a settled call holds, and answers the intent the job steps, `intent` or a
- * defect in its place when the call's stage throws as it lands.
+ * defect in its place when the call's stage throws as it lands. A settle that lands a value, an
+ * acquire's or a refresh's, stamps the landing.
  */
 export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   if (intent._tag !== "Settled") {
@@ -67,17 +73,34 @@ export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   }
   const record = shared.calls?.get(intent.job);
   if (record === undefined) {
+    const { phase } = shared.cell;
+    if (phase._tag === "Acquiring" && phase.job === intent.job && intent.exit._tag === "Success") {
+      return { ...intent, at: stampLanding(shared) };
+    }
     return intent;
   }
-  const landed = landStaged(shared, intent, record);
-  // The call ends here, once what it held landed or dropped.
-  endCall(shared, intent.job, record, workEndOf(landed.exit));
-  return landed;
+  return landStaged(shared, intent, record);
+};
+
+/** Ends the call `landed` settled, once the step has applied what it held. */
+export const endSettled = <A>(shared: InstanceState<A>, landed: Intent): void => {
+  if (landed._tag !== "Settled") {
+    return;
+  }
+  const record = shared.calls?.get(landed.job);
+  if (record !== undefined) {
+    endCall(shared, landed.job, record, workEndOf(landed.exit));
+  }
+};
+
+/** A refresh failed with `fault`, which its refresh state shows until the incarnation ends. */
+const failRefresh = <A>(shared: InstanceState<A>, fault: Fault): void => {
+  shared.lastRefresh = fault;
 };
 
 const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRecord): Settled => {
   const { phase } = shared.cell;
-  const current = lands(shared.cell, intent.job) && phase._tag === "Running";
+  const current = lands(shared.cell, intent.job, intent.left) && phase._tag === "Running";
   const refreshes = current && phase.call.kind === "refresh";
   if (!current || intent.exit._tag !== "Success") {
     if (record.stage !== undefined) {
@@ -117,21 +140,11 @@ const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRe
     }
   }
   if (refreshes) {
-    // A refresh whose body was ordered before the value was marked stale fetched before the mark,
-    // so the value it lands stays stale from the mark.
-    const marked = record.marks !== shared.staleMarks && shared.validity._tag !== "Current";
+    // Whether the value it lands is current is the cell's: it stays stale when a mark came after
+    // the refresh began.
     shared.params = paramsOf(phase.call);
     shared.lastRefresh = settled;
-    const now = stampLanding(shared);
-    if (marked) {
-      liftHold(shared);
-    } else {
-      becomeCurrent(shared, "refresh", now);
-    }
-  }
-  // An operation body's last validity word lands with its call, once its stage has landed.
-  if (record.word !== undefined) {
-    landWord(shared, record.word);
+    return { ...intent, at: stampLanding(shared) };
   }
   return intent;
 };

@@ -36,10 +36,12 @@ export class Room extends Frond.Node(
     operations: {
       join: Frond.Operation(
         function* (context) {
-          context.update((read, write) => {
-            write(context.result.$joined, true);
-            write(context.result.$viewers, read(context.result.$viewers) + 1);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$joined, true);
+              write(context.result.$viewers, read(context.result.$viewers) + 1);
+            })
+          );
         },
         // A second click while the first join runs shares its answer.
         { admission: "join", timeout: "5 seconds" }
@@ -72,9 +74,11 @@ export class Chat extends Frond.Node(
     operations: {
       send: Frond.Operation(
         function* (context, text: string) {
-          context.update((read, write) => {
-            write(context.result.$messages, [...read(context.result.$messages), text]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$messages, [...read(context.result.$messages), text]);
+            })
+          );
           return text;
         },
         { admission: "queue", timeout: "5 seconds" }
@@ -115,8 +119,8 @@ export function runChat(realm: Frond.RuntimeOptions["realm"]) {
 - The Sorus packages are pinned to the exact version core lists, so one copy of Sorus serves Frond and the app.
 - Start one runtime per host with the host's Sorus realm. Every box a node makes belongs to that
   realm, so a box read elsewhere throws.
-- Make a result's boxes with `context.realm`, and write them in an operation with
-  `context.update`. [Operations](https://frondruntime.dev/docs/work/operations) says when the writes land.
+- Make a result's boxes with `context.realm`, and write them in an operation through a journal stage,
+  `Frond.Journal.stage` and `Frond.Journal.update`. [Operations](https://frondruntime.dev/docs/work/operations) says when the writes land.
 
 ## Answers
 

@@ -1,6 +1,6 @@
 ---
 name: frond-operations-and-workflows
-description: "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, context.update, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes."
+description: "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, Frond.Journal stages, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -40,11 +40,11 @@ while writing code.
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
 
-3. **Write a result's boxes with `context.update`.** Its writes land
-   together once the body succeeds, before the caller is answered; a body
-   that fails, times out, or is interrupted lands none of them. The recipe
-   runs when called and again as the writes land, so keep it a function of
-   its `read`.
+3. **An operation writes in `Frond.Journal.stage((stage) => section)`,
+   through `Frond.Journal.update(stage, recipe)`.** The stage lands as its
+   section succeeds and stays; a section that fails or is interrupted
+   lands none of it. One stage per server change. A refresh writes with
+   `context.update`. Keep a recipe a function of its `read`: it runs again.
 
 ## Rules
 
@@ -57,15 +57,11 @@ while writing code.
      call whose body then fails has already superseded the others.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
-   - A call ends and writes nothing once its last caller leaves, such as
-     by an aborted `signal`: a save that must finish takes no signal tied
-     to a closing screen.
-   - `optimistic: true` shows the body's `context.update` writes while it
-     runs and takes them back, with no event, if the call does not land.
-     Write the guess before the first request; a queued call shows nothing
-     until its body runs. Leave it off an operation whose recipe guards on
-     another node's value.
-   - A write through `Realm.update` outside `context.update` shows at once
+   - A call's body is interrupted once its last caller leaves, such as by
+     an aborted `signal`: an open stage drops with all inside it; ended outer
+     stages stay. A save that must finish takes no closing screen's signal.
+   - `{ optimistic: true }` on a stage shows its writes while it runs.
+   - A write through `Realm.update` outside a journal stage shows at once
      and stays after a failed call. Use it for progress a reader should
      see, and for UI state such as a draft, from a method of the node
      class. A body reaches the instance as `context.self<Room>()`.
@@ -91,8 +87,8 @@ while writing code.
      runs. An earlier publish is lost.
 
 9. **A node whose validity policy is `manual` or `timeBound` declares a
-   `refresh`.** Nothing else makes a stale value current, and a
-   declaration without one does not compile.
+   `refresh`.** Nothing else loads a stale value again (`confirm` only marks
+   it current), and a declaration without one does not compile.
    - A read of a stale value answers the held result at once and starts
      one refresh, which later reads share.
    - A successful refresh does not mean `Current`: a joined refresh that
@@ -130,12 +126,12 @@ own, and lands its writes one by one with nothing to take them back.
 | The work | Write it as | Never as |
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
-| Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
-| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Change server data a node loads | an entry of that node's `operations`, its request piped through `Effect.ensuring(Frond.Journal.invalidate)` outside any stage; from another node's operation, such as a form's submit, `Effect.ensuring` of the dependency view's `validity.invalidate` | `Frond.Journal.invalidate` inside the request's stage, which marks nothing when the section fails; a node made only to hold the write; or a workflow |
+| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing in a `Frond.Journal.stage` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
-| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
+| Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity`, or `Frond.Journal.invalidate` in an operation | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
-| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Show a change before the server confirms it | `{ optimistic: true }` on the operation's `Frond.Journal.stage`, the guess written before the request | a `Realm.update` guess undone by hand |
 | Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
 | Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
 
@@ -196,7 +192,9 @@ class Nickname extends Frond.Node(
       rename: Frond.Operation(
         function* (context, name: string) {
           const saved = yield* (yield* Accounts).rename(name);
-          context.update((_read, write) => write(context.result.$name, saved));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => write(context.result.$name, saved))
+          );
           return saved;
         },
         { admission: "queue", timeout: "10 seconds" }
@@ -213,10 +211,9 @@ class Nickname extends Frond.Node(
 
 ### Optimistic operations
 
-`Likes` holds a message's like count. Its `like` operation is declared `optimistic: true`: the
-count goes up as the body writes its guess, and the server's count replaces it when the call
-lands. The operation opens a visible Sorus stage
-([Stages](https://sorus.frondruntime.dev/docs/state/stages)) in place of the hidden one.
+`Likes` holds a message's like count. Its `like` operation opens a visible Sorus stage
+([Stages](https://sorus.frondruntime.dev/docs/state/stages)) with `{ optimistic: true }`: every
+reader sees the guess at once, and the server's count replaces it as the stage lands.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -255,15 +252,21 @@ class Likes extends Frond.Node(
     operations: {
       like: Frond.Operation(
         function* (context) {
-          // The guess, written before the request: every reader sees it at once.
-          context.update((read, write) =>
-            write(context.result.$count, read(context.result.$count) + 1)
+          return yield* Frond.Journal.stage(
+            (stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) =>
+                  write(context.result.$count, read(context.result.$count) + 1)
+                );
+                const count = yield* (yield* SendLike)(context.key.messageId);
+                yield* Frond.Journal.update(stage, (_read, write) =>
+                  write(context.result.$count, count)
+                );
+              }),
+            { optimistic: true }
           );
-          const count = yield* (yield* SendLike)(context.key.messageId);
-          // The server's count replaces the guess as the call lands.
-          context.update((_read, write) => write(context.result.$count, count));
         },
-        { admission: "queue", timeout: "5 seconds", optimistic: true }
+        { admission: "queue", timeout: "5 seconds" }
       ),
     },
   }
@@ -407,7 +410,7 @@ Open a file under `references/` when its condition holds.
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
 | [server-data.md](references/server-data.md) | Read when a node loads data from a server, or when a screen changes data the server holds and other nodes show. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |
-| [recipes.md](references/recipes.md) | Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead. |
+| [recipes.md](references/recipes.md) | Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, holding a state machine in a node, or checking a habit against what Frond does instead. |
 
 ## Another skill applies
 

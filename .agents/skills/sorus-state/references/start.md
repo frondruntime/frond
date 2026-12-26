@@ -10,18 +10,27 @@ Sections: Install, Example, Rules, Answers, See also.
 Each package has the same name under every package manager.
 
 ```bash
-bun add @frondruntime/sorus
+bun add @frondruntime/sorus@next
 # or npm install, pnpm add, yarn add
 ```
+
+Every package installs with `@next`, the 1.0 beta's dist-tag. `latest`
+names an older line, which the beta packages' peer range, `^1.0.0-beta.1`,
+does not accept.
 
 `@frondruntime/sorus-react` adds React hooks, with React 19 or later as a peer
 dependency. `@frondruntime/sorus-effect` adds Effect Schema, with `effect` 4.1
 or a later 4.x as a peer dependency; `sorus` and `sorus-react` never import
 it, so an application without Effect never installs it.
+`@frondruntime/sorus-form` adds forms and `@frondruntime/sorus-machine` adds
+closed state machines; both are built on Effect
+([Forms](https://sorus.frondruntime.dev/docs/forms/forms.md), [Machines](https://sorus.frondruntime.dev/docs/machines/machines.md)).
 
 ```bash
-bun add @frondruntime/sorus @frondruntime/sorus-react
-bun add @frondruntime/sorus @frondruntime/sorus-effect effect
+bun add @frondruntime/sorus@next @frondruntime/sorus-react@next
+bun add @frondruntime/sorus@next @frondruntime/sorus-effect@next effect
+bun add @frondruntime/sorus@next @frondruntime/sorus-form@next effect
+bun add @frondruntime/sorus@next @frondruntime/sorus-machine@next effect
 ```
 
 The rules for an agent install as skills, one per task:

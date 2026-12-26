@@ -29,15 +29,25 @@ class Basket extends Frond.Node(
     operations: {
       add: Frond.Operation(
         function* (ctx, item: string) {
-          ctx.update((read, write) => write(ctx.result.items, [...read(ctx.result.items), item]));
-          return yield* Effect.succeed(item.length);
+          return yield* Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (read, write) =>
+                write(ctx.result.items, [...read(ctx.result.items), item])
+              );
+              return yield* Effect.succeed(item.length);
+            })
+          );
         },
         { timeout: "unbounded", admission: "queue" }
       ),
       clear: Frond.Operation(
         function* (ctx) {
-          ctx.update((_read, write) => write(ctx.result.items, []));
-          yield* Effect.void;
+          return yield* Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (_read, write) => write(ctx.result.items, []));
+              yield* Effect.void;
+            })
+          );
         },
         { timeout: "unbounded", admission: "queue" }
       ),

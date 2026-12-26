@@ -1,3 +1,4 @@
+export { failureOf } from "./failureOf";
 export type { PreloadProps } from "./Preload";
 export { Preload } from "./Preload";
 export type { FrondProviderProps } from "./provider";
