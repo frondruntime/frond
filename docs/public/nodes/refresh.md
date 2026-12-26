@@ -81,6 +81,8 @@ A schema whose decoding needs services takes a third argument to `Model.decode`,
 
 Do not call `Model.decode` or `Model.restore` inside the recipe: a decode makes instances, and a recipe runs again when the refresh lands. A refresh whose recipe calls `Model.restore` ends in `Defect`. For `Floor` and an answer that fits it, the defect's code is `sorus/made-in-recipe`, because the decode makes a collection, and a box for each room. An answer that does not fit the schema also ends the refresh in `Defect`, but the schema failure has no code.
 
+An operation that answers with the server's copy, such as a save, restores it in one line after the request, outside any stage: `Model.restore(context.realm, Floor)(context.result, answer)` decodes `answer` and restores it into the held floor in an update of its own. It lands at once and stays when the body fails after it, which fits the server's own answer. A refresh does not use it: its writes go through `context.update`, so a refresh that fails, is interrupted, or is superseded drops them with its params.
+
 `write.restore` requires the held model's own plain fields, those without `$` such as `Floor`'s `id`, to equal the decoded instance's. A difference throws `sorus/restore-plain-field`, and the refresh ends in `Defect`. A collection row is not held to this: when a row under a held key has other plain fields, the decoded row replaces it. The held model's own `Model.context` fields are not compared, and it keeps its services; a context field inside a plain value is compared by default.
 
 ## Rules
