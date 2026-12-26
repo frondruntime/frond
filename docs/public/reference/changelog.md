@@ -22,6 +22,8 @@ pages it links show the current API, with no migration guide.
   that. [Server data](../work/server-data.md)
 - `Frond.Operation` takes `defects: "opaque"` too, as the other bodies do.
   [Observability](../tools/observability.md)
+- **Breaking.** `Frond.Acquire` answers an `opaque` field, so a structural `NodeBehavior.acquire`
+  written without `Frond.Acquire` no longer compiles: build it with `Frond.Acquire(body, options)`.
 - **Breaking.** `OperationContext` has no `update`. Wrap each write, and the server call whose
   result it records, in `yield* Frond.Journal.stage((stage) => Frond.Journal.update(stage, recipe))`;
   a body whose writes span several awaits returns `yield* Frond.Journal.stage((stage) =>
