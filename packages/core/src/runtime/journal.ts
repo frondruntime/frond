@@ -8,7 +8,7 @@
 // registered. Every stage is landed or dropped as its section ends, and a recipe's throw is kept on
 // the call's record, where `stageAnswer` reads it. A word said outside any stage applies at once,
 // in a job of its own.
-import { SorusUsageError, Stage } from "@frondruntime/sorus-effect";
+import { Stage } from "@frondruntime/sorus-effect";
 import { Cause, Effect, Exit } from "effect";
 import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "../journal";
 import type { Word } from "../kernel/cell";
@@ -83,23 +83,27 @@ export const callJournal = <A>(
   // The call still runs on the incarnation it started on: the lane's running call, and the record
   // the instance keeps for it, which a close that gave up on it has removed.
   const running = () => live(shared.cell, job) && shared.calls?.get(job) === record;
+  // Whether a recipe threw during the landing or applying under way, told apart from Sorus
+  // refusing it and from a watcher's throw, which are the section's alone.
+  let recipeThrew = false;
 
   // The one way a root stage ends: it lands when `land` says so, the call still runs and no
   // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves
   // the record's blocks only then, so the close that gives up on the call drops whatever is still
   // open. A recipe's throw, as the stage lands or as it replayed while shown, is kept on the
-  // record, where it owns the call's answer however the body ended. Sorus refusing the landing
-  // itself, such as over a child stage still open, is handed back to the section alone, so a
-  // finalizer's landing does not take the answer from the body's failure.
+  // record, where it owns the call's answer however the body ended. Any other throw as it lands,
+  // such as Sorus refusing it over a child stage still open or a watcher's, is handed back to the
+  // section alone, so a finalizer's landing does not take the answer from the body's failure.
   const endRoot = (held: Held, land: boolean): { readonly failure: unknown } | undefined => {
     let thrown = stoppedStage(held.stage);
     let replayed = thrown !== undefined;
     if (land && thrown === undefined) {
+      recipeThrew = false;
       try {
         landStage(held.stage);
       } catch (failure) {
         thrown = { failure };
-        replayed = !(failure instanceof SorusUsageError);
+        replayed = recipeThrew;
       }
     }
     dropStage(held.stage);
@@ -170,13 +174,14 @@ export const callJournal = <A>(
         : answer(endRoot(held, false));
     }
     if (Exit.isSuccess(ended) && isOpen(held.stage)) {
+      recipeThrew = false;
       try {
         Stage.apply(held.stage);
         held.parent.word = held.word ?? held.parent.word;
         return ended;
       } catch (failure) {
         dropStage(held.stage);
-        if (!(failure instanceof SorusUsageError)) record.replayed = { failure };
+        if (recipeThrew) record.replayed = { failure };
         return answer({ failure });
       }
     }
@@ -198,9 +203,10 @@ export const callJournal = <A>(
       return Effect.die(defect);
     });
 
-  // The recipe, its throw on a replay replaced by the opaque body's defect. Its first run is the
-  // write itself, inside the body, which may catch the throw and seals it at its own boundary.
-  const seal = (recipe: Recipe): Recipe => {
+  // The recipe, marking a throw on a replay as the recipe's, not Sorus's or a watcher's, and, in an
+  // opaque body, replacing it with the body's defect. Its first run is the write itself, inside the
+  // body, which may catch the throw and seals it at its own boundary.
+  const kept = (recipe: Recipe): Recipe => {
     let replay = false;
     return (read, write) => {
       if (!replay) {
@@ -210,8 +216,10 @@ export const callJournal = <A>(
       }
       try {
         recipe(read, write);
-      } catch {
-        throw new OpaqueDefect(sealed ?? name);
+      } catch (failure) {
+        recipeThrew = true;
+        if (sealed !== undefined) throw new OpaqueDefect(sealed);
+        throw failure;
       }
     };
   };
@@ -253,8 +261,7 @@ export const callJournal = <A>(
         const held = heldOf(open);
         if (held.ended) return late("Journal.update");
         // A stage dropped because the call was given up takes no more writes, quietly.
-        if (isOpen(held.stage))
-          writeStage(held.stage, sealed === undefined ? recipe : seal(recipe));
+        if (isOpen(held.stage)) writeStage(held.stage, kept(recipe));
         return Effect.void;
       }),
     say: (said, open) =>

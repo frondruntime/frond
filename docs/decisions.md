@@ -316,8 +316,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   the call, since Sorus rethrows it to the code landing the stage.
 - A stage opens at the root of the call or under a stage still open. One under a stage that has ended, landed or dropped, such as from a finalizer its section registered, is refused, and so is a write or a validity word into such a stage: a reported defect whose message says to put cleanup around the stage, not inside it. A finalizer around the whole body has no stage around it, so its stage is a root. Why: the walk up to the nearest open stage landed a write whose own parent had dropped. An inner stage's word reaches its parent as the inner stage ends, not as it is said. A stage that cannot
   land or apply, such as one with a forked inner stage still open, is dropped and its section ends
-  in that defect, so no stage outlives its section. Sorus refusing a landing that way is the
-  section's defect only, and leaves the call's answer to the body. A fiber the section starts
+  in that defect, so no stage outlives its section. Any throw as a stage lands or applies that
+  no recipe threw, Sorus refusing it that way or a watcher's, is the section's defect only, and
+  leaves the call's answer to the body; a recipe's throw, even a Sorus error from inside it, owns
+  the answer. Why: telling them apart by the error's class handed a recipe's Sorus error to the
+  section and a watcher's throw to the answer. A fiber the section starts
   itself with `Effect.fork` is not supported inside a stage; `Effect.timeout`, `Effect.race` and a
   concurrent `Effect.all` join their fibers before the section returns, so they are.
 - A consumer calls `handle.operations.name(input)`, an `Effect<Output, ReadError<E>>` whose `E` is
