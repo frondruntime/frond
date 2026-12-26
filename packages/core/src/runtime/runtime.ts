@@ -204,7 +204,11 @@ type AnyHandle = HandleFields<unknown, unknown, unknown, unknown, unknown> & {
  */
 export const nodeAtKey: unique symbol = Symbol("frond/node-at");
 
-export interface Runtime {
+/**
+ * A runtime is `AsyncDisposable`: `await using runtime = await Effect.runPromise(Frond.Runtime.start(...))`
+ * runs `stop` when the scope ends. The realm stays the host's to dispose.
+ */
+export interface Runtime extends AsyncDisposable {
   /**
    * The runtime's id, `runtime_<n>_<6 hex>`: `n` counts the runtimes this process started, from
    * 1, and the hex is random. It tells runtimes apart on every span their work opens.
@@ -1084,6 +1088,7 @@ export const makeRuntime = ({
               })
             ),
       [nodeAtKey]: (name) => classByName.get(name),
+      [Symbol.asyncDispose]: () => Effect.runPromise(stop),
     };
     return runtime;
   });
