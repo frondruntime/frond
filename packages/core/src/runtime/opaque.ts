@@ -17,7 +17,7 @@ export class OpaqueDefect extends Error {
 
 /**
  * `effect`, whose every defect is replaced by an `OpaqueDefect` naming `where` when `opaque`.
- * Typed failures, interrupts and a defect already sealed pass as they are, and so does a call's answer the body dies with,
+ * Typed failures and interrupts pass as they are, and so does a call's answer the body dies with,
  * as `Effect.orDie` makes: that occurrence is another body's, already filed under its own report.
  * The replacement runs even when the body ends by interruption, as a finalizer that dies while the
  * runtime stops it does, since an interruptible handler would be skipped.
@@ -33,9 +33,7 @@ export const opaqueDefects = <A, E, R>(
           Effect.failCause(
             Cause.fromReasons(
               cause.reasons.map((reason) =>
-                Cause.isDieReason(reason) &&
-                !isFiled(reason.defect) &&
-                !(reason.defect instanceof OpaqueDefect)
+                Cause.isDieReason(reason) && !isFiled(reason.defect)
                   ? Cause.makeDieReason(new OpaqueDefect(where))
                   : reason
               )

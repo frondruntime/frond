@@ -88,7 +88,7 @@ export const callJournal = <A>(
   // being that same value.
   let recipeThrow: { readonly failure: unknown } | undefined;
   const threwByRecipe = (failure: unknown) =>
-    recipeThrow !== undefined && recipeThrow.failure === failure;
+    recipeThrow !== undefined && Object.is(recipeThrow.failure, failure);
 
   // The one way a root stage ends: it lands when `land` says so, the call still runs and no
   // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves

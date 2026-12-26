@@ -222,3 +222,136 @@ test("a recipe's primitive throw on landing owns the answer", async () => {
   expect(answer).toEqual({ _tag: "Defect", defect: "taken" });
   expect(value).toBe(5);
 });
+
+test("a nonfinite reading thrown on landing owns the answer after recovery", async () => {
+  const runtime = await Effect.runPromise(Testing.start());
+  class Meter extends Frond.Node(
+    { name: "Meter", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 1));
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        increment: Frond.Operation(
+          function* (ctx) {
+            yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) => {
+                  const reading = read(ctx.result);
+                  if (!Number.isFinite(reading)) throw reading;
+                  write(ctx.result, reading + 1);
+                });
+                Realm.update(ctx.realm, (_, write) => write(ctx.result, Number.NaN));
+              })
+            ).pipe(
+              Effect.catchCauseIf(
+                (cause) => Number.isNaN(Cause.squash(cause)),
+                () => Effect.fail("invalid reading")
+              )
+            );
+          },
+          { admission: "queue", timeout: "unbounded" }
+        ),
+      },
+    }
+  ) {}
+  const meter = runtime.handle(Meter);
+  const box = (await Effect.runPromise(meter.read)).result;
+  const answer = await Frond.runEffect(meter.operations.increment());
+  await Effect.runPromise(runtime.stop);
+  expect(Source.peek(box)).toBeNaN();
+  expect(answer).toEqual({ _tag: "Defect", defect: Number.NaN });
+});
+
+test("an opaque body adding context to a caught landing error keeps that context private", async () => {
+  const runtime = await Effect.runPromise(Testing.start());
+  class Vault extends Frond.Node(
+    { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 1));
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        reserve: Frond.Operation(
+          function* (ctx, account: string) {
+            yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) => {
+                  if (read(ctx.result) === 0) throw new Error("empty");
+                  write(ctx.result, read(ctx.result) - 1);
+                });
+                Realm.update(ctx.realm, (_, write) => write(ctx.result, 0));
+              })
+            ).pipe(
+              Effect.catchCause((cause) => {
+                const error = Cause.squash(cause);
+                if (error instanceof Error) error.message += ` for ${account}`;
+                return Effect.failCause(cause);
+              })
+            );
+          },
+          { admission: "queue", timeout: "unbounded", defects: "opaque" }
+        ),
+      },
+    }
+  ) {}
+  const answer = await Frond.runEffect(runtime.handle(Vault).operations.reserve("private account"));
+  const stopped = await Effect.runPromiseExit(runtime.stop);
+  // The landing throw is also reported, sealed the same way.
+  expect(stopped._tag === "Failure" && Cause.pretty(stopped.cause)).not.toContain("private");
+  expect(answer._tag === "Defect" && String(answer.defect)).toBe(
+    "OpaqueDefect: Vault.reserve crashed"
+  );
+});
+
+test("an opaque body can catch its first-run guard and land a fallback", async () => {
+  const runtime = await Effect.runPromise(Testing.start());
+  class Vault extends Frond.Node(
+    { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 0));
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        reserve: Frond.Operation(
+          function* (ctx) {
+            const empty = new Error("empty");
+            yield* Frond.Journal.stage(
+              (outer) =>
+                Frond.Journal.stage((inner) =>
+                  Frond.Journal.update(inner, (read, write) => {
+                    if (read(ctx.result) === 0) throw empty;
+                    write(ctx.result, read(ctx.result) - 1);
+                  })
+                ).pipe(
+                  Effect.catchCauseIf(
+                    (cause) => Cause.squash(cause) === empty,
+                    () => Frond.Journal.update(outer, (_, write) => write(ctx.result, 5))
+                  ),
+                  Effect.race(Effect.never),
+                  Effect.timeout("1 minute")
+                ),
+              { optimistic: true }
+            );
+          },
+          { admission: "queue", timeout: "unbounded", defects: "opaque" }
+        ),
+      },
+    }
+  ) {}
+  const vault = runtime.handle(Vault);
+  const box = (await Effect.runPromise(vault.read)).result;
+  const answer = await Frond.runEffect(vault.operations.reserve());
+  await Effect.runPromise(runtime.stop);
+  expect(answer._tag).toBe("Success");
+  expect(Source.peek(box)).toBe(5);
+});
