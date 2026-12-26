@@ -248,15 +248,23 @@ const bodyOf = <A>(
   if (operation === undefined) {
     return undefined;
   }
+  const where = `${shared.options.name ?? "a node"}.${call.name}`;
   return {
     run: (ctx, record) =>
       Effect.provideService(
         operation.body({ ...ctx, validity: { state: validityStateOf(shared) } }, call.input),
         Journal,
-        callJournal(shared, jobs, job, record, call.name)
+        callJournal(
+          shared,
+          jobs,
+          job,
+          record,
+          call.name,
+          operation.opaque === true ? where : undefined
+        )
       ),
     opaque: operation.opaque,
-    where: `${shared.options.name ?? "a node"}.${call.name}`,
+    where,
   };
 };
 

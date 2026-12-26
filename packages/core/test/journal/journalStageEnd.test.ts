@@ -1,6 +1,6 @@
 // How a journal stage ends, in the shapes a second review found: a recipe's throw as a stage lands
 // or replays owns the call's answer, sealed when the operation's defects are opaque, however the
-// body ended; a stage opened from a finalizer stays inside the stage still open around it; a stage
+// body ended; a stage opened from a finalizer its section registered is refused; a stage
 // whose landing is refused drops, so nothing it shows outlives the call.
 import { describe, expect, test } from "bun:test";
 import { Box, Realm, Source } from "@frondruntime/sorus-effect";
@@ -178,18 +178,42 @@ describe('an operation declared with defects: "opaque"', () => {
 });
 
 describe("a stage opened from a finalizer", () => {
-  test("stays inside the outer stage still open, which drops it as it fails", async () => {
+  test("is refused under a stage whose section registered it, and lands nothing", async () => {
+    const { runtime, reports } = await watched();
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(() =>
+        Effect.scoped(
+          Frond.Journal.stage(() =>
+            Effect.addFinalizer(() =>
+              Frond.Journal.stage((stage) =>
+                Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
+              )
+            )
+          )
+        )
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    await run(runtime.stop);
+    expect([answer._tag, Source.peek(box)]).toEqual(["Defect", 0]);
+    expect(reports.join("\n")).toContain("put cleanup around the stage, not inside it");
+  });
+
+  test("around the stage goes into the stage still open, which drops it as it fails", async () => {
     const runtime = await run(Testing.start());
     const Desk = deskOf(function* (ctx) {
       yield* Frond.Journal.stage(() =>
         Effect.gen(function* () {
           yield* Effect.scoped(
-            Frond.Journal.stage(() =>
+            Effect.andThen(
               Effect.addFinalizer(() =>
                 Frond.Journal.stage((stage) =>
                   Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
                 )
-              )
+              ),
+              Frond.Journal.stage(() => Effect.void)
             )
           );
           return yield* Effect.fail("rollback");
@@ -203,19 +227,40 @@ describe("a stage opened from a finalizer", () => {
     expect([answer._tag, Source.peek(box)]).toEqual(["Failure", 0]);
   });
 
-  test("stays inside the outer stage still open, which lands it as it succeeds", async () => {
+  test("around the stage goes into the stage still open, which lands it as it succeeds", async () => {
     const runtime = await run(Testing.start());
     const Desk = deskOf(function* (ctx) {
       yield* Frond.Journal.stage(() =>
         Effect.scoped(
-          Frond.Journal.stage(() =>
+          Effect.andThen(
             Effect.addFinalizer(() =>
               Frond.Journal.stage((stage) =>
                 Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
               )
-            )
+            ),
+            Frond.Journal.stage(() => Effect.void)
           )
         )
+      );
+    });
+    const desk = runtime.handle(Desk);
+    const box = (await run(desk.read)).result;
+    const answer = await Frond.runEffect(desk.operations.save());
+    await run(runtime.stop);
+    expect([answer._tag, Source.peek(box)]).toEqual(["Success", 1]);
+  });
+
+  test("around the whole body is a root and lands", async () => {
+    const runtime = await run(Testing.start());
+    const Desk = deskOf(function* (ctx) {
+      yield* Effect.onExit(
+        Frond.Journal.stage(() => Effect.void),
+        () =>
+          Effect.orDie(
+            Frond.Journal.stage((stage) =>
+              Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
+            )
+          )
       );
     });
     const desk = runtime.handle(Desk);

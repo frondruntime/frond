@@ -328,7 +328,8 @@ describe("a journal stage", () => {
     expect(peek(realm, $log)).toEqual(["in time"]);
     expect(failures.map((failure) => String(failure))).toEqual([
       'Error: frond: Journal.update into a stage of the operation "forked" after its section ended; ' +
-        "join a fiber the section forks before Journal.stage's section returns",
+        "join a fiber the section forks before Journal.stage's section returns, and put cleanup " +
+        "around the stage, not inside it",
     ]);
     await run(runtime.stop);
   });

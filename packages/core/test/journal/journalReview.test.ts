@@ -65,40 +65,6 @@ test("a new guess after the close limit", async () => {
   off();
   expect(seen).toEqual([]);
 });
-test("call finalizer opens its own stage", async () => {
-  const run = Effect.runPromise,
-    runtime = await run(Testing.start());
-  class Desk extends Frond.Node(
-    { name: "Desk", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
-    {
-      acquire: Frond.Acquire(
-        function* (ctx) {
-          return yield* Effect.succeed(Box.make(ctx.realm, 0));
-        },
-        { timeout: "unbounded" }
-      ),
-      operations: {
-        save: Frond.Operation(
-          function* (ctx) {
-            yield* Frond.Journal.stage(() =>
-              Effect.addFinalizer(() =>
-                Frond.Journal.stage((stage) =>
-                  Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
-                )
-              )
-            );
-          },
-          { admission: "queue", timeout: "unbounded" }
-        ),
-      },
-    }
-  ) {}
-  const desk = runtime.handle(Desk),
-    box = (await run(desk.read)).result,
-    answer = await Frond.runEffect(desk.operations.save());
-  await run(runtime.stop);
-  expect([answer._tag, Source.peek(box)]).toEqual(["Success", 1]);
-});
 test("interruption drops a guess in the acquire scope", async () => {
   const run = Effect.runPromise,
     runtime = await run(Testing.start()),

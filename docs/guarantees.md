@@ -89,8 +89,7 @@ call superseded it, as long as the body still runs on its incarnation, so a stag
 finalizer, recording that the outcome is unknown, lands too. Once the incarnation ends, `stop`
 answers, or the close limit gives up on the call, a stage still open is dropped and a section that
 ends later lands nothing. A stage opened inside another is a Sorus savepoint: it lands into the
-outer stage, which lands or drops all of it. A stage opened from a finalizer a section registered
-goes into the nearest stage still open around it. A stage that cannot land, such as one with a
+outer stage, which lands or drops all of it. A stage opened under one whose section has ended or that was dropped, such as from a finalizer a section registered, is refused as a reported defect, and so is a write or a validity word into such a stage: put cleanup around the stage, not inside it. A finalizer around the whole body, such as `Effect.onExit`, has no stage around it, so the stage it opens is a root and lands. An inner stage's word reaches its parent as the inner stage ends, so it replaces a word the parent said while the inner stage was open. A stage that cannot land, such as one with a
 forked inner stage still open, is dropped, and the section ends in that defect. The body does not see staged writes outside its
 recipes, and each recipe runs again as its stage lands, so it is a function of its `read`. A write
 into a stage whose section has ended, from a fiber the section forked and did not join, is a
@@ -109,12 +108,11 @@ later stage can read writes that the earlier stage still shows. A guard in the l
 throw on a dependency's pending value even if the dependency later rolls back. Hidden stages
 and commit replays read confirmed values. In every case the recipe also sees its own stage's
 earlier writes. If a recipe throws as the realm changes under shown writes, the stage stops
-showing them at once and the error reaches the realm's `onError`. A recipe that throws as its
+showing them at once and the error reaches the realm's `onError`, as the sealed defect when the body is declared with `defects: "opaque"`. A recipe that throws as its
 stage lands drops the stage and reaches the call, not `onError`. Either way the call ends in that
 defect, however the body ended, success, a timeout and an interruption included, and from a stage
 a forked fiber holds as well; a body declared with `defects: "opaque"` answers its sealed defect
-instead. A stage forked to outlive its call is dropped as the call ends, so it throws nothing
-after the answer.
+instead. A stage forked to outlive its call is dropped as the call ends, so it throws nothing after the answer. The answer does not wait for forked fibers: a stage that stops only as the runtime interrupts the fiber holding it, after the body ended, leaves the answer as the body ended it.
 
 ## A handle shows work in flight and when its value landed
 

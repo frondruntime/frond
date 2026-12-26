@@ -3,10 +3,11 @@
 // kept on the call's record so the close that gives up on the call drops it. As its section
 // succeeds, a job of its own lands it in one update together with the section's last validity word,
 // if the call still runs on its incarnation then; otherwise it is dropped and the body goes on. A
-// stage opened in another is a Sorus savepoint, applied into its parent at once on success; one
-// opened from a finalizer goes into the nearest stage still open. Every stage is landed or dropped
-// as its section ends, and a recipe's throw is kept on the call's record, where `stageAnswer` reads
-// it. A word said outside any stage applies at once, in a job of its own.
+// stage opened in another is a Sorus savepoint, applied into its parent at once on success. A
+// stage, a write or a word under a stage that has ended is refused, as from a finalizer its section
+// registered. Every stage is landed or dropped as its section ends, and a recipe's throw is kept on
+// the call's record, where `stageAnswer` reads it. A word said outside any stage applies at once,
+// in a job of its own.
 import { Stage } from "@frondruntime/sorus-effect";
 import { Cause, Effect, Exit } from "effect";
 import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "../journal";
@@ -14,6 +15,7 @@ import type { Word } from "../kernel/cell";
 import { live } from "../kernel/lane";
 import { type CallRecord, type InstanceState, marksOf, reportDefect } from "./instanceState";
 import type { Jobs } from "./job";
+import { OpaqueDefect } from "./opaque";
 import { type CallStage, dropStage, landStage, openStage, stoppedStage, writeStage } from "./stage";
 
 // The journal's own view of a stage it opened: the Sorus stage, the stage it was opened in, and
@@ -65,13 +67,18 @@ export const stageAnswer = <A, E>(
     })
   );
 
-/** The journal of the call `record` holds, running as `job` on `shared`. */
+/**
+ * The journal of the call `record` holds, running as `job` on `shared`. A body whose defects are
+ * opaque passes the name its defect gives as `sealed`: a recipe's throw becomes that defect before
+ * Sorus sees it, so the realm's `onError` never reads its text either.
+ */
 export const callJournal = <A>(
   shared: InstanceState<A>,
   jobs: Jobs,
   job: number,
   record: CallRecord,
-  name: string
+  name: string,
+  sealed: string | undefined
 ): JournalShape => {
   // The call still runs on the incarnation it started on: the lane's running call, and the record
   // the instance keeps for it, which a close that gave up on it has removed.
@@ -173,18 +180,30 @@ export const callJournal = <A>(
     return ended;
   };
 
-  // A write or a word into a stage whose section has ended: a fiber the section forked and did not
-  // join. It would be lost, so it is a defect, of the fiber that wrote and of the runtime's report,
-  // since nothing may await that fiber.
+  // A stage, a write or a word into a stage whose section has ended: a fiber the section forked and
+  // did not join, or a finalizer the section registered. It would be lost, so it is a defect, of
+  // the fiber that wrote and of the runtime's report, since nothing may await that fiber.
   const late = (what: string): Effect.Effect<never> =>
     Effect.suspend(() => {
       const defect = new Error(
         `frond: ${what} into a stage of the operation "${name}" after its section ended; ` +
-          "join a fiber the section forks before Journal.stage's section returns"
+          "join a fiber the section forks before Journal.stage's section returns, and put " +
+          "cleanup around the stage, not inside it"
       );
       reportDefect(shared, defect, record.incarnation);
       return Effect.die(defect);
     });
+
+  // The recipe, its throw replaced by the opaque body's defect.
+  const seal =
+    (recipe: Recipe): Recipe =>
+    (read, write) => {
+      try {
+        recipe(read, write);
+      } catch {
+        throw new OpaqueDefect(sealed ?? name);
+      }
+    };
 
   const wordNow = (word: Word): Effect.Effect<void> =>
     Effect.callback<void>((resume) => {
@@ -205,14 +224,12 @@ export const callJournal = <A>(
       Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
           // A stage the body may not open, such as an optimistic one inside another, is a defect.
-          // A stage opened from a finalizer a section registered goes into the nearest stage still
-          // open around it, whose section has not ended; with none, it is a root.
-          Effect.sync(() => {
-            let outer = parent === undefined ? undefined : heldOf(parent);
-            while (outer !== undefined && (outer.ended || !isOpen(outer.stage))) {
-              outer = outer.parent;
-            }
-            return open(options, outer);
+          // So is one under a stage that has ended or was dropped: it has nothing to land into.
+          Effect.suspend(() => {
+            const outer = parent === undefined ? undefined : heldOf(parent);
+            return outer !== undefined && (outer.ended || !isOpen(outer.stage))
+              ? late("Journal.stage")
+              : Effect.sync(() => open(options, outer));
           }),
           (held) =>
             Effect.flatMap(Effect.exit(restore(Effect.suspend(() => section(held)))), (ended) =>
@@ -225,7 +242,8 @@ export const callJournal = <A>(
         const held = heldOf(open);
         if (held.ended) return late("Journal.update");
         // A stage dropped because the call was given up takes no more writes, quietly.
-        if (isOpen(held.stage)) writeStage(held.stage, recipe);
+        if (isOpen(held.stage))
+          writeStage(held.stage, sealed === undefined ? recipe : seal(recipe));
         return Effect.void;
       }),
     say: (said, open) =>

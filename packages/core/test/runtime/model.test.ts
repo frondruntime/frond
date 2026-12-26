@@ -893,6 +893,42 @@ const runModel = async (seed: number): Promise<void> => {
     publish: Frond.Publish,
     words: ReadonlyArray<Word> = []
   ): Effect.Effect<number, string | Muted, Scope.Scope | Frond.Journal.Journal> =>
+    Effect.suspend(() => {
+      // Some bodies put a finalizer around their stage, never inside it, since a stage opened
+      // under a stage that has ended is refused. One in the call's scope, around the whole body,
+      // opens a root stage of its own, which lands whenever the call still runs, so its token goes
+      // to a box no check reads, and a death of its own would be a body's defect the model did not
+      // make. One in a scope of its own around a stage nested in the body's runs as that scope
+      // closes, and opens its stage into the body's, still open, so it writes the body's token into
+      // the box the checks read: it lands only as the body's stage lands, once the body succeeded.
+      const finalizer =
+        nextSectionFinalizer() < 0.2 ? (nextNestedFinalizer() < 0.5 ? "nested" : "call") : "none";
+      let token = 0;
+      return Effect.andThen(
+        finalizer === "call"
+          ? Effect.addFinalizer(() =>
+              Frond.Journal.stage((closing) =>
+                Frond.Journal.update(closing, (_read, write) => {
+                  write(finalizerTokens[instance] as Box<number>, token);
+                })
+              )
+            )
+          : Effect.void,
+        pageStageOf(instance, result, input, publish, words, finalizer === "nested", (made) => {
+          token = made;
+        })
+      );
+    });
+
+  const pageStageOf = (
+    instance: number,
+    result: A,
+    input: Page,
+    publish: Frond.Publish,
+    words: ReadonlyArray<Word>,
+    nested: boolean,
+    made: (token: number) => void
+  ): Effect.Effect<number, string | Muted, Scope.Scope | Frond.Journal.Journal> =>
     Frond.Journal.stage((stage) =>
       Effect.gen(function* () {
         if (input.page === writtenLater || !Object.isFrozen(input)) {
@@ -902,6 +938,7 @@ const runModel = async (seed: number): Promise<void> => {
         }
         tokens += 1;
         const token = tokens;
+        made(token);
         const said = words.at(-1);
         if (said !== undefined) {
           wordOf.set(token, said);
@@ -916,37 +953,19 @@ const runModel = async (seed: number): Promise<void> => {
         for (const word of words) {
           yield* Frond.Journal[word];
         }
-        // A finalizer registered inside the stage runs once the stage has ended: the stage it
-        // opens is a root stage of its own, which lands whenever the call still runs, so its
-        // token goes to a box no check reads, and a death of its own would be a body's defect the
-        // model did not make.
-        //
-        // One registered in a scope of its own around a stage nested in the body's runs as that
-        // scope closes, and opens its stage into the body's, still open, so it writes the body's
-        // token into the box the checks read: it lands only as the body's stage lands, once the
-        // body succeeded.
-        if (nextSectionFinalizer() < 0.2) {
-          if (nextNestedFinalizer() < 0.5) {
-            yield* Effect.scoped(
-              Frond.Journal.stage(() =>
-                Effect.addFinalizer(() =>
-                  Frond.Journal.stage((closing) =>
-                    Frond.Journal.update(closing, (_read, write) => {
-                      write(stagedTokens[instance] as Box<number>, token);
-                    })
-                  )
+        if (nested) {
+          yield* Effect.scoped(
+            Effect.andThen(
+              Effect.addFinalizer(() =>
+                Frond.Journal.stage((closing) =>
+                  Frond.Journal.update(closing, (_read, write) => {
+                    write(stagedTokens[instance] as Box<number>, token);
+                  })
                 )
-              )
-            );
-          } else {
-            yield* Effect.addFinalizer(() =>
-              Frond.Journal.stage((closing) =>
-                Frond.Journal.update(closing, (_read, write) => {
-                  write(finalizerTokens[instance] as Box<number>, token);
-                })
-              )
-            );
-          }
+              ),
+              Frond.Journal.stage(() => Effect.void)
+            )
+          );
         }
         yield* bodyOf(instance, result, publish);
         succeededTokens.add(token);

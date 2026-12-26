@@ -2004,7 +2004,8 @@ describe("a write a body's own fiber makes after its stage's section ended", () 
     await run(runtime.stop);
     expect(failures.map((failure) => String(failure))).toEqual([
       'Error: frond: Journal.update into a stage of the operation "save" after its section ended; ' +
-        "join a fiber the section forks before Journal.stage's section returns",
+        "join a fiber the section forks before Journal.stage's section returns, and put cleanup " +
+        "around the stage, not inside it",
     ]);
   });
 });
