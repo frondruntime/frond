@@ -6,7 +6,7 @@
 // P1 is in `lane.ts`; P2 is in `close.ts`.
 //
 // The job id is the one stamp: a settle whose job is not the phase's job is refused.
-import type { InterruptReason } from "../interruption/interruptReason";
+import type { CallerReason, CloseReason, WaiterReason } from "../interruption/interruptReason";
 import type { Admission } from "./admission";
 import { onClosed, onDispose, onEvict, onRetry } from "./close";
 import { onDemand } from "./demand";
@@ -49,13 +49,13 @@ export interface Call {
 export type WaiterAnswer =
   | { readonly _tag: "Read"; readonly incarnation: number }
   | { readonly _tag: "Failure"; readonly failure: unknown }
-  | { readonly _tag: "Interrupted"; readonly reason: InterruptReason };
+  | { readonly _tag: "Interrupted"; readonly reason: WaiterReason };
 
 /** What a call's callers are told: its exit, the cell's failure, a refusal, or why it ended. */
 export type CallerAnswer =
   | { readonly _tag: "Failure"; readonly failure: unknown }
   | { readonly _tag: "Exit"; readonly exit: unknown }
-  | { readonly _tag: "Interrupted"; readonly reason: InterruptReason }
+  | { readonly _tag: "Interrupted"; readonly reason: CallerReason }
   | { readonly _tag: "Rejected" };
 
 /**
@@ -69,7 +69,7 @@ export interface Releasing {
   /** The job the body runs as, whose `Settled` answers the callers. */
   readonly job: number;
   readonly callers: Waiters;
-  readonly reason: InterruptReason;
+  readonly reason: CallerReason;
   /** The close the body is interrupted under, whose `Closed` answers the callers at the latest. */
   readonly close: number;
 }
@@ -145,7 +145,7 @@ export type Intent =
   | { readonly _tag: "Abort"; readonly caller: number }
   | {
       readonly _tag: "Evict";
-      readonly reason: InterruptReason;
+      readonly reason: CloseReason;
       /** A cascade's evict is stamped with the dependent incarnation it ends. */
       readonly incarnation?: number;
     }
@@ -202,7 +202,7 @@ export type Order =
     }
   | { readonly _tag: "Cascade" }
   | { readonly _tag: "Committed" }
-  | { readonly _tag: "Ended"; readonly reason: InterruptReason }
+  | { readonly _tag: "Ended"; readonly reason: WaiterReason }
   /** The releasing call on `job` is no longer the cell's: what it holds back is dropped. */
   | { readonly _tag: "Released"; readonly job: number };
 

@@ -2,7 +2,7 @@
 // `lane.ts`, `close.ts`), including P1 and P2. Each case is a state, an intent, and what the next
 // state and the orders must be.
 import { describe, expect, test } from "bun:test";
-import type { InterruptReason } from "../../src/interruption/interruptReason";
+import type { CallerReason, WaiterReason } from "../../src/interruption/interruptReason";
 import {
   type Call,
   type Cell,
@@ -82,7 +82,7 @@ const disposed = at({ phase: { _tag: "Disposed" } });
 const releasingAt = (
   job: number,
   callers: ReadonlyArray<number>,
-  reason: InterruptReason,
+  reason: CallerReason,
   close: number
 ): Releasing => ({ job, callers: waitersOf(...callers), reason, close });
 // The running call 7, on job 2, evicted: its close is job 2 here, so a `Closed` of 2 is its own.
@@ -103,7 +103,7 @@ const read = (to: number, incarnation = 1): Order => ({
   to,
   answer: { _tag: "Read", incarnation },
 });
-const interrupted = (to: number, reason: InterruptReason): Order => ({
+const interrupted = (to: number, reason: WaiterReason): Order => ({
   _tag: "AnswerWaiter",
   to,
   answer: { _tag: "Interrupted", reason },
@@ -114,7 +114,7 @@ const callFailure = (to: number, value: unknown = "boom"): Order => ({
   to: [to],
   answer: { _tag: "Failure", failure: value },
 });
-const callInterrupted = (to: number, reason: InterruptReason): Order => ({
+const callInterrupted = (to: number, reason: CallerReason): Order => ({
   _tag: "AnswerCallers",
   to: [to],
   answer: { _tag: "Interrupted", reason },
@@ -126,7 +126,7 @@ const callExit = (to: number, exit: unknown): Order => ({
 });
 // The incarnation's end and a commit are orders, so the interpreter publishes them in the order the
 // step made them.
-const ended = (reason: InterruptReason = "Evicted"): Order => ({ _tag: "Ended", reason });
+const ended = (reason: WaiterReason = "Evicted"): Order => ({ _tag: "Ended", reason });
 const committed: Order = { _tag: "Committed" };
 // A value stale from 5, and one whose refresh then failed at 6.
 const staleFrom5 = { _tag: "Stale", at: 5 } as const;
