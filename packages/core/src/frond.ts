@@ -32,7 +32,7 @@ export type {
   PlainData,
 } from "./key";
 export { Key } from "./key";
-export type { LiveContext } from "./live";
+export type { LiveContext, LiveOptions } from "./live";
 export { Live } from "./live";
 export type {
   AcquireOptions,

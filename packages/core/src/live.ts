@@ -47,6 +47,17 @@ export type Live<A, Views = DependencyViews<NoDependencies>, K = undefined, P = 
 
 declare const liveBodyKey: unique symbol;
 
+/** What a live body may take beside it. */
+export interface LiveOptions {
+  /**
+   * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
+   * event or caller sees it, with one error naming the node and the body, such as
+   * `Room.refresh crashed`, which carries no message, cause or stack from the original. The
+   * defect is still filed, with its node, body and span. Typed failures are untouched.
+   */
+  readonly defects?: "opaque";
+}
+
 /** A live body as a node's `live` field expects it: only the context it is handed. */
 export interface LiveFor<A, Views = DependencyViews<NoDependencies>, K = undefined, P = undefined> {
   (ctx: LiveContext<A, Views, K, P>): unknown;
@@ -89,15 +100,19 @@ export const Live = <
 >(
   // The intersection hands the body its context, and checks it against nothing but itself.
   // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
-  body: F & ((ctx: LiveContext<A, Views, K, P>) => any)
+  body: F & ((ctx: LiveContext<A, Views, K, P>) => any),
+  options?: LiveOptions
 ): LiveOf<F, A, Views, K, P> => {
   const generator = body as unknown as (
     ctx: unknown
   ) => Generator<Effect.Effect<unknown, never, Scope.Scope | RealmService>, void, never>;
-  return ((ctx: unknown) =>
+  const run = (ctx: unknown) =>
     generated<
       Effect.Effect<unknown, never, Scope.Scope | RealmService>,
       void,
       Scope.Scope | RealmService
-    >(() => generator(ctx))) as unknown as LiveOf<F, A, Views, K, P>;
+    >(() => generator(ctx));
+  return Object.assign(run, {
+    opaque: options?.defects === "opaque",
+  }) as unknown as LiveOf<F, A, Views, K, P>;
 };

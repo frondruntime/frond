@@ -605,6 +605,7 @@ export const makeRuntime = ({
         const named = this.#named;
         const {
           acquire,
+          opaqueAcquire,
           closeTimeout: ownCloseLimit,
           operations,
           dependencies,
@@ -623,6 +624,7 @@ export const makeRuntime = ({
             key: named.key,
             params: this.#first,
             acquire,
+            opaqueAcquire,
             ...closeTimeoutOf(ownCloseLimit ?? closeLimit),
             node: constructs ?? named.node,
             name,

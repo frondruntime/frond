@@ -101,7 +101,7 @@ class Unread extends Frond.Node(
 
 | Call | Answers |
 | --- | --- |
-| `live: Frond.Live(function* (context) { ... })` | A field of a node's behavior: a generator that runs as the node's live body. `context` is a `LiveContext`: the refresh context's `result`, `key`, `dependencies`, `params`, `realm`, `update`, and `self<Ticker>()`, plus `subscribe`. |
+| `live: Frond.Live(function* (context) { ... })` | A field of a node's behavior: a generator that runs as the node's live body. `context` is a `LiveContext`: the refresh context's `result`, `key`, `dependencies`, `params`, `realm`, `update`, and `self<Ticker>()`, plus `subscribe`. A second argument, `LiveOptions`, may hold `defects: "opaque"`, which keeps a defect's text out of every outlet ([Observability](https://frondruntime.dev/docs/tools/observability)). |
 | `Frond.Channel.define<A>(name)` | A `Channel<A>`. `name` is for tools and messages. |
 | `context.publish(channel, value)` | Hands `value` to every current subscriber and returns `void`. It is never staged, so a call that fails does not retract it. Every node context has it. |
 | `context.subscribe(channel, options?)` | A `Stream<A>` of values published from now until the run, or the incarnation for an acquire, ends. Single use. |

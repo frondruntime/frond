@@ -26,6 +26,7 @@ import {
   reportDefect,
 } from "./instanceState";
 import type { Jobs } from "./job";
+import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
 import { openStage, stoppedStage, writeStage } from "./stage";
@@ -249,13 +250,17 @@ const bodyOf = <A>(
     return refresh === undefined
       ? undefined
       : (ctx, record) =>
-          refresh.body(
-            new RefreshBodyContext(
-              shared,
-              ctx,
-              call.input,
-              stagedUpdate(shared, heldOf(shared, job, record), call.name, visible)
-            )
+          opaqueDefects(
+            refresh.body(
+              new RefreshBodyContext(
+                shared,
+                ctx,
+                call.input,
+                stagedUpdate(shared, heldOf(shared, job, record), call.name, visible)
+              )
+            ),
+            refresh.opaque,
+            `${shared.options.name ?? "a node"}.refresh`
           );
   }
   const operation = shared.operations.get(call.name);

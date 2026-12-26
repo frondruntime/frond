@@ -1,0 +1,192 @@
+// A body declared with `defects: "opaque"`: a defect that ends it reaches no outlet with its own
+// text. Each outlet is read here as an app would read it: the reporters, the events, the spans of a
+// tracer the host provided, the log lines of a logger it provided, and the caller's outcome. The
+// report is still filed, naming the node, the body and the span it ran in.
+import { describe, expect, test } from "bun:test";
+import { Realm } from "@frondruntime/sorus-effect";
+import { Cause, Effect, Fiber, Logger, Stream, Tracer } from "effect";
+import { Frond } from "../../src/index";
+import { errorOf, run, turns } from "./runtimeTestFixtures";
+
+const secret = "hunter2-password";
+
+/** Every outlet's text, written out so a search for the secret sees what each holds. */
+const textOf = (value: unknown): string =>
+  String(
+    JSON.stringify(value, (_key, held: unknown) => {
+      if (held instanceof Error) {
+        return { name: held.name, message: held.message, stack: held.stack, cause: held.cause };
+      }
+      if (Cause.isCause(held)) {
+        return Cause.pretty(held);
+      }
+      return typeof held === "bigint" ? held.toString() : held;
+    })
+  );
+
+/** A runtime whose every outlet is collected: reports, events, spans and log lines. */
+const watched = async () => {
+  const reports: Array<Frond.Report> = [];
+  const lines: Array<string> = [];
+  const spans: Array<Tracer.NativeSpan> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  const logger = Logger.make(({ message, cause }) => {
+    lines.push(textOf([message, cause]));
+  });
+  const runtime = await run(
+    Effect.withSpan(
+      Frond.Runtime.start({
+        closeTimeout: "unbounded",
+        realm: Realm.make(),
+        reporters: [
+          {
+            name: "collect",
+            receive: (report) =>
+              Effect.sync(() => {
+                reports.push(report);
+              }),
+          },
+        ],
+      }),
+      "host"
+    ).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.provide(Logger.layer([logger])))
+  );
+  const recording = Effect.runSync(
+    Effect.forkDetach(Stream.runCollect(runtime.events), { startImmediately: true })
+  );
+  const finish = async () => {
+    await run(turns);
+    await run(runtime.stop);
+    // A log line runs in a task of its own, so the wait lets one land.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const events = await run(Fiber.join(recording));
+    const spanText = textOf(
+      spans.map((span) => ({
+        name: span.name,
+        attributes: Object.fromEntries(span.attributes),
+        events: span.events,
+        status: span.status,
+      }))
+    );
+    return { reports, lines, events, spanText };
+  };
+  return { runtime, finish };
+};
+
+/** What the outlets hold for one opaque defect: no secret, and the report still placed. */
+const expectOpaque = (
+  seen: Awaited<ReturnType<Awaited<ReturnType<typeof watched>>["finish"]>>,
+  caller: unknown,
+  where: { readonly node: string; readonly kind: Frond.WorkKind; readonly call: string | null }
+) => {
+  const label = `${where.node}.${where.call ?? where.kind} crashed`;
+  for (const outlet of [
+    textOf(seen.reports),
+    textOf(seen.events),
+    seen.spanText,
+    textOf(seen.lines),
+    textOf(caller),
+  ]) {
+    expect(outlet).not.toContain(secret);
+  }
+  const report = seen.reports.find((each) => each.outcome === "Defect");
+  expect(report?.node?.name).toBe(where.node);
+  expect(report?.work.kind).toBe(where.kind);
+  expect(report?.work.call).toBe(where.call);
+  expect(report?.cause[0]?.message).toBe(label);
+  expect(report?.trace).not.toBeNull();
+  expect(seen.spanText).toContain(label);
+};
+
+describe('a body declared with defects: "opaque"', () => {
+  test("an acquire's thrown secret reaches no outlet, and its report names the node and body", async () => {
+    const { runtime, finish } = await watched();
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.die(new Error(`could not decode ${secret}`));
+          },
+          { timeout: "unbounded", defects: "opaque" }
+        ),
+      }
+    ) {}
+    const caller = await errorOf(runtime.handle(Vault).read);
+    expect(caller._tag).toBe("Defect");
+    expectOpaque(await finish(), caller, { node: "Vault", kind: "acquire", call: null });
+  });
+
+  test("a refresh's thrown secret reaches no outlet, and its report names the node and body", async () => {
+    const { runtime, finish } = await watched();
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("sealed");
+          },
+          { timeout: "unbounded" }
+        ),
+        refresh: Frond.Refresh(
+          function* () {
+            yield* Effect.die(new Error(`could not decode ${secret}`));
+          },
+          { timeout: "unbounded", defects: "opaque" }
+        ),
+      }
+    ) {}
+    const vault = runtime.handle(Vault);
+    await run(vault.read);
+    const caller = await errorOf(vault.refresh());
+    expect(caller._tag).toBe("Defect");
+    expectOpaque(await finish(), caller, { node: "Vault", kind: "call", call: "refresh" });
+  });
+
+  test("a live body's thrown secret reaches no outlet, and its report names the node and body", async () => {
+    const { runtime, finish } = await watched();
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("sealed");
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(
+          function* () {
+            yield* Effect.die(new Error(`could not decode ${secret}`));
+          },
+          { defects: "opaque" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Vault).read);
+    expectOpaque(await finish(), undefined, { node: "Vault", kind: "live", call: null });
+  });
+
+  test("leaves a body without the option as it was, its defect's text in its report", async () => {
+    const { runtime, finish } = await watched();
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.die(new Error(`could not decode ${secret}`));
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    await errorOf(runtime.handle(Vault).read);
+    const { reports } = await finish();
+    expect(reports[0]?.cause[0]?.message).toBe(`could not decode ${secret}`);
+  });
+});

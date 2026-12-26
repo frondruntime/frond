@@ -45,6 +45,7 @@ import type { Owner } from "./channels";
 import type { Instance } from "./instance";
 import { type CallRecord, fork, type InstanceState, paramsOf, reportDefect } from "./instanceState";
 import type { Commits, Jobs } from "./job";
+import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
 import { takingParams } from "./refreshRouting";
 import type { Occurrence } from "./reports";
@@ -277,11 +278,15 @@ export const startLive = <A>(shared: InstanceState<A>): void => {
         },
         Scope.provide(
           Effect.provideService(
-            live.body({
-              ...bodyContext(shared, options, incarnation, phase.value),
-              update: updateOf(realm),
-              subscribe: channels.subscribeIn(owner),
-            }),
+            opaqueDefects(
+              live.body({
+                ...bodyContext(shared, options, incarnation, phase.value),
+                update: updateOf(realm),
+                subscribe: channels.subscribeIn(owner),
+              }),
+              live.opaque,
+              `${options.name ?? "a node"}.live`
+            ),
             RealmService,
             realm
           ),
@@ -628,14 +633,18 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
                 onLane(
                   shared.self ?? shared,
                   `the acquire of ${options.name ?? "a node"}`,
-                  options.acquire({
-                    key: options.key,
-                    dependencies,
-                    params: acquiredWith,
-                    realm,
-                    publish: channels.publish,
-                    subscribe: channels.subscribeIn(owner),
-                  })
+                  opaqueDefects(
+                    options.acquire({
+                      key: options.key,
+                      dependencies,
+                      params: acquiredWith,
+                      realm,
+                      publish: channels.publish,
+                      subscribe: channels.subscribeIn(owner),
+                    }),
+                    options.opaqueAcquire,
+                    `${options.name ?? "a node"}.acquire`
+                  )
                 ),
                 (result) =>
                   construct(options.node ?? NodeBase, {

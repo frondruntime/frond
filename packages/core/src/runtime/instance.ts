@@ -84,6 +84,8 @@ export interface InstanceOptions<A, E> {
    * released when the incarnation closes.
    */
   readonly acquire: (ctx: ErasedSubscribingContext) => Effect.Effect<A, E, Scope.Scope>;
+  /** Whether a defect of the acquire is replaced by one that names only the node and the body. */
+  readonly opaqueAcquire?: boolean;
   /** How long a close may run before it is given up on; no limit when absent. */
   readonly closeTimeout?: Duration.Duration;
   /**

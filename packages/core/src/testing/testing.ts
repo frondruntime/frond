@@ -132,11 +132,15 @@ export const ready = <A, E, Ops, K, P, R>(
     key: original.key,
     // The runtime hands the acquire the key and params the original declared, typed as `K` and `P`.
     acquire: (ctx) => Effect.sync(() => make(ctx as unknown as ReadyContext<K, P>)),
+    // A fake's own make has no secret to keep: its defect is the test's to read.
+    opaqueAcquire: false,
     operations: original.operations,
     resultValidity: original.resultValidity,
     ...refusingDependencies(original, "a ready fake"),
     ...(original.params === undefined ? {} : { params: original.params }),
-    ...(original.refresh === undefined ? {} : { refresh: { body: () => Effect.void } }),
+    ...(original.refresh === undefined
+      ? {}
+      : { refresh: { body: () => Effect.void, opaque: false } }),
   };
   return { [replacementKey]: { node, definition: definition as Definition<unknown, unknown> } };
 };
