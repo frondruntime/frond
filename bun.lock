@@ -67,7 +67,7 @@
     },
     "packages/core": {
       "name": "@frondruntime/core",
-      "version": "1.0.0-beta.1",
+      "version": "1.0.0-beta.2",
       "devDependencies": {
         "@frondruntime/sorus": "1.0.0-beta.2",
         "@frondruntime/sorus-effect": "1.0.0-beta.2",
@@ -82,7 +82,7 @@
     },
     "packages/devtools": {
       "name": "@frondruntime/devtools",
-      "version": "1.0.0-beta.1",
+      "version": "1.0.0-beta.2",
       "devDependencies": {
         "@frondruntime/core": "workspace:*",
         "@frondruntime/sorus": "1.0.0-beta.2",
@@ -90,14 +90,14 @@
         "effect": "4.1.2",
       },
       "peerDependencies": {
-        "@frondruntime/core": "1.0.0-beta.1",
+        "@frondruntime/core": "1.0.0-beta.2",
         "@frondruntime/sorus": "1.0.0-beta.2",
         "effect": ">=4.1.0 <5.0.0",
       },
     },
     "packages/hub": {
       "name": "@frondruntime/hub",
-      "version": "1.0.0-beta.1",
+      "version": "1.0.0-beta.2",
       "bin": {
         "frond-hub": "./dist/main.js",
       },
@@ -114,7 +114,7 @@
     },
     "packages/react": {
       "name": "@frondruntime/react",
-      "version": "1.0.0-beta.1",
+      "version": "1.0.0-beta.2",
       "devDependencies": {
         "@babel/core": "7.29.13",
         "@frondruntime/core": "workspace:*",
@@ -131,7 +131,7 @@
         "react-dom": "19.3.1",
       },
       "peerDependencies": {
-        "@frondruntime/core": "1.0.0-beta.1",
+        "@frondruntime/core": "1.0.0-beta.2",
         "@frondruntime/sorus": "1.0.0-beta.2",
         "@frondruntime/sorus-react": "1.0.0-beta.2",
         "effect": ">=4.1.0 <5.0.0",

@@ -382,7 +382,7 @@ export const HubTools = Toolkit.make(
 export const mcpServer = (reads: HubReads) =>
   McpServer.layerStdio({
     name: "frond-hub",
-    version: "1.0.0-beta.1", // x-release-please-version
+    version: "1.0.0-beta.2", // x-release-please-version
     protocols: [
       McpProtocol.v2025_11_25,
       McpProtocol.v2025_06_18,
