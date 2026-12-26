@@ -4,7 +4,7 @@
 // report is still filed, naming the node, the body and the span it ran in.
 import { describe, expect, test } from "bun:test";
 import { Realm } from "@frondruntime/sorus-effect";
-import { Cause, Effect, Fiber, Logger, Stream, Tracer } from "effect";
+import { Cause, Deferred, Effect, Fiber, Logger, Stream, Tracer } from "effect";
 import { Frond } from "../../src/index";
 import { errorOf, run, turns } from "./runtimeTestFixtures";
 
@@ -216,5 +216,87 @@ describe('a body declared with defects: "opaque"', () => {
     await errorOf(runtime.handle(Vault).read);
     const { reports } = await finish();
     expect(reports[0]?.cause[0]?.message).toBe(`could not decode ${secret}`);
+  });
+
+  test("a defect a live body's finalizer raises while the runtime stops reaches no outlet", async () => {
+    const { runtime, finish } = await watched();
+    const started = Deferred.makeUnsafe<void>();
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("sealed");
+          },
+          { timeout: "unbounded" }
+        ),
+        live: Frond.Live(
+          function* () {
+            yield* Effect.ensuring(
+              Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+              Effect.die(new Error(`could not close ${secret}`))
+            );
+          },
+          { defects: "opaque" }
+        ),
+      }
+    ) {}
+    await run(runtime.handle(Vault).read);
+    await run(Deferred.await(started));
+    const stopped = await run(Effect.exit(runtime.stop));
+    const seen = await finish();
+    for (const outlet of [
+      textOf(seen.reports),
+      textOf(seen.events),
+      seen.spanText,
+      textOf(seen.lines),
+      textOf(stopped),
+    ]) {
+      expect(outlet).not.toContain(secret);
+    }
+    expect(seen.reports.map((report) => report.cause[0]?.message)).toEqual(["Vault.live crashed"]);
+  });
+
+  test("a call's failure the body dies with keeps the report of the node that failed", async () => {
+    const { runtime, finish } = await watched();
+    class Ledger extends Frond.Node(
+      { name: "Ledger", key: Frond.Key.singleton(), result: Frond.Result.type<number>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed(1);
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          poll: Frond.Operation(
+            function* () {
+              return yield* Effect.fail("offline");
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    class Books extends Frond.Node(
+      {
+        name: "Books",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<number>(),
+        dependencies: Frond.Dependencies(() => ({ ledger: Frond.Dependency.on(Ledger) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.orDie(ctx.dependencies.ledger.operations.poll());
+          },
+          { timeout: "unbounded", defects: "opaque" }
+        ),
+      }
+    ) {}
+    const caller = await errorOf(runtime.handle(Books).read);
+    const { reports } = await finish();
+    expect(reports.map((report) => report.node?.name)).toEqual(["Ledger"]);
+    expect(Frond.Report.from(caller)).toBe(reports[0]);
   });
 });

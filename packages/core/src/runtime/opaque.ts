@@ -3,6 +3,7 @@
 // body, inside the body's span, so no outlet the runtime feeds (a report, the span, a log line,
 // devtools, a caller's outcome) sees the original message, cause or stack.
 import { Cause, Effect } from "effect";
+import { isFiled } from "../report";
 
 /** The one error an opaque body's defect becomes: it names the body and nothing else. */
 export class OpaqueDefect extends Error {
@@ -16,7 +17,10 @@ export class OpaqueDefect extends Error {
 
 /**
  * `effect`, whose every defect is replaced by an `OpaqueDefect` naming `where` when `opaque`.
- * Typed failures and interrupts pass as they are.
+ * Typed failures and interrupts pass as they are, and so does a call's answer the body dies with,
+ * as `Effect.orDie` makes: that occurrence is another body's, already filed under its own report.
+ * The replacement runs even when the body ends by interruption, as a finalizer that dies while the
+ * runtime stops it does, since an interruptible handler would be skipped.
  */
 export const opaqueDefects = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -24,11 +28,15 @@ export const opaqueDefects = <A, E, R>(
   where: string
 ): Effect.Effect<A, E, R> =>
   opaque === true
-    ? Effect.catchCauseIf(effect, Cause.hasDies, (cause) =>
-        Effect.failCause(
-          Cause.fromReasons(
-            cause.reasons.map((reason) =>
-              Cause.isDieReason(reason) ? Cause.makeDieReason(new OpaqueDefect(where)) : reason
+    ? Effect.uninterruptibleMask((restore) =>
+        Effect.catchCauseIf(restore(effect), Cause.hasDies, (cause) =>
+          Effect.failCause(
+            Cause.fromReasons(
+              cause.reasons.map((reason) =>
+                Cause.isDieReason(reason) && !isFiled(reason.defect)
+                  ? Cause.makeDieReason(new OpaqueDefect(where))
+                  : reason
+              )
             )
           )
         )
