@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Realm } from "@frondruntime/sorus";
-import { Cause, Effect } from "effect";
+import { Cause, Deferred, Effect, Fiber } from "effect";
 import { createRoom, Lobby, NewRoom, RoomDraft, submitDraft, unwrapped } from "./forms";
 
 const outcomeOf = (realm: Realm, form: NewRoom) =>
@@ -110,6 +110,13 @@ test("a draft held by a node keeps its text across reads, and empties when its r
   const again = await Effect.runPromise(runtime.handle(RoomDraft).read);
   expect(again.result).toBe(first.result);
   expect(outcomeOf(runtime.realm, again.result)).toEqual({ _tag: "Invalid" });
+  // A taken title keeps the text and its issue.
+  expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$value))).toBe(
+    "general"
+  );
+  expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$issues))).toEqual(
+    [{ code: "taken", params: {}, path: [] }]
+  );
 
   again.result.fields.title.change("random");
   await Effect.all([submitDraft(runtime), submitDraft(runtime)], { concurrency: 2 }).pipe(
@@ -123,14 +130,23 @@ test("a draft held by a node keeps its text across reads, and empties when its r
   expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$value))).toBe("");
 });
 
-test("evicting the draft disposes its form", async () => {
+test("evicting the draft interrupts a submit running on it and disposes its form", async () => {
   await using runtime = await Effect.runPromise(Testing.start());
   const draft = runtime.handle(RoomDraft);
   const { result: form } = await Effect.runPromise(draft.read);
   form.fields.title.change("random");
+  const started = await Effect.runPromise(Deferred.make<void>());
+  const submit = Effect.runFork(
+    form.submit(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
+  );
+  await Effect.runPromise(Deferred.await(started));
+
   await Effect.runPromise(draft.evict);
-  const exit = await Effect.runPromiseExit(
+  const exit = await Effect.runPromise(Fiber.await(submit));
+  expect(exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+
+  const later = await Effect.runPromiseExit(
     form.submit(createRoom(runtime.handle(Lobby).operations, form))
   );
-  expect(exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  expect(later._tag === "Failure" && Cause.hasInterruptsOnly(later.cause)).toBe(true);
 });

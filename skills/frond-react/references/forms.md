@@ -167,6 +167,7 @@ goes on.
 ```tsx
 import { Frond } from "@frondruntime/core";
 import { useHandle, useNode } from "@frondruntime/react";
+import { Source } from "@frondruntime/sorus";
 import { Form } from "@frondruntime/sorus-form";
 import { useField, useSubmit } from "@frondruntime/sorus-form-react";
 import { useValue } from "@frondruntime/sorus-react";
@@ -188,11 +189,23 @@ export class RoomDraft extends Frond.Node(
   }
 ) {}
 
-// The run of a draft's submit: a created room empties the draft.
+// The run of a draft's submit. Only a created room empties the draft, and only when the user
+// typed nothing while it was made; a taken title keeps the text and shows its issue.
 const createFromDraft =
   (lobby: Frond.OperationsOf<typeof Lobby>, draft: NewRoom) =>
-  (output: { readonly title: string }) =>
-    createRoom(lobby, draft)(output).pipe(Effect.tap(() => Effect.sync(() => draft.reset())));
+  ({ title }: { readonly title: string }) =>
+    unwrapped(lobby.create(title)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (Source.peek(draft.fields.title.$value) === title) {
+            draft.reset();
+          }
+        })
+      ),
+      Effect.catchTag("TitleTaken", () =>
+        Effect.sync(() => draft.reject([{ path: ["title"], code: "taken", params: {} }]))
+      )
+    );
 
 export function DraftForm() {
   const draft = useNode(RoomDraft).result;
