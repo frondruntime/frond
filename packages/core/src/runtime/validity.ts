@@ -17,15 +17,13 @@
 // current.
 import { Source } from "@frondruntime/sorus-effect";
 import { Effect } from "effect";
-import type { Cell, Intent, Phase, Word } from "../kernel/cell";
+import type { Cell, Intent, Phase } from "../kernel/cell";
 import { hasValue } from "../kernel/value";
 import { refreshName } from "../node";
 import type { ErasedValidity, ValidityCause } from "../validity";
 import {
   addCall,
-  type CallRecord,
   type InstanceState,
-  marksOf,
   newestRefresh,
   stateOf,
   validityIn,
@@ -176,37 +174,6 @@ export const validityFor = <A>(
   shared.rule.policy === "static"
     ? { state: validityStateOf(shared) }
     : { state: validityStateOf(shared), invalidate: invalidate(shared, jobs, incarnation) };
-
-const invalidated: Word = { _tag: "Invalidate" };
-
-/**
- * An operation call's own validity. Its `invalidate` and `confirm` only note a word on what the
- * call holds, which `held` answers while the call may still land; the body's last word wins, and
- * the cell applies it where the call lands, with its staged writes, so a call that fails, is
- * interrupted or superseded, loses its callers, or is let go at the close limit marks nothing.
- * Its `state` reads the value's validity as it stands, which the call's own word has not moved.
- */
-export const callValidity = <A>(
-  shared: InstanceState<A>,
-  held: () => CallRecord | undefined
-): ErasedValidity =>
-  shared.rule.policy === "static"
-    ? { state: validityStateOf(shared) }
-    : {
-        state: validityStateOf(shared),
-        invalidate: Effect.sync(() => {
-          const holding = held();
-          if (holding !== undefined) {
-            holding.word = invalidated;
-          }
-        }),
-        confirm: Effect.sync(() => {
-          const holding = held();
-          if (holding !== undefined) {
-            holding.word = { _tag: "Confirm", marks: marksOf(shared) };
-          }
-        }),
-      };
 
 /**
  * Notes whether anything watches the instance's state; nothing for a static node. The hook lives

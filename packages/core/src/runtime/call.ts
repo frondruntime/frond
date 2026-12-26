@@ -136,7 +136,6 @@ export const startCall = <A>(
     bodyStarted: false,
     stage: undefined,
     blocks: new Set(),
-    word: undefined,
     call: call.name,
     incarnation: number,
     span: undefined,

@@ -104,8 +104,9 @@ export class InstanceJobs<A> implements Jobs {
   // body's defect it reaches none of, and an acquire's defect, answered to each reader and queued
   // caller in a job of its own, is logged by a job posted behind those answers when none heard it.
   // A caller that left before the settle has left its call, though its own `Abort` is queued behind
-  // it: the settle carries every such leave, so it neither answers nor lands a running call for
-  // nobody nor starts a queued call none of whose callers still waits.
+  // it: the settle carries every such leave, so it neither answers a running call for nobody, nor
+  // lands a refresh's stage for nobody, nor starts a queued call none of whose callers still waits.
+  // An operation's journal stages are not the settle's: each landed as its section ended.
   settle(job: number, exit: JobExit, incarnation: number, commits: Commits): void {
     const shared = this.#shared;
     const left = leftCallers(shared, job);

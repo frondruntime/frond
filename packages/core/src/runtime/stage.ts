@@ -1,8 +1,9 @@
-// The one place the runtime names Sorus's stage API. A call's body, a refresh's or an operation's,
-// writes with `ctx.update` into a stage the runtime holds for that call, so nothing it writes shows
-// until the call lands: the stage lands inside the job's update that settles the call, and a call
-// that fails, times out, is interrupted, or is superseded drops it, leaving every box as it was.
-// The stage is opened at the body's first `ctx.update`, so a body that writes none holds none.
+// The one place the runtime names Sorus's stage API. A refresh body writes with `ctx.update` into a
+// stage the runtime holds for that call, so nothing it writes shows until the call lands: the stage
+// lands inside the job's update that settles the call, and a call that fails, times out, is
+// interrupted, or is superseded drops it, leaving every box as it was. The stage is opened at the
+// body's first `ctx.update`, so a body that writes none holds none. An operation body's journal
+// opens, lands and drops its own stages through the same functions (`journal.ts`).
 //
 // Sorus's stage API changes again with its core rewrite, so the runtime calls these functions
 // and nothing else of it; a rename there is an edit here alone. A recipe runs once when written and

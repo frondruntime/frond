@@ -20,7 +20,6 @@ import {
   type Intent,
   type Phase,
   type WaiterAnswer,
-  type Word,
 } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import type { Scheduler } from "../kernel/scheduler";
@@ -63,8 +62,6 @@ export interface CallRecord {
   stage: CallStage | undefined;
   /** The stages an operation body opened directly with `Journal.stage` and has not closed. */
   readonly blocks: Set<CallStage>;
-  /** The body's last validity word. */
-  word: Word | undefined;
   /** The call's declared name, which its end event carries. */
   readonly call: string;
   /** The incarnation the call runs on. */

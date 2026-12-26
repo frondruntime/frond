@@ -1,11 +1,12 @@
 // A call's landing: what its settle does, in its job, before the job steps it.
 //
-// A body that succeeded while its call was still the lane's lands: its stage, the writes its
-// `ctx.update` held back, lands in the job's one Sorus update, and a refresh's params land with it,
-// and so does an operation body's last validity word, once its stage has landed. Every other end
-// drops the stage and the word, so a body that failed, timed out, was interrupted or superseded,
-// or ran on an incarnation that has ended leaves every box as it was, and its validity mark with
-// them. A refresh that failed records its failure until the incarnation ends.
+// A refresh body that succeeded while its call was still the lane's lands: its stage, the writes its
+// `ctx.update` held back, lands in the job's one Sorus update, and its params land with it. Every
+// other end drops the stage, so a refresh that failed, timed out, was interrupted or superseded, or
+// ran on an incarnation that has ended leaves every box as it was. A refresh that failed records
+// its failure until the incarnation ends. An operation body holds no stage here: its journal lands
+// each stage as its section ends (`journal.ts`), and this settle only drops the stages a body that
+// was given up on left open.
 import { Exit } from "effect";
 import type { WorkEnd } from "../event";
 import type { Intent } from "../kernel/cell";
@@ -36,8 +37,8 @@ const endCall = <A>(
 
 /**
  * The releasing call on `job` ended for the cell, at its own settle or at the close limit. One
- * whose settle has not run yet ends here: its stage and its validity word are dropped now, in this
- * job, so an optimistic write is taken back with the call's answer, never later, after a `stop`
+ * whose settle has not run yet ends here: its stage and the journal stages it left open are dropped
+ * now, in this job, so an optimistic write is taken back with the call's answer, never later, after a `stop`
  * that has answered. Its end is the one its body ended with, or `Interrupted` for a body that still
  * runs, which its close gave up on.
  */
@@ -62,9 +63,8 @@ type Settled = Extract<Intent, { readonly _tag: "Settled" }>;
 
 /**
  * Lands or drops what a settled call holds, and answers the intent the job steps, `intent` or a
- * defect in its place when the call's stage throws as it lands, carrying the body's validity word
- * for the cell to apply where the call lands. A settle that lands a value, an acquire's or a
- * refresh's, stamps the landing.
+ * defect in its place when the call's stage throws as it lands. A settle that lands a value, an
+ * acquire's or a refresh's, stamps the landing.
  */
 export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   if (intent._tag !== "Settled") {
@@ -78,14 +78,10 @@ export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
     }
     return intent;
   }
-  const landed = landStaged(shared, intent, record);
-  return record.word === undefined ? landed : { ...landed, word: record.word };
+  return landStaged(shared, intent, record);
 };
 
-/**
- * Ends the call `landed` settled, once the step has applied what it held: its validity word moves
- * the value before its end is heard.
- */
+/** Ends the call `landed` settled, once the step has applied what it held. */
 export const endSettled = <A>(shared: InstanceState<A>, landed: Intent): void => {
   if (landed._tag !== "Settled") {
     return;

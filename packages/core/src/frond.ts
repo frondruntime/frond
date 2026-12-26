@@ -74,7 +74,6 @@ export type { Handle, RuntimeOptions } from "./runtime/runtime";
 export type { Bound, Timeout } from "./timeout";
 export { TimedOut, timeout } from "./timeout";
 export type {
-  OperationValidity,
   ResultValidity,
   Validity,
   ValidityCause,
