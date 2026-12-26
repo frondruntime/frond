@@ -58,24 +58,28 @@ const counterOf = (resultValidity: Exclude<Frond.ResultValidity, { policy: "stat
       ),
       operations: {
         mutate: Frond.Operation(
-          function* (ctx) {
-            yield* ctx.validity.invalidate;
+          function* () {
+            return yield* Frond.Journal.invalidate;
           },
           { timeout: "unbounded", admission: "queue" }
         ),
         // Writes the fresh value the server answered, as a body does when it has the new shape.
         save: Frond.Operation(
           function* (ctx, then: "succeed" | "fail" | "invalidate" | "wait") {
-            ctx.result.fetched = -1;
-            yield* ctx.validity.confirm;
-            if (then === "fail") {
-              return yield* Effect.fail("save failed" as const);
-            }
-            if (then === "invalidate") {
-              yield* ctx.validity.invalidate;
-            } else if (then === "wait" && log.gate !== undefined) {
-              yield* Deferred.await(log.gate);
-            }
+            return yield* Frond.Journal.stage(() =>
+              Effect.gen(function* () {
+                ctx.result.fetched = -1;
+                yield* Frond.Journal.confirm;
+                if (then === "fail") {
+                  return yield* Effect.fail("save failed" as const);
+                }
+                if (then === "invalidate") {
+                  yield* Frond.Journal.invalidate;
+                } else if (then === "wait" && log.gate !== undefined) {
+                  yield* Deferred.await(log.gate);
+                }
+              })
+            );
           },
           { timeout: "unbounded", admission: "queue" }
         ),
@@ -754,13 +758,17 @@ describe("a manual node", () => {
             operations: {
               set: Frond.Operation(
                 function* (ctx, amount: number) {
-                  ctx.update((_read, write) => {
-                    write(ctx.result.amount, amount);
-                  });
-                  yield* ctx.validity.confirm;
-                  if (amount < 0) {
-                    return yield* Effect.fail("negative" as const);
-                  }
+                  return yield* Frond.Journal.stage((stage) =>
+                    Effect.gen(function* () {
+                      yield* Frond.Journal.update(stage, (_read, write) => {
+                        write(ctx.result.amount, amount);
+                      });
+                      yield* Frond.Journal.confirm;
+                      if (amount < 0) {
+                        return yield* Effect.fail("negative" as const);
+                      }
+                    })
+                  );
                 },
                 { timeout: "unbounded", admission: "queue" }
               ),
@@ -1037,16 +1045,20 @@ const quoteFixture = async () => {
       operations: {
         replace: Frond.Operation(
           function* (ctx, price: number) {
-            if (price === 3) {
-              return yield* Effect.fail("offline" as const);
-            }
-            writes += 1;
-            ctx.update((_read, write) => {
-              write(ctx.result.price, price);
-            });
-            yield* ctx.validity.confirm;
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                if (price === 3) {
+                  return yield* Effect.fail("offline" as const);
+                }
+                writes += 1;
+                yield* Frond.Journal.update(stage, (_read, write) => {
+                  write(ctx.result.price, price);
+                });
+                yield* Frond.Journal.confirm;
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+              })
+            );
           },
           { admission: "latest", timeout: "unbounded" }
         ),
@@ -1062,8 +1074,8 @@ const quoteFixture = async () => {
   return { runtime, quote, entered, release, snapshot, writes: () => writes };
 };
 
-describe("a call that lost its right to commit", () => {
-  test("whose only caller left lands neither its write nor its freshness", async () => {
+describe("a call whose caller left or that a newer call superseded", () => {
+  test("whose only caller left in the turn its section ended lands its write and its freshness", async () => {
     const { runtime, quote, entered, release, snapshot } = await quoteFixture();
     const controller = new AbortController();
     const call = Frond.runEffect(quote.operations.replace(2), { signal: controller.signal });
@@ -1074,11 +1086,11 @@ describe("a call that lost its right to commit", () => {
     await Effect.runPromise(runtime.awaitEvent((event) => event._tag === "CallEnded"));
     await Frond.runEffect(quote.operations.replace(3));
 
-    expect(snapshot()).toEqual([1, "Stale"]);
+    expect(snapshot()).toEqual([2, "Current"]);
     await Effect.runPromise(runtime.stop);
   });
 
-  test("that a newer call superseded cannot mark the old value current", async () => {
+  test("that a newer call superseded still lands what its body staged before it ended", async () => {
     const { runtime, quote, entered, release, snapshot } = await quoteFixture();
     const first = Frond.runEffect(quote.operations.replace(2));
     await Effect.runPromise(Deferred.await(entered));
@@ -1087,7 +1099,8 @@ describe("a call that lost its right to commit", () => {
     expect(await first).toMatchObject({ _tag: "Interrupted", reason: "Superseded" });
     expect(await second).toMatchObject({ _tag: "Failure" });
 
-    expect(snapshot()).toEqual([1, "Stale"]);
+    // A superseded body keeps running to its end, and its stage lands as its section ends.
+    expect(snapshot()).toEqual([2, "Current"]);
     await Effect.runPromise(runtime.stop);
   });
 
@@ -1280,10 +1293,14 @@ describe("each validity transition", () => {
               // Says its word, and with `write` also stages the value the server answered.
               save: Frond.Operation(
                 function* (ctx, input: { word: "invalidate" | "confirm"; write: boolean }) {
-                  if (input.write) {
-                    ctx.update((_read, write) => write(ctx.result, 1));
-                  }
-                  yield* ctx.validity[input.word];
+                  return yield* Frond.Journal.stage((stage) =>
+                    Effect.gen(function* () {
+                      if (input.write) {
+                        yield* Frond.Journal.update(stage, (_read, write) => write(ctx.result, 1));
+                      }
+                      yield* Frond.Journal[input.word];
+                    })
+                  );
                 },
                 { timeout: "unbounded", admission: "queue" }
               ),
@@ -1395,16 +1412,20 @@ const cartOf = () => {
               readonly ending: "succeed" | "fail" | "wait";
             }
           ) {
-            ctx.update((_read, write) => write(ctx.result, 1));
-            for (const word of input.words) {
-              yield* ctx.validity[word];
-            }
-            if (input.ending === "fail") {
-              return yield* Effect.fail("offline" as const);
-            }
-            if (input.ending === "wait") {
-              yield* Deferred.await(gate);
-            }
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (_read, write) => write(ctx.result, 1));
+                for (const word of input.words) {
+                  yield* Frond.Journal[word];
+                }
+                if (input.ending === "fail") {
+                  return yield* Effect.fail("offline" as const);
+                }
+                if (input.ending === "wait") {
+                  yield* Deferred.await(gate);
+                }
+              })
+            );
           },
           { timeout: "unbounded", admission: "queue" }
         ),
@@ -1467,10 +1488,12 @@ describe("an operation body's validity word", () => {
         yield* Fiber.join(saving);
         yield* turns;
         expect({ seen, refreshes: log.refreshes, answered: log.answeredAtRefresh }).toEqual({
-          // The staged write and the mark show in one update; the refresh's landing follows.
+          // The staged write and the mark show in one update; the refresh's landing follows. The
+          // refresh was queued as the stage landed, before the call settled, so it runs as the
+          // lane frees, ahead of the caller's own fiber hearing its answer.
           seen: ["1 Stale", "1 Current"],
           refreshes: 1,
-          answered: [true],
+          answered: [false],
         });
         unwatchBoth();
         unwatch();
@@ -1595,10 +1618,16 @@ describe("an operation body's validity word", () => {
               operations: {
                 // A request whose cancel the server acknowledges only later.
                 send: Frond.Operation(
-                  function* (ctx) {
-                    yield* ctx.validity.invalidate;
-                    yield* Deferred.succeed(entered, undefined);
-                    return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(cancelled));
+                  function* () {
+                    return yield* Frond.Journal.stage(() =>
+                      Effect.gen(function* () {
+                        yield* Frond.Journal.invalidate;
+                        yield* Deferred.succeed(entered, undefined);
+                        return yield* Effect.onInterrupt(Effect.never, () =>
+                          Deferred.await(cancelled)
+                        );
+                      })
+                    );
                   },
                   { timeout: "unbounded", admission: "queue" }
                 ),

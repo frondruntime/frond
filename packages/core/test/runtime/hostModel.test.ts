@@ -3,8 +3,8 @@
 // whose scope it releases, and its live body notes its incarnation for as long as it runs. Its
 // `hold` operation adds a cleanup that waits on a gate of the call's own, which the model opens
 // only when it chooses, so that cleanup outlasts any close until then; its `ping` operation
-// returns at once. Its `stage` operation stages its caller's token into a box of tokens through
-// `ctx.update`, then waits on a callback of the call's own, which the model resumes as an outside
+// returns at once. Its `stage` operation stages its caller's token into a box of tokens in a
+// journal stage, then waits on a callback of the call's own, which the model resumes as an outside
 // event would, so the body ends in that same turn. Its `share` operation, under `join` admission
 // and with no input, counts its runs, records that it started and whether it ended, waits on a
 // callback of the call's own that the model resumes as it does `stage`'s, and answers its run
@@ -30,10 +30,10 @@
 // 5. Every caller and every reader has been answered by the time the stop returned.
 // 6. After each step's turns, and after each clock step and stop round, the live body of at most
 //    one incarnation is running.
-// 7. After each step, and once every gate is open and the turns have run, a `stage` caller's token
-//    is in the box exactly when that caller was answered with success: a call whose every caller
-//    left lands nothing. A caller that leaves once its token landed left too late to undo it, and
-//    is not judged.
+// 7. After each step, and once every gate is open and the turns have run, a `stage` caller answered
+//    with success has its token in the box, and a token is in the box only if its stage's section
+//    ended: a stage whose section ended lands, whoever left after, and a call whose every caller
+//    left before its section ended lands nothing.
 // 8. Once every caller has been answered, the callers of each `share` burst that were pending at
 //    any moment of it and were answered with success got the run number of the `share` body that
 //    was running clean when the burst began: a call keeps its one body while its callers change
@@ -168,6 +168,8 @@ const runSeed = (seed: number): Promise<ReadonlyArray<string>> =>
         const released: Array<number> = [];
         const holds: Array<Hold> = [];
         const stages: Array<Stage> = [];
+        // The tokens whose stage's section ended, which alone may land.
+        const sectionsEnded = new Set<number>();
         const shares: Array<Share> = [];
         let shareRuns = 0;
         // The incarnations whose live body started, and those whose live body's fiber has not
@@ -238,13 +240,18 @@ const runSeed = (seed: number): Promise<ReadonlyArray<string>> =>
                 { admission: "queue", timeout: "unbounded" }
               ),
               stage: Frond.Operation(
-                function* (ctx, token: number) {
-                  ctx.update((read, write) => {
-                    write(tokens, [...read(tokens), token]);
-                  });
-                  yield* Effect.callback<void>((resume) => {
-                    stages.push({ token, resume: () => resume(Effect.void), opened: false });
-                  });
+                function* (_ctx, token: number) {
+                  return yield* Frond.Journal.stage((stage) =>
+                    Effect.gen(function* () {
+                      yield* Frond.Journal.update(stage, (read, write) => {
+                        write(tokens, [...read(tokens), token]);
+                      });
+                      yield* Effect.callback<void>((resume) => {
+                        stages.push({ token, resume: () => resume(Effect.void), opened: false });
+                      });
+                      sectionsEnded.add(token);
+                    })
+                  );
                 },
                 { admission: "queue", timeout: "unbounded" }
               ),
@@ -389,8 +396,8 @@ const runSeed = (seed: number): Promise<ReadonlyArray<string>> =>
           }
           judged = runtime.reported.length;
         };
-        // A token lands exactly when its caller is answered with success; the first that lands
-        // without one, or that a successful caller misses, breaks the run. No caller here leaves
+        // A caller answered with success has its token landed, and a token lands only once its
+        // stage's section ended; the first token that breaks either breaks the run. No caller here leaves
         // from a watcher its own call's landing runs: that one is answered as left, its token
         // kept.
         let misLanded = false;
@@ -403,11 +410,17 @@ const runSeed = (seed: number): Promise<ReadonlyArray<string>> =>
             }
             // A caller that left ends interrupted itself, with no answer of the call's.
             const succeeded = Exit.isSuccess(answer) && Exit.isSuccess(answer.value);
-            if (succeeded !== landed.includes(token)) {
+            if (succeeded && !landed.includes(token)) {
               misLanded = true;
               breaks(
                 7,
-                `the caller of token ${token} ${succeeded ? "was answered with success" : "left or failed"}, but the token ${landed.includes(token) ? "landed" : "did not land"}; landed: [${landed}]`
+                `the caller of token ${token} was answered with success, but the token did not land; landed: [${landed}]`
+              );
+            } else if (landed.includes(token) && !sectionsEnded.has(token)) {
+              misLanded = true;
+              breaks(
+                7,
+                `token ${token} landed, though its stage's section never ended; landed: [${landed}]`
               );
             }
           }

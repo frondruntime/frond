@@ -59,12 +59,20 @@ for (const { name, showAdd, showCopy, guarded, shown, rejected } of [
         operations: {
           add: Frond.Operation(
             function* (ctx) {
-              ctx.update((read, write) => write(ctx.result, read(ctx.result) + 1));
-              release(staged);
-              yield* Deferred.await(adding);
-              return yield* Effect.fail("offline");
+              return yield* Frond.Journal.stage(
+                (stage) =>
+                  Effect.gen(function* () {
+                    yield* Frond.Journal.update(stage, (read, write) =>
+                      write(ctx.result, read(ctx.result) + 1)
+                    );
+                    release(staged);
+                    yield* Deferred.await(adding);
+                    return yield* Effect.fail("offline");
+                  }),
+                { optimistic: showAdd }
+              );
             },
-            { admission: "queue", optimistic: showAdd, timeout: "unbounded" }
+            { admission: "queue", timeout: "unbounded" }
           ),
         },
       }
@@ -86,18 +94,23 @@ for (const { name, showAdd, showCopy, guarded, shown, rejected } of [
         operations: {
           copy: Frond.Operation(
             function* (ctx) {
-              try {
-                ctx.update((read, write) => {
-                  const count = read(ctx.dependencies.shelf.result);
-                  if (guarded && count > 1) throw full;
-                  write(ctx.result, count);
-                });
-              } finally {
-                release(attempted);
-              }
-              yield* Deferred.await(copying);
+              return yield* Frond.Journal.stage(
+                (stage) =>
+                  Effect.gen(function* () {
+                    yield* Effect.ensuring(
+                      Frond.Journal.update(stage, (read, write) => {
+                        const count = read(ctx.dependencies.shelf.result);
+                        if (guarded && count > 1) throw full;
+                        write(ctx.result, count);
+                      }),
+                      Effect.sync(() => release(attempted))
+                    );
+                    yield* Deferred.await(copying);
+                  }),
+                { optimistic: showCopy }
+              );
             },
-            { admission: "queue", optimistic: showCopy, timeout: "unbounded" }
+            { admission: "queue", timeout: "unbounded" }
           ),
         },
       }

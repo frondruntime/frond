@@ -60,10 +60,16 @@ describe("a model built with a dependency as its context", () => {
         operations: {
           add: Frond.Operation(
             function* (ctx, at: number) {
-              const context = Context.make(Formats, ctx.dependencies.locale.result);
-              const line = Model.decode(ctx.realm, Line, context)({ at });
-              ctx.update((_read, write) => write(ctx.result.$added, line));
-              yield* Effect.void;
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  const context = Context.make(Formats, ctx.dependencies.locale.result);
+                  const line = Model.decode(ctx.realm, Line, context)({ at });
+                  yield* Frond.Journal.update(stage, (_read, write) =>
+                    write(ctx.result.$added, line)
+                  );
+                  yield* Effect.void;
+                })
+              );
             },
             { timeout: "unbounded", admission: "queue" }
           ),

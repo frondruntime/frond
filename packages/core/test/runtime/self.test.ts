@@ -134,9 +134,15 @@ class Room extends Frond.Node(
       ),
       updateThenField: Frond.Operation(
         function* (context) {
-          yield* Effect.void;
-          context.update((_read, write) => write(context.result.$draft, "x"));
-          return context.self<Room>().count;
+          return yield* Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Effect.void;
+              yield* Frond.Journal.update(stage, (_read, write) =>
+                write(context.result.$draft, "x")
+              );
+              return context.self<Room>().count;
+            })
+          );
         },
         { admission: "queue", timeout: "unbounded" }
       ),

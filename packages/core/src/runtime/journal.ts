@@ -113,8 +113,7 @@ export const callJournal = <A>(
   const close = <A2, E>(held: Held, ended: Exit.Exit<A2, E>): Effect.Effect<A2, E> => {
     held.ended = true;
     if (Exit.isFailure(ended) || !isOpen(held.stage)) {
-      const stopped =
-        held.parent === undefined && running() ? stoppedStage(held.stage) : undefined;
+      const stopped = held.parent === undefined && running() ? stoppedStage(held.stage) : undefined;
       if (held.parent === undefined) record.blocks.delete(held.stage);
       dropStage(held.stage);
       if (stopped === undefined) return ended;
@@ -162,9 +161,8 @@ export const callJournal = <A>(
           // A stage the body may not open, such as an optimistic one inside another, is a defect.
           Effect.sync(() => open(options, parent === undefined ? undefined : heldOf(parent))),
           (held) =>
-            Effect.flatMap(
-              Effect.exit(restore(Effect.suspend(() => section(held)))),
-              (ended) => close(held, ended)
+            Effect.flatMap(Effect.exit(restore(Effect.suspend(() => section(held)))), (ended) =>
+              close(held, ended)
             )
         )
       ),

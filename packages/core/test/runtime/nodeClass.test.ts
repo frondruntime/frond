@@ -37,8 +37,14 @@ const deskOf = (log: Array<string>) =>
       operations: {
         book: Frond.Operation(
           function* (ctx, guests: number) {
-            ctx.update((read, write) => write(ctx.result.seats, read(ctx.result.seats) - guests));
-            return yield* Effect.succeed(ctx.self());
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) =>
+                  write(ctx.result.seats, read(ctx.result.seats) - guests)
+                );
+                return yield* Effect.succeed(ctx.self());
+              })
+            );
           },
           { timeout: "unbounded", admission: "queue" }
         ),

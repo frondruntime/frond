@@ -83,12 +83,13 @@ const ledgerOf = (
         // An optimistic stage that stays open while the body waits.
         guess: Frond.Operation(
           function* (ctx, plan: Plan) {
-            yield* Frond.Journal.stage((stage) =>
-              Effect.gen(function* () {
-                yield* set(stage, ctx.result, "guessed");
-                if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
-                if (plan.fail === true) return yield* Effect.fail("refused" as const);
-              }),
+            yield* Frond.Journal.stage(
+              (stage) =>
+                Effect.gen(function* () {
+                  yield* set(stage, ctx.result, "guessed");
+                  if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
+                  if (plan.fail === true) return yield* Effect.fail("refused" as const);
+                }),
               { optimistic: true }
             );
           },

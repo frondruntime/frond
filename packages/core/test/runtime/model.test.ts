@@ -887,7 +887,9 @@ const runModel = async (seed: number): Promise<void> => {
     Frond.Journal.stage((stage) =>
       Effect.gen(function* () {
         if (input.page === writtenLater || !Object.isFrozen(input)) {
-          failures.push(new Error(`instance ${instance} ran a body on input its caller still owns`));
+          failures.push(
+            new Error(`instance ${instance} ran a body on input its caller still owns`)
+          );
         }
         tokens += 1;
         const token = tokens;
@@ -1108,7 +1110,9 @@ const runModel = async (seed: number): Promise<void> => {
               // A confirm said in a stage lands with it, once the body succeeded; one said with no
               // stage, after the body, applies as it is said.
               if (confirm < 0.15) {
-                return yield* Frond.Journal.stage(() => Effect.andThen(Frond.Journal.confirm, body));
+                return yield* Frond.Journal.stage(() =>
+                  Effect.andThen(Frond.Journal.confirm, body)
+                );
               }
               const answer = yield* body;
               if (confirm < 0.3) {
@@ -3077,7 +3081,10 @@ const runLifecycle = (
         const callers = callersOf(token);
         const shard = callers[0]?.shard ?? 0;
         if (!sectionsEnded.has(token) && (shown[shard] ?? []).includes(token)) {
-          fault("lateLeave", `save ${token} of shard ${shard} landed, though its section never ended`);
+          fault(
+            "lateLeave",
+            `save ${token} of shard ${shard} landed, though its section never ended`
+          );
         }
       }
       for (const token of leftBefore) {

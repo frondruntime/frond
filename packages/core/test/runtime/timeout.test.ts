@@ -185,10 +185,14 @@ describe("timeout", () => {
         operations: {
           save: Frond.Operation(
             function* (ctx) {
-              ctx.update((_read, write) => {
-                write(ctx.result.count, 1);
-              });
-              yield* Effect.never;
+              return yield* Frond.Journal.stage((stage) =>
+                Effect.gen(function* () {
+                  yield* Frond.Journal.update(stage, (_read, write) => {
+                    write(ctx.result.count, 1);
+                  });
+                  return yield* Effect.never;
+                })
+              );
             },
             { admission: "queue", timeout: "2 seconds" }
           ),
@@ -920,22 +924,30 @@ describe("close time limit", () => {
               operations: {
                 save: Frond.Operation(
                   function* (ctx) {
-                    ctx.update((_read, write) => {
-                      write(ctx.result.price, 20);
-                    });
-                    yield* Deferred.succeed(saveStarted, undefined);
-                    yield* Deferred.await(finish);
+                    return yield* Frond.Journal.stage((stage) =>
+                      Effect.gen(function* () {
+                        yield* Frond.Journal.update(stage, (_read, write) => {
+                          write(ctx.result.price, 20);
+                        });
+                        yield* Deferred.succeed(saveStarted, undefined);
+                        yield* Deferred.await(finish);
+                      })
+                    );
                   },
                   { timeout: "unbounded", admission: "queue" }
                 ),
                 send: Frond.Operation(
                   function* (ctx) {
-                    ctx.update((_read, write) => {
-                      write(ctx.result.price, 10);
-                    });
-                    yield* Effect.addFinalizer(() => Deferred.await(gate));
-                    yield* Deferred.succeed(started, undefined);
-                    yield* Effect.never;
+                    return yield* Frond.Journal.stage((stage) =>
+                      Effect.gen(function* () {
+                        yield* Frond.Journal.update(stage, (_read, write) => {
+                          write(ctx.result.price, 10);
+                        });
+                        yield* Effect.addFinalizer(() => Deferred.await(gate));
+                        yield* Deferred.succeed(started, undefined);
+                        return yield* Effect.never;
+                      })
+                    );
                   },
                   { timeout: "unbounded", admission: "queue" }
                 ),

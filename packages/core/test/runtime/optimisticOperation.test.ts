@@ -49,32 +49,42 @@ const shelfOf = (
       operations: {
         add: Frond.Operation(
           function* (ctx, input: Add) {
-            ctx.update((read, write) => {
-              write(ctx.result.$items, [...read(ctx.result.$items), input.item]);
-            });
-            // The body reads its own guess too.
-            seen.push(Realm.untracked(realm, (read) => read(ctx.result.$items)));
-            const gate = gates.shift();
-            if (gate !== undefined) {
-              yield* Deferred.await(gate);
-            }
-            if (input.fail === true) {
-              return yield* Effect.fail("refused" as const);
-            }
-            return input.item;
+            return yield* Frond.Journal.stage(
+              (stage) =>
+                Effect.gen(function* () {
+                  yield* Frond.Journal.update(stage, (read, write) => {
+                    write(ctx.result.$items, [...read(ctx.result.$items), input.item]);
+                  });
+                  // The body reads its own guess too.
+                  seen.push(Realm.untracked(realm, (read) => read(ctx.result.$items)));
+                  const gate = gates.shift();
+                  if (gate !== undefined) {
+                    yield* Deferred.await(gate);
+                  }
+                  if (input.fail === true) {
+                    return yield* Effect.fail("refused" as const);
+                  }
+                  return input.item;
+                }),
+              { optimistic: true }
+            );
           },
-          { timeout: "unbounded", admission: "queue", optimistic: true }
+          { timeout: "unbounded", admission: "queue" }
         ),
         hidden: Frond.Operation(
           function* (ctx, input: Add) {
-            ctx.update((read, write) => {
-              write(ctx.result.$items, [...read(ctx.result.$items), input.item]);
-            });
-            const gate = gates.shift();
-            if (gate !== undefined) {
-              yield* Deferred.await(gate);
-            }
-            return input.item;
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (read, write) => {
+                  write(ctx.result.$items, [...read(ctx.result.$items), input.item]);
+                });
+                const gate = gates.shift();
+                if (gate !== undefined) {
+                  yield* Deferred.await(gate);
+                }
+                return input.item;
+              })
+            );
           },
           { timeout: "unbounded", admission: "queue" }
         ),
@@ -227,23 +237,27 @@ describe("an optimistic operation", () => {
         operations: {
           add: Frond.Operation(
             function* (ctx, item: string) {
-              ctx.update((read, write) => {
-                write(ctx.result.$items, [...read(ctx.result.$items), item]);
-              });
-              // A request whose cancel the server acknowledges only later, with a write of its
-              // own once it does.
-              return yield* Effect.onInterrupt(Effect.never, () =>
-                Effect.andThen(
-                  Deferred.await(cancelled),
-                  Effect.sync(() => {
-                    ctx.update((read, write) => {
-                      write(ctx.result.$items, [...read(ctx.result.$items), "late"]);
+              return yield* Frond.Journal.stage(
+                (stage) =>
+                  Effect.gen(function* () {
+                    yield* Frond.Journal.update(stage, (read, write) => {
+                      write(ctx.result.$items, [...read(ctx.result.$items), item]);
                     });
-                  })
-                )
+                    // A request whose cancel the server acknowledges only later, with a write of its
+                    // own once it does.
+                    return yield* Effect.onInterrupt(Effect.never, () =>
+                      Effect.andThen(
+                        Deferred.await(cancelled),
+                        Frond.Journal.update(stage, (read, write) => {
+                          write(ctx.result.$items, [...read(ctx.result.$items), "late"]);
+                        })
+                      )
+                    );
+                  }),
+                { optimistic: true }
               );
             },
-            { timeout: "unbounded", admission: "queue", optimistic: true }
+            { timeout: "unbounded", admission: "queue" }
           ),
         },
       }
