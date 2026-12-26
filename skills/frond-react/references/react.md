@@ -142,6 +142,7 @@ export function RetryNode({
 | `<Preload nodes>` | Reads a list of layers in order, each a map or a list as `useNodes` takes, each layer side by side once the layer before is `Ready`, then renders its children. Suspends and throws as `useNodes`. |
 | `usePublish(channel)` | A synchronous function that publishes on `channel`, the same function while the runtime and channel stay. |
 | `handleOf(error)` | The `ThrownHandle` of the node a hook or `Preload` threw for, or `undefined` for any other error, including `Stopped`. |
+| `failureOf(error)` | The outcome a hook, `Preload`, or `Frond.Outcome.getOrThrow` threw: `Failure` with the node's declared error, `Defect` with what it died of, or `Interrupted` with the reason. `undefined` for any other error. |
 | `ThrownHandle` | `state`, `read`, `evict`, `retry`, `busy`, and `landedAt` of that node. Run `retry`, then reset the boundary. |
 
 After the node class come the key, when the node declares one, then the params or

@@ -47,7 +47,7 @@ devtools or the hub; there is no other entry. Pages are under
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
 | `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
 | `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
-| `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `usePublish` | `react/react` |
+| `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `failureOf`, `usePublish` | `react/react` |
 | `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
 | `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
 
@@ -65,7 +65,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Handle a failure, retry a node, or bound a step | `Frond.Outcome`, `handle.retry`, `Frond.Failure`, `Frond.timeout` | `frond-failures-and-cleanup` |
 | Provide configuration, a client, or a third-party SDK | `Context.Reference`, a node's acquire with `Effect.acquireRelease`, `Frond.fromPromise` | `frond-nodes` |
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
-| Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf` | `frond-react` |
+| Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf`, `failureOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
 | Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
 

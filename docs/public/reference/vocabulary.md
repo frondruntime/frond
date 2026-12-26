@@ -101,6 +101,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `useHandle`, `usePublish` | Return a node's handle, and a function that publishes on a channel. | [React](../react/react.md) |
 | `Preload` | Reads layers of nodes in order, then renders its children. | [React](../react/react.md) |
 | `handleOf`, `ThrownHandle` | Find the handle of the node a hook threw for, so an error boundary can retry it. | [React](../react/react.md) |
+| `failureOf` | Read why a node a hook threw for failed, so an error boundary can show it. | [React](../react/react.md) |
 
 ## Testing
 

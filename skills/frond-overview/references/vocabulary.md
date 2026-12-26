@@ -103,6 +103,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `useHandle`, `usePublish` | Return a node's handle, and a function that publishes on a channel. | [React](https://frondruntime.dev/docs/react/react) |
 | `Preload` | Reads layers of nodes in order, then renders its children. | [React](https://frondruntime.dev/docs/react/react) |
 | `handleOf`, `ThrownHandle` | Find the handle of the node a hook threw for, so an error boundary can retry it. | [React](https://frondruntime.dev/docs/react/react) |
+| `failureOf` | Read why a node a hook threw for failed, so an error boundary can show it. | [React](https://frondruntime.dev/docs/react/react) |
 
 ## Testing
 
