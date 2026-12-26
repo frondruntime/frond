@@ -1500,6 +1500,83 @@ describe("an operation body's validity word", () => {
       })
     ));
 
+  for (const where of ["in a stage that lands", "outside any stage"] as const) {
+    test(`an invalidate said ${where} while the body runs on starts its refresh only once the body ends`, () =>
+      clocked((runtime) =>
+        Effect.gen(function* () {
+          const log = { refreshes: 0, bodyEnded: false, endedAtRefresh: [] as Array<boolean> };
+          const gate = Deferred.makeUnsafe<void>();
+          class Cart extends Frond.Node(
+            {
+              name: "Cart",
+              key: Frond.Key.singleton(),
+              result: Frond.Result.type<Box<number>>(),
+              resultValidity: { policy: "manual" },
+            },
+            {
+              acquire: Frond.Acquire(
+                function* (ctx) {
+                  return yield* Effect.succeed(Box.make(ctx.realm, 0));
+                },
+                { timeout: "unbounded" }
+              ),
+              refresh: Frond.Refresh(
+                function* () {
+                  log.refreshes += 1;
+                  log.endedAtRefresh.push(log.bodyEnded);
+                  yield* Effect.void;
+                },
+                { timeout: "unbounded" }
+              ),
+              operations: {
+                save: Frond.Operation(
+                  function* (ctx) {
+                    if (where === "outside any stage") {
+                      yield* Frond.Journal.invalidate;
+                    } else {
+                      yield* Frond.Journal.stage((stage) =>
+                        Effect.andThen(
+                          Frond.Journal.update(stage, (_read, write) => write(ctx.result, 1)),
+                          Frond.Journal.invalidate
+                        )
+                      );
+                    }
+                    yield* Deferred.await(gate);
+                    log.bodyEnded = true;
+                  },
+                  { timeout: "unbounded", admission: "queue" }
+                ),
+              },
+            }
+          ) {}
+          const cart = runtime.handle(Cart);
+          yield* cart.read;
+          const unwatch = Realm.watch(
+            runtime.realm,
+            (read) => read(cart.state)._tag,
+            () => undefined
+          );
+          const saving = yield* Effect.forkChild(cart.operations.save());
+          yield* turns;
+          // The word applied while the body still waits on its gate; the refresh it owes waits for
+          // the lane, which the call holds.
+          const meanwhile = {
+            state: peek(runtime.realm, cart.validity.state)._tag,
+            refreshes: log.refreshes,
+          };
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(saving);
+          yield* turns;
+          expect({ meanwhile, refreshes: log.refreshes, ended: log.endedAtRefresh }).toEqual({
+            meanwhile: { state: "Stale", refreshes: 0 },
+            refreshes: 1,
+            ended: [true],
+          });
+          unwatch();
+        })
+      ));
+  }
+
   test("an invalidate on a watched node whose refresh waits behind the call starts no second refresh", () =>
     clocked((runtime) =>
       Effect.gen(function* () {
