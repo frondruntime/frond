@@ -45,6 +45,7 @@ import type { Owner } from "./channels";
 import type { Instance } from "./instance";
 import { type CallRecord, fork, type InstanceState, paramsOf, reportDefect } from "./instanceState";
 import type { Commits, Jobs } from "./job";
+import { onLane } from "./ownLane";
 import { takingParams } from "./refreshRouting";
 import type { Occurrence } from "./reports";
 import { requestOn } from "./request";
@@ -624,14 +625,18 @@ export const startAcquire = <A>(shared: InstanceState<A>, jobs: Jobs, job: numbe
               // The node class is constructed once the acquire answers, in the same fiber and
               // scope, so its finalizers close with the incarnation and a throw fails the acquire.
               return Effect.flatMap(
-                options.acquire({
-                  key: options.key,
-                  dependencies,
-                  params: acquiredWith,
-                  realm,
-                  publish: channels.publish,
-                  subscribe: channels.subscribeIn(owner),
-                }),
+                onLane(
+                  shared.self ?? shared,
+                  `the acquire of ${options.name ?? "a node"}`,
+                  options.acquire({
+                    key: options.key,
+                    dependencies,
+                    params: acquiredWith,
+                    realm,
+                    publish: channels.publish,
+                    subscribe: channels.subscribeIn(owner),
+                  })
+                ),
                 (result) =>
                   construct(options.node ?? NodeBase, {
                     name: options.name ?? "",

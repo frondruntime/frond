@@ -83,6 +83,7 @@ import { makeEvents } from "./events";
 import { type Inspection, inspect } from "./inspection";
 import { type Instance, newInstance, type ResolvedDependency } from "./instance";
 import { settled } from "./instanceState";
+import { currentLane, offOwnLaneRequest } from "./ownLane";
 import { idle, type Projection } from "./projection";
 import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
@@ -731,7 +732,13 @@ export const makeRuntime = ({
         this.#operations ??= callsOf(this.#definition.operations.keys(), (name, input) =>
           takingInput(input, (taken) =>
             withCallerSpan((parent) =>
-              this.using((each) => each.callRequest(name, taken ?? noValue, parent))
+              Effect.flatMap(currentLane, (inside) =>
+                this.using(
+                  offOwnLaneRequest(`operation ${name}`, (each: Instance<unknown>) =>
+                    each.callRequest(name, taken ?? noValue, parent)
+                  )(inside)
+                )
+              )
             )
           )
         );
@@ -782,7 +789,15 @@ export const makeRuntime = ({
       get refresh(): (params?: unknown) => Effect.Effect<void, ReadError> {
         this.#refresh ??= (params) =>
           takingParams(this.#declares, params, (taken) =>
-            withCallerSpan((parent) => this.using((each) => each.refreshRequest(taken, parent)))
+            withCallerSpan((parent) =>
+              Effect.flatMap(currentLane, (inside) =>
+                this.using(
+                  offOwnLaneRequest("a refresh", (each: Instance<unknown>) =>
+                    each.refreshRequest(taken, parent)
+                  )(inside)
+                )
+              )
+            )
           );
         return this.#refresh;
       }

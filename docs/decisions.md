@@ -201,6 +201,12 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - An instance at rest with a value, with its handle held, costs about 5.1 KB on Bun, and a handle
   alone about 1.4 KB; this is accepted for 1.0. Every box, table and Effect beyond the state record
   is made on first use, and each part's functions are written once. Hermes is not measured yet.
+- A body on a node's lane (its acquire, a refresh, or an operation) that awaits a call or a
+  refresh of that same node dies at once with a defect naming both, through `self` or a handle,
+  whatever the admission, and so does work it forked. The lane runs one job at a time, so the
+  awaited job would start only once the body ended, and the call hung until its timeout. The live
+  body runs beside the lane and may call its own node. A cycle through other nodes is not
+  refused.
 
 ## Operations
 

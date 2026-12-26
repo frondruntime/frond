@@ -41,6 +41,7 @@ import {
   stateOf,
 } from "./instanceState";
 import { type Commits, InstanceJobs } from "./job";
+import { offOwnLane } from "./ownLane";
 import type { Projection } from "./projection";
 import { refreshRequest, routeRefresh } from "./refreshRouting";
 import type { InstanceReports } from "./reports";
@@ -315,7 +316,11 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   call(name: string, input: Canonical): Effect.Effect<unknown, ReadError> {
-    return withCallerSpan((parent) => Effect.callback(this.callRequest(name, input, parent)));
+    return offOwnLane(
+      this,
+      `operation ${name}`,
+      withCallerSpan((parent) => Effect.callback(this.callRequest(name, input, parent)))
+    );
   }
 
   readRequest(link?: Link): Request<Linked<NodeBase<A>>> {
@@ -335,8 +340,12 @@ class LiveInstance<A> implements Instance<A> {
     name: string,
     input: Canonical
   ): Effect.Effect<unknown, ReadError> {
-    return withCallerSpan((parent) =>
-      Effect.callback(place(this.#shared, this.#jobs, name, input, parent, incarnation))
+    return offOwnLane(
+      this,
+      `operation ${name}`,
+      withCallerSpan((parent) =>
+        Effect.callback(place(this.#shared, this.#jobs, name, input, parent, incarnation))
+      )
     );
   }
 
@@ -345,7 +354,11 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   refresh(aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
-    return withCallerSpan((parent) => Effect.callback(this.refreshRequest(aimed, parent)));
+    return offOwnLane(
+      this,
+      "a refresh",
+      withCallerSpan((parent) => Effect.callback(this.refreshRequest(aimed, parent)))
+    );
   }
 
   refreshRequest(aimed: Canonical | undefined, parent: Tracer.AnySpan | undefined): Request<void> {
@@ -353,7 +366,11 @@ class LiveInstance<A> implements Instance<A> {
   }
 
   refreshPinned(incarnation: number, aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
-    return routeRefresh(this.#shared, this.#jobs, aimed, incarnation);
+    return offOwnLane(
+      this,
+      "a refresh",
+      routeRefresh(this.#shared, this.#jobs, aimed, incarnation)
+    );
   }
 
   inspect(): InstanceReading {

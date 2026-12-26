@@ -2408,6 +2408,8 @@ describe("the glue model", () => {
 //   once that close ends, with no read after it.
 // - postMarks: every post that ends on a live incarnation, whatever its end, leaves the value
 //   Stale in the update that ends it, read from the runtime's events.
+// - ownLaneRefused: a `relay` body, which awaits a post of its own node through its handle, is
+//   refused at once and runs to its end, though it shares the lane with the post it awaits.
 // A failure names its seed and its check, so it replays.
 const lifecycleSeeds = 150;
 /** Lets the forked fibers and the scheduler's jobs run for a while. */
@@ -2428,7 +2430,8 @@ type LifecycleCheck =
   | "staleRefreshLands"
   | "evictRests"
   | "retryDuringClose"
-  | "postMarks";
+  | "postMarks"
+  | "ownLaneRefused";
 /** What the seeds reached, counted where it happens, so each check is shown to have been tried. */
 const lifecycleReached: Record<LifecycleCheck, number> = {
   lastCallerLeaves: 0,
@@ -2442,6 +2445,7 @@ const lifecycleReached: Record<LifecycleCheck, number> = {
   evictRests: 0,
   retryDuringClose: 0,
   postMarks: 0,
+  ownLaneRefused: 0,
 };
 type LifecycleStep =
   | "read"
@@ -2451,6 +2455,7 @@ type LifecycleStep =
   | "leaveSave"
   | "post"
   | "leavePost"
+  | "relay"
   | "refresh"
   | "leaveRefresh"
   | "stale"
@@ -2470,6 +2475,7 @@ const lifecycleWeights: Record<LifecycleStep, number> = {
   leaveSave: 1,
   post: 1,
   leavePost: 1,
+  relay: 1,
   refresh: 2,
   leaveRefresh: 1,
   stale: 1,
@@ -2567,6 +2573,11 @@ const runLifecycle = (
       const refreshCalled = shards.map(() => false);
       const saveCallers: Array<SaveCaller> = [];
       const posters: Array<Fiber.Fiber<unknown>> = [];
+      // Each relay body's end: refused once its awaited post was refused, else still waiting.
+      const relays: Array<{ shard: number; refused: boolean }> = [];
+      // A shard's post through its handle, set once the handles are made: the class cannot name
+      // its own handle's type.
+      let postOf = (_shard: number): Effect.Effect<void, unknown> => Effect.void;
       const readers = shards.map((): Array<Fiber.Fiber<unknown>> => []);
       // The saves let finish with every caller gone, and with every caller leaving in that turn.
       const leftBefore = new Set<number>();
@@ -2670,6 +2681,15 @@ const runLifecycle = (
               },
               { admission: "queue", timeout: "unbounded", invalidates: "always" }
             ),
+            relay: Frond.Operation(
+              function* (ctx) {
+                const relay = { shard: ctx.key.shard, refused: false };
+                relays.push(relay);
+                const exit = yield* Effect.exit(postOf(ctx.key.shard));
+                relay.refused = Exit.isFailure(exit) && String(exit).includes("on its own lane");
+              },
+              { admission: "queue", timeout: "unbounded" }
+            ),
           },
           refresh: Frond.Refresh(
             function* (ctx) {
@@ -2698,6 +2718,7 @@ const runLifecycle = (
       ) {}
       const handles = shards.map((shard) => runtime.handle(Ledger, { shard }));
       const handleOf = (shard: number) => handles[shard] ?? (handles[0] as (typeof handles)[0]);
+      postOf = (shard) => handleOf(shard).operations.post();
       const stateOf = (shard: number) =>
         Realm.untracked(realm, (read) => read(handleOf(shard).state))._tag;
       const pageOf = (shard: number) =>
@@ -2825,6 +2846,9 @@ const runLifecycle = (
             break;
           case "leavePost":
             pickOne(pending(posters))?.interruptUnsafe();
+            break;
+          case "relay":
+            posters.push(yield* fork(handleOf(shard).operations.relay()));
             break;
           case "refresh": {
             const own = refreshers[shard] ?? [];
@@ -3050,6 +3074,13 @@ const runLifecycle = (
           );
         }
       }
+      // A relay body that started was refused, whatever else its lane held.
+      for (const relay of relays) {
+        lifecycleReached.ownLaneRefused += 1;
+        if (!relay.refused) {
+          fault("ownLaneRefused", `a relay on shard ${relay.shard} was not refused`);
+        }
+      }
       // Every post that ended on a live incarnation left its value Stale: replayed from the events,
       // each incarnation's value starts Current and moves with each validity change.
       yield* lifecycleTurns;
@@ -3139,6 +3170,10 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("postMarks")).toEqual([]);
   });
 
+  test("a body that awaits a call of its own node is refused, not left waiting", async () => {
+    expect(await lifecycleFaults("ownLaneRefused")).toEqual([]);
+  });
+
   test("the seeds reach every check", async () => {
     for (let seed = 1; seed <= lifecycleSeeds; seed += 1) {
       await (lifecycleRuns.get(seed) ?? runLifecycle(seed));
@@ -3159,6 +3194,7 @@ describe("the lifecycle model", () => {
       evictRests: true,
       retryDuringClose: true,
       postMarks: true,
+      ownLaneRefused: true,
     });
   });
 });

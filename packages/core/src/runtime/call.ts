@@ -26,6 +26,7 @@ import {
   reportDefect,
 } from "./instanceState";
 import type { Jobs } from "./job";
+import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
 import { openStage, stoppedStage, writeStage } from "./stage";
 import { callValidity } from "./validity";
@@ -151,7 +152,13 @@ export const startCall = <A>(
             record.bodyStarted = true;
             // The call's own scope: what the body adds to it is released as the body ends, before
             // its callers are answered, so a node that lives long holds nothing of a settled call.
-            return callScoped(body(ctx, record));
+            return callScoped(
+              onLane(
+                shared.self ?? shared,
+                `${call.kind} ${call.name} of ${options.name ?? "a node"}`,
+                body(ctx, record)
+              )
+            );
           })
         ),
         number,
