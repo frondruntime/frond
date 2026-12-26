@@ -40,6 +40,7 @@ skill differs from them.
 | `sorus-stages-and-live-data` | writes held until asynchronous work ends, optimistic writes, and state from a request or a socket |
 | `sorus-saving-and-history` | snapshots, restore, undo, redo, and a log of every write |
 | `sorus-forms` | forms with `@frondruntime/sorus-form`: fields, validation, issue codes, submit, and the React hooks |
+| `sorus-machines` | state that moves through named steps, with `@frondruntime/sorus-machine` (beta): the table, handlers, commands, and the runner |
 | `sorus-testing-and-errors` | a test of code on Sorus, and an error to trace |
 | `sorus-from-mobx` | code moving from MobX |
 

@@ -64,9 +64,11 @@ settled.
   `skills-lock.json`. Load `sorus-overview` first for any code that uses Sorus, then the task's
   skill (`sorus-state`, `sorus-with-effect`, `sorus-react-components`,
   `sorus-stages-and-live-data`, `sorus-saving-and-history`, `sorus-testing-and-errors`,
-  `sorus-from-mobx`, `sorus-forms`). They are generated output: never hand-edit them. When Sorus's pin moves, run
-  `npx skills add frondruntime/sorus -s '*' -a claude-code -y` from the root and commit the result
-  with the bump, so the skills match the pinned version.
+  `sorus-from-mobx`, `sorus-forms`, `sorus-machines`). They are generated output: never hand-edit
+  them. When Sorus's pin moves, the vendored Sorus skills move to the commit of the matching Sorus
+  release tag in the same change: run `npx skills add frondruntime/sorus -s '*' -a claude-code -y`
+  from the root, check that `skills-lock.json` names that commit, and commit the result with the
+  bump.
 
 ## Setup
 

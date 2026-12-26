@@ -111,7 +111,7 @@ Open a file under `references/` when its condition holds.
 | File | Read when |
 | --- | --- |
 | [forms.md](references/forms.md) | declaring a form, its starts, its rules, its checks, its issue codes, and its submit |
-| [forms-react.md](references/forms-react.md) | the React hooks, every call and member a part answers, and every error the kit throws |
+| [forms-react.md](references/forms-react.md) | installing the packages, the React hooks, every call and member a part answers, and every error the kit throws |
 
 ## Another skill applies
 

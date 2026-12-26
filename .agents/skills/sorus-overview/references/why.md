@@ -140,7 +140,7 @@ owned by this project and not by Effect's maintainers.
 
 ## When to pick it
 
-Sorus fits state an application models and derives: forms, lists loaded from
+Sorus fits state an application models and derives: forms, flows that move through named steps, lists loaded from
 a server, messages streamed into rows, and sorted, totaled views over them. A write to one row reruns only that row's readers, and a view
 moves that row's key instead of sorting every row. Per-frame work (a chart, a
 simulation) reads through `Realm.untracked` from its own loop and keeps

@@ -139,6 +139,7 @@ Open a file under `references/` when its condition holds.
 | [lifecycles.md](references/lifecycles.md) | Read when state comes from outside Sorus. Start a listener when a value gains its first observer and stop it after the last, stand for outside state with an atom, hold a value observed, and dispose a realm to end everything it runs. |
 | [live-data.md](references/live-data.md) | Read when state comes from a socket or a server. Open a socket while a value is observed and reconnect after a drop, write each event in one update, refetch without losing row identity, and keep an aborted request from writing. |
 | [async-state.md](references/async-state.md) | Read when a value comes from a request. Load a promise into a value while it is observed, map its failure into the value, and keep the status and retry policy in the request library. |
+| [recipes.md](references/recipes.md) | Read when asking how to load server data, change it, give a model a service, or wrap a third-party client, or when checking a habit from another state library against what Sorus does instead. |
 
 ## Another skill applies
 
