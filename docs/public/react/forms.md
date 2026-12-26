@@ -25,6 +25,18 @@ ends the submit `Invalid` and moves focus to the field. Outside a form, `Frond.r
 
 <!-- region forms.tsx#form -->
 
+## A draft held by a node
+
+`useForm` disposes its form when the component unmounts, so a draft that must outlive its screen
+belongs to a node. `RoomDraft` makes the form on the runtime's realm in its acquire and disposes it
+in the release, so the draft keeps its text while the node lives and goes when the node is evicted.
+A component reads it with `useNode` and submits it with `useSubmit` as before. A submit started
+outside React runs `form.submit` itself and settles both refusals: `FormInvalidError` means the
+form already shows its issues, and `FormSubmittingError` means another submit holds the form and
+goes on.
+
+<!-- region forms.tsx#draft -->
+
 ## Rules
 
 - Unwrap a call before `run` answers. A call passed as it is ends every submit `Failure`, a failure under
@@ -36,6 +48,11 @@ ends the submit `Invalid` and moves focus to the field. Outside a form, `Frond.r
 - Put Sorus React's `RealmProvider` under `FrondProvider`, with the realm the runtime started with,
   because `useForm` makes the form in the provider's realm and `FrondProvider` gives none.
 - Reset or change a form after the call answers, from the component or the form's own methods, never inside a `Frond.Journal.update` recipe. `form.reset()` runs its own `Realm.update`, which Sorus refuses inside a stage recipe (`sorus/realm-write-in-recipe`): the section dies and nothing of its stage lands. A reset after the stage lands is a separate update, so a watcher can see the operation's result with the draft still filled for one notification.
+- Make a form that outlives its screen in a node's acquire, on `context.realm`, with
+  `Form.dispose` as its release ([Lifetime and cleanup](../failures/lifetime.md)). Evicting the
+  node interrupts a submit still running on it.
+- Settle `FormInvalidError` and `FormSubmittingError` where a submit starts outside `useSubmit`.
+  `useSubmit` already does: its promise rejects only when `run` dies.
 - Pass the handler as `<form action>`, not `onSubmit`: a submit that dies rejects the handler's
   promise, which React sends to the error boundary only from an action.
 

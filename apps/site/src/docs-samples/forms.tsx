@@ -1,10 +1,10 @@
 // Printed by docs/public/react/forms.md.
 import { Frond } from "@frondruntime/core";
-import { FrondProvider, useHandle } from "@frondruntime/react";
+import { FrondProvider, useHandle, useNode } from "@frondruntime/react";
 import { Box, type Realm, Source } from "@frondruntime/sorus";
 import { Form } from "@frondruntime/sorus-form";
 import { useField, useForm, usePartState, useSubmit } from "@frondruntime/sorus-form-react";
-import { RealmProvider } from "@frondruntime/sorus-react";
+import { RealmProvider, useValue } from "@frondruntime/sorus-react";
 import { Effect, Schema } from "effect";
 
 // #region lobby
@@ -123,4 +123,66 @@ export function NewRoomScreen(props: { readonly runtime: Frond.Runtime; readonly
     </FrondProvider>
   );
 }
+// #endregion
+
+// #region draft
+// The draft outlives the screen: a node made it, so leaving the screen keeps what was typed.
+export class RoomDraft extends Frond.Node(
+  { name: "RoomDraft", key: Frond.Key.singleton(), result: Frond.Result.type<NewRoom>() },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        return yield* Effect.acquireRelease(
+          Effect.sync(() => NewRoom.make(context.realm)),
+          (form) => Effect.sync(() => Form.dispose(form))
+        );
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
+// The run of a draft's submit: a created room empties the draft.
+const createFromDraft =
+  (lobby: Frond.OperationsOf<typeof Lobby>, draft: NewRoom) =>
+  (output: { readonly title: string }) =>
+    createRoom(lobby, draft)(output).pipe(Effect.tap(() => Effect.sync(() => draft.reset())));
+
+export function DraftForm() {
+  const draft = useNode(RoomDraft).result;
+  const lobby = useHandle(Lobby);
+  // `useSubmit` already settles issues and a refused second submit on the form.
+  const submit = useSubmit(draft, createFromDraft(lobby.operations, draft));
+  const isBusy = useValue(draft.$isBusy);
+  const title = useField(draft.fields.title);
+  return (
+    <form action={submit}>
+      <input
+        id={title.id}
+        aria-label="Title"
+        value={title.value}
+        onChange={(event) => title.onChange(event.target.value)}
+        ref={title.ref}
+      />
+      {title.error === undefined ? null : <p id={title.errorId}>{messages[title.error.code]}</p>}
+      <button type="submit" disabled={isBusy}>
+        Create
+      </button>
+    </form>
+  );
+}
+
+// A submit started outside React, such as from a keyboard shortcut. The form shows its issues
+// and the submit already running goes on, so both refusals end the submit with nothing to do.
+export const submitDraft = (runtime: Frond.Runtime) =>
+  Effect.gen(function* () {
+    const { result: draft } = yield* runtime.handle(RoomDraft).read;
+    yield* draft.submit(createFromDraft(runtime.handle(Lobby).operations, draft)).pipe(
+      Effect.asVoid,
+      Effect.catchTags({
+        FormInvalidError: () => Effect.void,
+        FormSubmittingError: () => Effect.void,
+      })
+    );
+  });
 // #endregion
