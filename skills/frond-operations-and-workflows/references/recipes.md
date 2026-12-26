@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/work/recipes.md.
 
-Sections: Load more by cursor, Pages by number, An answer outside the protocol, A confirmation over two nodes, Clear a node when its screen is left, Write this instead, See also.
+Sections: Load more by cursor, Pages by number, An answer outside the protocol, A confirmation over two nodes, Clear a node when its screen is left, A state machine held by a node, Write this instead, See also.
 
 ## Load more by cursor
 
@@ -303,6 +303,95 @@ const FeedRoute = () => {
   }, [handle]);
   return <Suspense fallback="Loading">{cleared === handle ? <FeedRows /> : "Loading"}</Suspense>;
 };
+```
+
+## A state machine held by a node
+
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies.
+
+`InviteFlow` here is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale ([Sorus Machines](https://sorus.frondruntime.dev/docs/machines/machines) declares one).
+
+An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
+
+```ts
+import { Frond } from "@frondruntime/core";
+import { Machine } from "@frondruntime/sorus-machine";
+import { Context, Effect } from "effect";
+
+// How the app delivers an invite. The host and each test provide it.
+export const DeliverInvite = Context.Reference<(roomId: string) => Effect.Effect<string, Error>>(
+  "app/DeliverInvite",
+  { defaultValue: () => () => Effect.die("app/DeliverInvite is not provided") }
+);
+
+// The machine lives as long as the node: the acquire makes it on the runtime's realm, and its
+// scope holds the runner, so an evict or `stop` detaches it and interrupts a delivery in flight.
+export class Invite extends Frond.Node(
+  {
+    name: "Invite",
+    key: Frond.Key.structure<{ readonly roomId: string }>(),
+    result: Frond.Result.type<InviteFlow>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* (context) {
+        const flow = InviteFlow.make(context.realm, { _tag: "Idle" });
+        const deliver = yield* DeliverInvite;
+        yield* Machine.attachScoped(flow, {
+          run: (command) =>
+            deliver(context.key.roomId).pipe(
+              Effect.matchEffect({
+                onSuccess: (code) =>
+                  Effect.sync(() =>
+                    flow.send({ _tag: "Delivered", attempt: command.attempt, code })
+                  ),
+                onFailure: (error) =>
+                  Effect.sync(() =>
+                    flow.send({ _tag: "Failed", attempt: command.attempt, error: error.message })
+                  ),
+              })
+            ),
+          // A delivery that dies sends Failed, so the machine never waits for a reply forever.
+          onCrash: (command) => ({ _tag: "Failed", attempt: command.attempt, error: "crashed" }),
+        });
+        return flow;
+      },
+      { timeout: "5 seconds" }
+    ),
+    operations: {
+      // A send moves the machine outside any journal stage: the move lands at once, and the
+      // operation answers the state it left. A second tap while it waits is the table's to refuse.
+      send: Frond.Operation(
+        function* (context) {
+          const flow = context.result;
+          return yield* Effect.sync(() => {
+            const state = flow.peek();
+            flow.send({
+              _tag: "Send",
+              attempt: state._tag === "Sending" ? state.attempt : Date.now(),
+            });
+            return flow.peek()._tag;
+          });
+        },
+        { admission: "queue", timeout: "5 seconds" }
+      ),
+    },
+  }
+) {}
+```
+
+`Machine.check` reads the table: every state is reachable, every state can reach `Sent`, and the crash event `Failed` ends the wait in `Sending`. A new state that waits fails the test until its crash event is named.
+
+```ts
+import { expect, test } from "bun:test";
+import { Machine } from "@frondruntime/sorus-machine";
+import { definition } from "./machine";
+
+test("every state of the invite is reachable, ends, and stops waiting on a crash", () => {
+  expect(
+    Machine.check(definition, { initial: "Idle", final: ["Sent"], crashed: { Sending: "Failed" } })
+  ).toEqual({ unreachable: [], stuck: [], waitsForever: [] });
+});
 ```
 
 ## Write this instead

@@ -410,7 +410,7 @@ Open a file under `references/` when its condition holds.
 | [validity.md](references/validity.md) | Read when a node's value can go stale and a screen should keep showing it while a refresh fetches again. |
 | [server-data.md](references/server-data.md) | Read when a node loads data from a server, or when a screen changes data the server holds and other nodes show. |
 | [workflows.md](references/workflows.md) | Read when work spans several nodes in steps, such as sign-out, or when a step that failed must be put right. |
-| [recipes.md](references/recipes.md) | Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead. |
+| [recipes.md](references/recipes.md) | Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, holding a state machine in a node, or checking a habit against what Frond does instead. |
 
 ## Another skill applies
 

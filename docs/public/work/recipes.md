@@ -1,6 +1,6 @@
 ---
 title: Recipes
-description: Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, or checking a habit against what Frond does instead.
+description: Read when paging a list, failing on an answer outside the protocol, confirming across two nodes, clearing a node when its screen is left, holding a state machine in a node, or checking a habit against what Frond does instead.
 ---
 
 ## Load more by cursor
@@ -38,6 +38,20 @@ The route evicts the node when it is left, and again on entry before anything re
 The rows render only after the entry's eviction answers, so a visit starts no read before React has committed it: a transition into the route that is abandoned first loads nothing. Entry also discards what the node already holds, so a `Feed` warmed ahead of the visit is read twice, and a hidden `Activity` pre-render of the route starts no read. Never put the route under a `Preload` or a `useNode` of `Feed`: under `StrictMode` the entry's eviction and that reader restart each other, and the node is read without end.
 
 <!-- region recipes.leave.tsx#leave -->
+
+## A state machine held by a node
+
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies.
+
+`InviteFlow` here is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale ([Sorus Machines](https://sorus.frondruntime.dev/docs/machines/machines) declares one).
+
+An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
+
+<!-- region machine.ts#machine -->
+
+`Machine.check` reads the table: every state is reachable, every state can reach `Sent`, and the crash event `Failed` ends the wait in `Sending`. A new state that waits fails the test until its crash event is named.
+
+<!-- region machine.test.ts#check -->
 
 ## Write this instead
 
