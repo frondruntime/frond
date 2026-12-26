@@ -25,12 +25,13 @@ export const start = (realm: Realm) =>
 
 export const boot = Effect.suspend(() => start(Realm.make()));
 
-// A hot reload starts the next app, hands it to the tree, and only then shuts the old one down,
-// so the mounted tree never reads a runtime that is stopping.
-export const reload = (current: App, render: (app: App) => void) =>
+// A hot reload starts the next app and waits until the tree has committed it, then shuts the old
+// one down, so the mounted tree never reads a runtime that is stopping. With React, `render` calls
+// `root.render` inside `flushSync`, which returns once the tree has committed. A failed handoff shuts the next app down and keeps the old.
+export const reload = (current: App, render: (app: App) => Promise<void>) =>
   Effect.gen(function* () {
     const next = yield* boot;
-    render(next);
+    yield* Effect.tryPromise(() => render(next)).pipe(Effect.onError(() => shutdown(next)));
     yield* shutdown(current);
     return next;
   });

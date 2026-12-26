@@ -15,7 +15,7 @@ The test reads `Transport`, stops the runtime, and checks that the socket closed
 
 ## A host app
 
-The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and hands it to the tree before the old one shuts down ([React](../react/react.md)).
+The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and waits until the tree has committed it before the old one shuts down; with React, `render` calls `root.render` inside `flushSync` from `react-dom`, since `root.render` alone returns before the tree commits ([React](../react/react.md)). A handoff that fails shuts the next app down and keeps the old one.
 
 <!-- region host.ts#host -->
 

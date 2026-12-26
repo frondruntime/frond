@@ -30,7 +30,8 @@ test("a reload hands over the next app before the old one closes", async () => {
   const first = await Effect.runPromise(boot.pipe(withSocket(lifetime)));
   const rendered: App[] = [];
   const next = await Effect.runPromise(
-    reload(first, (app) => {
+    reload(first, async (app) => {
+      await Promise.resolve();
       rendered.push(app);
       lifetime.push("rendered");
     }).pipe(withSocket(lifetime))
@@ -46,4 +47,21 @@ test("a reload hands over the next app before the old one closes", async () => {
   expect(Realm.status(next.realm)).toBe("open");
   await Effect.runPromise(shutdown(next));
   expect(Realm.status(next.realm)).toBe("disposed");
+});
+
+test("a reload whose handoff fails shuts the next app down and keeps the old one", async () => {
+  const lifetime: string[] = [];
+  const first = await Effect.runPromise(boot.pipe(withSocket(lifetime)));
+  let next: App | undefined;
+  const exit = await Effect.runPromiseExit(
+    reload(first, async (app) => {
+      next = app;
+      throw new Error("the tree refused");
+    }).pipe(withSocket(lifetime))
+  );
+  expect(Exit.isFailure(exit)).toBe(true);
+  expect(next && Realm.status(next.realm)).toBe("disposed");
+  expect(Realm.status(first.realm)).toBe("open");
+  expect(lifetime).toEqual(["opened with token-ada", "opened with token-ada", "closed"]);
+  await Effect.runPromise(shutdown(first));
 });

@@ -90,7 +90,7 @@ test("stop waits for the socket the acquire opened to close", () => {
 
 ## A host app
 
-The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and hands it to the tree before the old one shuts down ([React](https://frondruntime.dev/docs/react/react)).
+The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and waits until the tree has committed it before the old one shuts down; with React, `render` calls `root.render` inside `flushSync` from `react-dom`, since `root.render` alone returns before the tree commits ([React](https://frondruntime.dev/docs/react/react)). A handoff that fails shuts the next app down and keeps the old one.
 
 ```ts
 import { Frond } from "@frondruntime/core";
@@ -118,12 +118,13 @@ export const start = (realm: Realm) =>
 
 export const boot = Effect.suspend(() => start(Realm.make()));
 
-// A hot reload starts the next app, hands it to the tree, and only then shuts the old one down,
-// so the mounted tree never reads a runtime that is stopping.
-export const reload = (current: App, render: (app: App) => void) =>
+// A hot reload starts the next app and waits until the tree has committed it, then shuts the old
+// one down, so the mounted tree never reads a runtime that is stopping. With React, `render` calls
+// `root.render` inside `flushSync`, which returns once the tree has committed. A failed handoff shuts the next app down and keeps the old.
+export const reload = (current: App, render: (app: App) => Promise<void>) =>
   Effect.gen(function* () {
     const next = yield* boot;
-    render(next);
+    yield* Effect.tryPromise(() => render(next)).pipe(Effect.onError(() => shutdown(next)));
     yield* shutdown(current);
     return next;
   });
