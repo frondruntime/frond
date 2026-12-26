@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.0-beta.2](https://github.com/frondruntime/frond/compare/react-v1.0.0-beta.1...react-v1.0.0-beta.2) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** an operation writes with Frond.Journal.stage and Frond.Journal.update in place of context.update, takes optimistic on the stage, and uses Frond.Journal.invalidate or confirm in place of context.validity
+
+### Features
+
+* **core:** a runtime is AsyncDisposable and stops on await using ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* **core:** defects "opaque" on every body kind keeps a defect's text out of every outlet ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* **core:** operation bodies write through Frond.Journal stages, and Frond.Operation drops optimistic and the call-held validity ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* move to Sorus 1.0.0-beta.2 ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* **react:** failureOf reads the outcome a hook threw ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+
+
+### Bug Fixes
+
+* **core:** a caller that leaves as its call settles no longer interrupts the call ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* **core:** stop starts its shutdown even if a step before it throws ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+* **hub:** a request takes only an answer of the kind it asked for ([f05717a](https://github.com/frondruntime/frond/commit/f05717a3118d9593ab21950b83437ab9fbf8fde4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-beta.2
+  * peerDependencies
+    * @frondruntime/core bumped from 1.0.0-beta.1 to 1.0.0-beta.2
+
 ## [1.0.0-beta.1](https://github.com/frondruntime/frond/compare/react-v1.0.0-beta.0...react-v1.0.0-beta.1) (2026-12-23)
 
 
