@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Box, type Computed, Realm, Source, type UpdateRecord } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { Frond } from "../../src/index";
 import { Testing, type TestRuntime } from "../../src/testing";
@@ -1676,6 +1676,12 @@ const ledgerOf = () => {
           },
           { timeout: "unbounded", admission: "queue", invalidates: "always" }
         ),
+        rename: Frond.Operation(
+          function* () {
+            yield* Deferred.await(gate);
+          },
+          { timeout: "unbounded", admission: "reject", invalidates: "always" }
+        ),
         slow: Frond.Operation(
           function* () {
             yield* Effect.never;
@@ -1733,6 +1739,65 @@ describe('an operation declared invalidates: "always"', () => {
           value: peek(runtime.realm, node.result),
           state: peek(runtime.realm, ledger.validity.state)._tag,
         }).toEqual({ value: 0, state: "Stale" });
+      })
+    ));
+
+  test("marks nothing for a call refused at admission, whose body never started", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Ledger, gate } = ledgerOf();
+        const ledger = runtime.handle(Ledger);
+        yield* ledger.read;
+        const first = yield* Effect.forkChild(ledger.operations.rename());
+        yield* turns;
+        const refused = yield* Effect.exit(ledger.operations.rename());
+        const atRefusal = peek(runtime.realm, ledger.validity.state)._tag;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(first);
+        expect({
+          refused: Exit.isFailure(refused),
+          atRefusal,
+          afterFirst: peek(runtime.realm, ledger.validity.state)._tag,
+        }).toEqual({ refused: true, atRefusal: "Current", afterFirst: "Stale" });
+      })
+    ));
+
+  test("marks nothing for a queued call whose caller left before its body started", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Ledger, gate } = ledgerOf();
+        const ledger = runtime.handle(Ledger);
+        const node = yield* ledger.read;
+        const changes: Array<Frond.RuntimeEvent> = [];
+        yield* Effect.forkChild(
+          Stream.runForEach(runtime.events, (event) =>
+            Effect.sync(() => {
+              if (event._tag === "ValidityChanged" || event._tag === "CallStarted") {
+                changes.push(event);
+              }
+            })
+          ),
+          { startImmediately: true }
+        );
+        const first = yield* Effect.forkChild(ledger.operations.post("wait"));
+        yield* turns;
+        const queued = yield* Effect.forkChild(ledger.operations.post("succeed"));
+        yield* turns;
+        yield* Fiber.interrupt(queued);
+        yield* turns;
+        const atLeave = peek(runtime.realm, ledger.validity.state)._tag;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(first);
+        yield* turns;
+        expect({
+          atLeave,
+          value: peek(runtime.realm, node.result),
+          seen: changes.map((event) => event._tag),
+        }).toEqual({
+          atLeave: "Current",
+          value: 1,
+          seen: ["CallStarted", "ValidityChanged"],
+        });
       })
     ));
 
