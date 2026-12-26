@@ -83,9 +83,12 @@ export const callJournal = <A>(
   // The call still runs on the incarnation it started on: the lane's running call, and the record
   // the instance keeps for it, which a close that gave up on it has removed.
   const running = () => live(shared.cell, job) && shared.calls?.get(job) === record;
-  // Whether a recipe threw during the landing or applying under way, told apart from Sorus
-  // refusing it and from a watcher's throw, which are the section's alone.
-  let recipeThrew = false;
+  // What a recipe last threw on a replay, so a throw as a stage lands or applies is told to be
+  // the recipe's, and not Sorus refusing it or a watcher's, which are the section's alone, by
+  // being that same value.
+  let recipeThrow: { readonly failure: unknown } | undefined;
+  const threwByRecipe = (failure: unknown) =>
+    recipeThrow !== undefined && recipeThrow.failure === failure;
 
   // The one way a root stage ends: it lands when `land` says so, the call still runs and no
   // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves
@@ -98,12 +101,12 @@ export const callJournal = <A>(
     let thrown = stoppedStage(held.stage);
     let replayed = thrown !== undefined;
     if (land && thrown === undefined) {
-      recipeThrew = false;
+      recipeThrow = undefined;
       try {
         landStage(held.stage);
       } catch (failure) {
         thrown = { failure };
-        replayed = recipeThrew;
+        replayed = threwByRecipe(failure);
       }
     }
     dropStage(held.stage);
@@ -174,14 +177,14 @@ export const callJournal = <A>(
         : answer(endRoot(held, false));
     }
     if (Exit.isSuccess(ended) && isOpen(held.stage)) {
-      recipeThrew = false;
+      recipeThrow = undefined;
       try {
         Stage.apply(held.stage);
         held.parent.word = held.word ?? held.parent.word;
         return ended;
       } catch (failure) {
         dropStage(held.stage);
-        if (recipeThrew) record.replayed = { failure };
+        if (threwByRecipe(failure)) record.replayed = { failure };
         return answer({ failure });
       }
     }
@@ -217,9 +220,8 @@ export const callJournal = <A>(
       try {
         recipe(read, write);
       } catch (failure) {
-        recipeThrew = true;
-        if (sealed !== undefined) throw new OpaqueDefect(sealed);
-        throw failure;
+        recipeThrow = { failure: sealed === undefined ? failure : new OpaqueDefect(sealed) };
+        throw recipeThrow.failure;
       }
     };
   };

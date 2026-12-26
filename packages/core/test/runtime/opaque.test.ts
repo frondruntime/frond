@@ -3,8 +3,8 @@
 // tracer the host provided, the log lines of a logger it provided, and the caller's outcome. The
 // report is still filed, naming the node, the body and the span it ran in.
 import { describe, expect, test } from "bun:test";
-import { Realm } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Fiber, Logger, Stream, Tracer } from "effect";
+import { Box, Realm } from "@frondruntime/sorus-effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Logger, Stream, Tracer } from "effect";
 import { Frond } from "../../src/index";
 import { errorOf, run, turns } from "./runtimeTestFixtures";
 
@@ -298,5 +298,84 @@ describe('a body declared with defects: "opaque"', () => {
     const { reports } = await finish();
     expect(reports.map((report) => report.node?.name)).toEqual(["Ledger"]);
     expect(Frond.Report.from(caller)).toBe(reports[0]);
+  });
+});
+
+describe("a span the body scoped", () => {
+  test("a span the body scoped receives no opaque defect text", async () => {
+    const spans: Tracer.Span[] = [];
+    const runtime = await Effect.runPromise(
+      Frond.Runtime.start({ realm: Realm.make(), closeTimeout: "unbounded" })
+    );
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(Box.make(ctx.realm, 0));
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          reserve: Frond.Operation(
+            function* () {
+              spans.push(yield* Effect.makeSpanScoped("reserve"));
+              yield* Effect.die(new Error("private input"));
+            },
+            { admission: "queue", timeout: "unbounded", defects: "opaque" }
+          ),
+        },
+      }
+    ) {}
+    const answer = await Frond.runEffect(runtime.handle(Vault).operations.reserve());
+    await Effect.runPromise(runtime.stop);
+    expect(answer._tag === "Defect" && String(answer.defect)).toBe(
+      "OpaqueDefect: Vault.reserve crashed"
+    );
+    const ended = spans[0]?.status;
+    if (ended?._tag !== "Ended" || !Exit.isFailure(ended.exit))
+      throw new Error("missing failed span");
+    expect(Cause.pretty(ended.exit.cause)).not.toContain("private input");
+  });
+
+  test("a span closed by the call scope receives no opaque recipe text", async () => {
+    const spans: Tracer.Span[] = [];
+    const runtime = await Effect.runPromise(
+      Frond.Runtime.start({ realm: Realm.make(), closeTimeout: "unbounded" })
+    );
+    class Vault extends Frond.Node(
+      { name: "Vault", key: Frond.Key.singleton(), result: Frond.Result.type<Box<number>>() },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(Box.make(ctx.realm, 0));
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          reserve: Frond.Operation(
+            function* (ctx) {
+              spans.push(yield* Effect.makeSpanScoped("reserve"));
+              yield* Frond.Journal.stage((stage) =>
+                Frond.Journal.update(stage, (read, write) => {
+                  if (read(ctx.result) === 0) throw new Error("private input");
+                  write(ctx.result, read(ctx.result) - 1);
+                })
+              );
+            },
+            { admission: "queue", timeout: "unbounded", defects: "opaque" }
+          ),
+        },
+      }
+    ) {}
+    const answer = await Frond.runEffect(runtime.handle(Vault).operations.reserve());
+    await Effect.runPromise(runtime.stop);
+    expect(answer._tag === "Defect" && String(answer.defect)).toBe(
+      "OpaqueDefect: Vault.reserve crashed"
+    );
+    const ended = spans[0]?.status;
+    if (ended?._tag !== "Ended" || !Exit.isFailure(ended.exit))
+      throw new Error("missing failed span");
+    expect(Cause.pretty(ended.exit.cause)).not.toContain("private input");
   });
 });

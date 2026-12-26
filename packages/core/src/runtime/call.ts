@@ -155,7 +155,8 @@ export const startCall = <A>(
             // its callers are answered, so a node that lives long holds nothing of a settled call.
             // A stage's recipe that threw owns the answer once the scope has closed, so a stage a
             // finalizer lands counts, and an opaque body's defects are replaced after both, so
-            // neither a finalizer's defect nor a recipe's throw escapes with its own text.
+            // neither a finalizer's defect nor a recipe's throw escapes with its own text. The
+            // body's own defect is replaced inside the scope too, before a span it scoped ends.
             return opaqueDefects(
               stageAnswer(
                 record,
@@ -163,7 +164,7 @@ export const startCall = <A>(
                   onLane(
                     shared.self ?? shared,
                     `${call.kind} ${call.name} of ${options.name ?? "a node"}`,
-                    body.run(ctx, record)
+                    opaqueDefects(body.run(ctx, record), body.opaque, body.where)
                   )
                 )
               ),

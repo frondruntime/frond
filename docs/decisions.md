@@ -319,8 +319,10 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   in that defect, so no stage outlives its section. Any throw as a stage lands or applies that
   no recipe threw, Sorus refusing it that way or a watcher's, is the section's defect only, and
   leaves the call's answer to the body; a recipe's throw, even a Sorus error from inside it, owns
-  the answer. Why: telling them apart by the error's class handed a recipe's Sorus error to the
-  section and a watcher's throw to the answer. A fiber the section starts
+  the answer. A throw is the recipe's when it is the very value the recipe last threw on a
+  replay. Why: telling them apart by the error's class handed a recipe's Sorus error to the
+  section and a watcher's throw to the answer. Edge: a watcher that throws the same primitive a
+  recipe just threw, such as the same string, is taken for the recipe's throw. A fiber the section starts
   itself with `Effect.fork` is not supported inside a stage; `Effect.timeout`, `Effect.race` and a
   concurrent `Effect.all` join their fibers before the section returns, so they are.
 - A consumer calls `handle.operations.name(input)`, an `Effect<Output, ReadError<E>>` whose `E` is
