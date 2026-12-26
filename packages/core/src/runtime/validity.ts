@@ -136,7 +136,16 @@ export const owedRefresh = <A>(shared: InstanceState<A>, jobs: Jobs): (() => voi
         shared.postedRefresh = undefined;
       }
       const params = baseParams(shared);
-      return addCall(shared, undefined, "refresh", refreshName, params, "latest", incarnation);
+      return addCall(
+        shared,
+        undefined,
+        "refresh",
+        refreshName,
+        params,
+        "latest",
+        false,
+        incarnation
+      );
     });
   };
 };

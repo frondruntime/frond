@@ -88,8 +88,28 @@ export interface OperationContext<
   readonly validity: OperationValidity<V>;
 }
 
-/** What an operation takes beside its body. */
-export interface OperationOptions<T = Timeout> {
+/** What an operation takes beside its body, on a node whose validity follows `V`. */
+export type OperationOptions<
+  T = Timeout,
+  V extends ValidityPolicy = ValidityPolicy,
+> = OperationBaseOptions<T> &
+  ([V] extends [Exclude<ValidityPolicy, "static">]
+    ? {
+        /**
+         * `"always"` marks the node's value stale as every call settles, whatever its end: it
+         * succeeds, fails, dies, times out, is interrupted or superseded, or loses its callers.
+         * For a body that writes where the value came from, which may have reached the server
+         * before it failed. The mark lands in the update that lands or drops the call's staged
+         * writes, so a watched node's refresh lands after them. It is pinned to the call's
+         * incarnation, and it replaces the body's own `confirm` or `invalidate`. A `static` node
+         * has no validity to mark, so it is offered only on a node that may go stale.
+         */
+        readonly invalidates?: "always";
+      }
+    : { readonly invalidates?: never });
+
+/** What every operation takes beside its body. */
+export interface OperationBaseOptions<T = Timeout> {
   /** What a call does when another call of the node runs or waits. Every operation names one. */
   readonly admission: Admission;
   /**
@@ -132,6 +152,7 @@ export interface Operation<
   ): Effect.Effect<Output, Failure, Scope.Scope>;
   readonly admission: Admission;
   readonly optimistic: boolean;
+  readonly invalidates: boolean;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -265,7 +286,7 @@ export const Operation = <
   // The intersection hands the body its context, and checks it against nothing but itself.
   // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
   body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: never) => any),
-  options: OperationOptions<T>
+  options: OperationOptions<T, V>
 ): OperationOf<F, T, A, Views, K, P, V> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an operation");
@@ -283,5 +304,6 @@ export const Operation = <
   return Object.assign(run, {
     admission: options.admission,
     optimistic: options.optimistic === true,
+    invalidates: options.invalidates === "always",
   }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };

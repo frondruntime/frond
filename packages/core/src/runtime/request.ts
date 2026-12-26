@@ -114,6 +114,7 @@ export const place =
       name,
       taken,
       operation.admission,
+      operation.invalidates,
       incarnation
     );
     let left = false;

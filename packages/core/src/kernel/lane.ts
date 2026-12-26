@@ -253,15 +253,16 @@ export const onSettled: Handler<"Settled"> = (start, intent, orders, mint) => {
       const ids = idsOf(phase.call.callers);
       if (phase.call.superseded) {
         // R35 Running + superseded by `latest` → Ready unchanged, whatever its exit; it answers Superseded
+        // and lands nothing, unless its call always marks (R62)
         answerCallers(orders, ids, superseded);
-        return released(cell, phase, phase, orders, mint);
+        const valuation = settledValuation(phase, exit, intent.word, at, false);
+        return released(cell, phase, valuation, orders, mint);
       }
       // R36 Running + any settle → Ready with the value it had: a call never replaces the result.
-      // One its callers all left lands nothing; any other moves the value's validity (R60, R61).
+      // One its callers all left lands nothing; any other moves the value's validity (R60, R61),
+      // and one that always marks marks it either way (R62).
       answerCallers(orders, ids, { _tag: "Exit", exit: exit.exit });
-      const valuation = deserted(phase.call)
-        ? phase
-        : settledValuation(phase, exit, intent.word, at);
+      const valuation = settledValuation(phase, exit, intent.word, at, !deserted(phase.call));
       return released(cell, phase, valuation, orders, mint);
     }
     default:

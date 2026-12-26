@@ -1627,3 +1627,176 @@ describe("an operation body's validity word", () => {
       )
     ));
 });
+
+/**
+ * A ledger whose `post` writes 1 to its box and always marks the value stale, ending as its input
+ * says; `slow` times out after a second. Its refresh counts.
+ */
+const ledgerOf = () => {
+  const log = { refreshes: 0, seenAtRefresh: [] as Array<number> };
+  const gate = Deferred.makeUnsafe<void>();
+  class Ledger extends Frond.Node(
+    {
+      name: "Ledger",
+      key: Frond.Key.singleton(),
+      result: Frond.Result.type<Box<number>>(),
+      resultValidity: { policy: "manual" },
+    },
+    {
+      acquire: Frond.Acquire(
+        function* (ctx) {
+          return yield* Effect.succeed(Box.make(ctx.realm, 0));
+        },
+        { timeout: "unbounded" }
+      ),
+      refresh: Frond.Refresh(
+        function* (ctx) {
+          log.refreshes += 1;
+          log.seenAtRefresh.push(Realm.untracked(ctx.realm, (read) => read(ctx.result)));
+          yield* Effect.void;
+        },
+        { timeout: "unbounded" }
+      ),
+      operations: {
+        post: Frond.Operation(
+          function* (ctx, ending: "succeed" | "confirm" | "fail" | "die" | "wait") {
+            ctx.update((_read, write) => write(ctx.result, 1));
+            if (ending === "confirm") {
+              yield* ctx.validity.confirm;
+            }
+            if (ending === "fail") {
+              return yield* Effect.fail("offline" as const);
+            }
+            if (ending === "die") {
+              return yield* Effect.die("crashed");
+            }
+            if (ending === "wait") {
+              yield* Deferred.await(gate);
+            }
+          },
+          { timeout: "unbounded", admission: "queue", invalidates: "always" }
+        ),
+        slow: Frond.Operation(
+          function* () {
+            yield* Effect.never;
+          },
+          { timeout: "1 second", admission: "queue", invalidates: "always" }
+        ),
+      },
+    }
+  ) {}
+  return { Ledger, log, gate };
+};
+
+describe('an operation declared invalidates: "always"', () => {
+  for (const ending of ["succeed", "confirm", "fail", "die"] as const) {
+    test(`marks the value stale when its body ends with ${ending}`, () =>
+      clocked((runtime) =>
+        Effect.gen(function* () {
+          const { Ledger } = ledgerOf();
+          const ledger = runtime.handle(Ledger);
+          yield* ledger.read;
+          yield* Effect.exit(ledger.operations.post(ending));
+          expect(peek(runtime.realm, ledger.validity.state)._tag).toBe("Stale");
+        })
+      ));
+  }
+
+  test("marks the value stale when its body times out", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Ledger } = ledgerOf();
+        const ledger = runtime.handle(Ledger);
+        yield* ledger.read;
+        const slow = yield* Effect.forkChild(Effect.exit(ledger.operations.slow()));
+        yield* turns;
+        yield* TestClock.adjust("1 second");
+        const exit = yield* Fiber.join(slow);
+        expect({
+          timedOut: Exit.isFailure(exit),
+          state: peek(runtime.realm, ledger.validity.state)._tag,
+        }).toEqual({ timedOut: true, state: "Stale" });
+      })
+    ));
+
+  test("marks the value stale when its only caller leaves, and drops the staged write", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Ledger } = ledgerOf();
+        const ledger = runtime.handle(Ledger);
+        const node = yield* ledger.read;
+        const posting = yield* Effect.forkChild(ledger.operations.post("wait"));
+        yield* turns;
+        yield* Fiber.interrupt(posting);
+        yield* turns;
+        expect({
+          value: peek(runtime.realm, node.result),
+          state: peek(runtime.realm, ledger.validity.state)._tag,
+        }).toEqual({ value: 0, state: "Stale" });
+      })
+    ));
+
+  test("on a watched node, lands the write and the mark in one update, then refreshes after it", () =>
+    clocked((runtime) =>
+      Effect.gen(function* () {
+        const { Ledger, log, gate } = ledgerOf();
+        const ledger = runtime.handle(Ledger);
+        const node = yield* ledger.read;
+        const unwatch = Realm.watch(
+          runtime.realm,
+          (read) => read(ledger.state)._tag,
+          () => undefined
+        );
+        const seen: Array<string> = [];
+        const unwatchBoth = Realm.watch(
+          runtime.realm,
+          (read) => `${read(node.result)} ${read(ledger.validity.state)._tag}`,
+          (both) => {
+            seen.push(both);
+          }
+        );
+        const posting = yield* Effect.forkChild(ledger.operations.post("wait"));
+        yield* turns;
+        expect(peek(runtime.realm, ledger.validity.state)._tag).toBe("Current");
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(posting);
+        yield* turns;
+        expect({ seen, refreshes: log.refreshes, seenAtRefresh: log.seenAtRefresh }).toEqual({
+          seen: ["1 Stale", "1 Current"],
+          refreshes: 1,
+          seenAtRefresh: [1],
+        });
+        unwatchBoth();
+        unwatch();
+      })
+    ));
+
+  test("is refused on a static node", () => {
+    const declare = () =>
+      Frond.Node(
+        {
+          name: "Fixed",
+          key: Frond.Key.singleton(),
+          result: Frond.Result.type<number>(),
+        },
+        {
+          acquire: Frond.Acquire(
+            function* () {
+              return yield* Effect.succeed(0);
+            },
+            { timeout: "unbounded" }
+          ),
+          operations: {
+            post: Frond.Operation(
+              function* () {
+                yield* Effect.void;
+              },
+              // @ts-expect-error a static node has no validity to mark
+              { timeout: "unbounded", admission: "queue", invalidates: "always" }
+            ),
+          },
+        }
+      );
+    expect(declare).toBeFunction();
+  });
+});

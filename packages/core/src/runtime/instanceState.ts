@@ -435,6 +435,7 @@ export const addCall = <A>(
   name: string,
   taken: Canonical,
   admission: Admission,
+  invalidates: boolean,
   incarnation: number | undefined
 ): Extract<Intent, { readonly _tag: "Call" }> => {
   const id = newId(shared);
@@ -451,6 +452,7 @@ export const addCall = <A>(
       text: taken.text,
       input: taken.value,
       admission,
+      invalidates,
       callers: caller === undefined ? noWaiters : waitersOf(id),
       superseded: false,
     },

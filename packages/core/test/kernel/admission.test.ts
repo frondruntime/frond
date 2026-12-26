@@ -19,6 +19,7 @@ const call = (id: number, name: string, admission: Call["admission"], text = `${
   admission,
   callers: waitersOf(id),
   superseded: false,
+  invalidates: false,
   kind: "operation",
 });
 

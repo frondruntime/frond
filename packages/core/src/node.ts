@@ -196,6 +196,8 @@ export interface OperationDefinition<A> {
   readonly admission: Admission;
   /** Whether the body's `update` writes show while it runs. */
   readonly optimistic: boolean;
+  /** Whether every settle of a call marks the value stale, `invalidates: "always"`. */
+  readonly invalidates: boolean;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -550,6 +552,7 @@ export const Node = <
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
           optimistic: declared.optimistic,
+          invalidates: declared.invalidates,
         },
       ])
     ),

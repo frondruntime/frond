@@ -2381,9 +2381,10 @@ describe("the glue model", () => {
 // params and manual validity, at two shards. Every body waits on a gate the model opens: its
 // acquire, which the model lets succeed or fail, and whose cleanup after a failure waits on a
 // second gate, so a failed attempt's close runs until the model ends it; its refresh, which takes
-// the page from its params; and its `save` operation, under `join`, which stages its token through
-// `ctx.update`. Each step, from the seed: a read, a read's leave, a save, a second caller joining a
-// running save, a save caller's leave, a refresh with a page, a refresh caller's leave, a mark
+// the page from its params; its `save` operation, under `join`, which stages its token through
+// `ctx.update`; and its `post` operation, under `queue`, declared `invalidates: "always"`. Each
+// step, from the seed: a read, a read's leave, a save, a second caller joining a running save, a
+// save caller's leave, a post, a post caller's leave, a refresh with a page, a refresh caller's leave, a mark
 // stale followed by a read, an invalidate during a refresh, an evict, a retry of a failed node,
 // a body let finish, alone or with every caller of a save leaving in that same turn, a save queued
 // behind a running body whose caller leaves in the
@@ -2405,6 +2406,8 @@ describe("the glue model", () => {
 //   first params, whatever params it held before.
 // - retryDuringClose: a retry issued while a failed attempt's close runs makes the node acquire
 //   once that close ends, with no read after it.
+// - postMarks: every post that ends on a live incarnation, whatever its end, leaves the value
+//   Stale in the update that ends it, read from the runtime's events.
 // A failure names its seed and its check, so it replays.
 const lifecycleSeeds = 150;
 /** Lets the forked fibers and the scheduler's jobs run for a while. */
@@ -2424,7 +2427,8 @@ type LifecycleCheck =
   | "staleBurst"
   | "staleRefreshLands"
   | "evictRests"
-  | "retryDuringClose";
+  | "retryDuringClose"
+  | "postMarks";
 /** What the seeds reached, counted where it happens, so each check is shown to have been tried. */
 const lifecycleReached: Record<LifecycleCheck, number> = {
   lastCallerLeaves: 0,
@@ -2437,6 +2441,7 @@ const lifecycleReached: Record<LifecycleCheck, number> = {
   staleRefreshLands: 0,
   evictRests: 0,
   retryDuringClose: 0,
+  postMarks: 0,
 };
 type LifecycleStep =
   | "read"
@@ -2444,6 +2449,8 @@ type LifecycleStep =
   | "save"
   | "join"
   | "leaveSave"
+  | "post"
+  | "leavePost"
   | "refresh"
   | "leaveRefresh"
   | "stale"
@@ -2461,6 +2468,8 @@ const lifecycleWeights: Record<LifecycleStep, number> = {
   save: 2,
   join: 1,
   leaveSave: 1,
+  post: 1,
+  leavePost: 1,
   refresh: 2,
   leaveRefresh: 1,
   stale: 1,
@@ -2478,7 +2487,7 @@ const lifecycleTotal = lifecycleSteppers.reduce((sum, step) => sum + lifecycleWe
 
 /** A body that started, and the gate it waits on. */
 interface LifecycleBody {
-  readonly kind: "acquire" | "refresh" | "save";
+  readonly kind: "acquire" | "refresh" | "save" | "post";
   readonly shard: number;
   readonly gate: Deferred.Deferred<void>;
   /** The evicts of its shard counted as it started, so an evict since is seen. */
@@ -2531,6 +2540,11 @@ const runLifecycle = (
         },
       };
       const runtime = yield* makeRuntime({ closeTimeout: "unbounded", realm, scheduler });
+      const events: Array<Frond.RuntimeEvent> = [];
+      yield* Effect.forkDetach(
+        Stream.runForEach(runtime.events, (event) => Effect.sync(() => events.push(event))),
+        { startImmediately: true }
+      );
       const shards = [0, 1] as const;
       const landed = shards.map(() => Box.make<ReadonlyArray<number>>(realm, []));
       const bodies: Array<LifecycleBody> = [];
@@ -2552,6 +2566,7 @@ const runLifecycle = (
       // body is told apart from one a read of a stale value started.
       const refreshCalled = shards.map(() => false);
       const saveCallers: Array<SaveCaller> = [];
+      const posters: Array<Fiber.Fiber<unknown>> = [];
       const readers = shards.map((): Array<Fiber.Fiber<unknown>> => []);
       // The saves let finish with every caller gone, and with every caller leaving in that turn.
       const leftBefore = new Set<number>();
@@ -2648,6 +2663,12 @@ const runLifecycle = (
                 yield* waitOn(startBody("save", shard, token));
               },
               { admission: "join", timeout: "unbounded" }
+            ),
+            post: Frond.Operation(
+              function* (ctx) {
+                yield* waitOn(startBody("post", ctx.key.shard));
+              },
+              { admission: "queue", timeout: "unbounded", invalidates: "always" }
             ),
           },
           refresh: Frond.Refresh(
@@ -2799,6 +2820,12 @@ const runLifecycle = (
             }
             break;
           }
+          case "post":
+            posters.push(yield* fork(handleOf(shard).operations.post()));
+            break;
+          case "leavePost":
+            pickOne(pending(posters))?.interruptUnsafe();
+            break;
           case "refresh": {
             const own = refreshers[shard] ?? [];
             if (
@@ -3023,6 +3050,30 @@ const runLifecycle = (
           );
         }
       }
+      // Every post that ended on a live incarnation left its value Stale: replayed from the events,
+      // each incarnation's value starts Current and moves with each validity change.
+      yield* lifecycleTurns;
+      const validity = new Map<string, string>();
+      const ended = new Set<string>();
+      for (const event of events) {
+        if (!("node" in event)) {
+          continue;
+        }
+        const incarnation = `${event.keyText} ${event.incarnation}`;
+        if (event._tag === "ValidityChanged") {
+          validity.set(incarnation, event.validity);
+        } else if (event._tag === "IncarnationEnded") {
+          ended.add(incarnation);
+        } else if (event._tag === "CallEnded" && event.call === "post" && !ended.has(incarnation)) {
+          lifecycleReached.postMarks += 1;
+          if ((validity.get(incarnation) ?? "Current") !== "Stale") {
+            fault(
+              "postMarks",
+              `post on job ${event.job} of ${incarnation} ended ${event.end} with its value Current`
+            );
+          }
+        }
+      }
       return faults;
     })
   );
@@ -3084,6 +3135,10 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("retryDuringClose")).toEqual([]);
   });
 
+  test('a post declared invalidates: "always" leaves its value Stale however it ends', async () => {
+    expect(await lifecycleFaults("postMarks")).toEqual([]);
+  });
+
   test("the seeds reach every check", async () => {
     for (let seed = 1; seed <= lifecycleSeeds; seed += 1) {
       await (lifecycleRuns.get(seed) ?? runLifecycle(seed));
@@ -3103,6 +3158,7 @@ describe("the lifecycle model", () => {
       staleRefreshLands: true,
       evictRests: true,
       retryDuringClose: true,
+      postMarks: true,
     });
   });
 });
