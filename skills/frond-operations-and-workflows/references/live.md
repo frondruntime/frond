@@ -113,5 +113,5 @@ class Unread extends Frond.Node(
 
 - [Lifetime and cleanup](https://frondruntime.dev/docs/failures/lifetime): the scope a live run closes in
 - [Params and refresh](https://frondruntime.dev/docs/nodes/refresh): params a live body restarts on
-- [Operations](operations.md): `context.update` in a call
+- [Operations](operations.md): journal stages in a call
 - [React](https://frondruntime.dev/docs/react/react): `usePublish`

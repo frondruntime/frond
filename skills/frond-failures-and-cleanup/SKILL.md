@@ -40,11 +40,11 @@ while writing code.
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
 
-3. **Write a result's boxes with `context.update`.** Its writes land
-   together once the body succeeds, before the caller is answered; a body
-   that fails, times out, or is interrupted lands none of them. The recipe
-   runs when called and again as the writes land, so keep it a function of
-   its `read`.
+3. **An operation writes in `Frond.Journal.stage((stage) => section)`,
+   through `Frond.Journal.update(stage, recipe)`.** The stage lands as its
+   section succeeds and stays; a section that fails or is interrupted
+   lands none of it. One stage per server change. A refresh writes with
+   `context.update`. Keep a recipe a function of its `read`: it runs again.
 
 ## Rules
 

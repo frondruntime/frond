@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/errors.md.
 
-Sections: What a call answers, Failure tags, Interruption reasons, Errors a call throws, Devtools refusals, Hub errors, See also.
+Sections: What a call answers, Failure tags, Interruption reasons, Errors a call throws, Compile errors, Devtools refusals, Hub errors, See also.
 
 Each entry names when it happens and the page that says what the app does about it. Reports, and how a tag becomes one, are on [Observability](https://frondruntime.dev/docs/tools/observability).
 
@@ -67,10 +67,19 @@ Built-in errors the code throws, or dies with. Messages in `@frondruntime/core` 
 | `Error` | `Frond.Sensitive.unseal` read a value after `wipe`. Source: `core/sensitive.ts`. | [Observability](https://frondruntime.dev/docs/tools/observability) |
 | `TypeError` | `Frond.Runtime.replace`, or `Testing.replace`, got a fake that declares dependencies. `Testing.start` and `Frond.Runtime.start` die when one node is replaced twice, and `Testing.settle` when its runtime was not made by `Testing.start`. Source: `core/replacement.ts`, `core/testing/testing.ts`, `core/runtime/runtime.ts` (a node replaced twice). | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `TypeError` | A dependency of a replaced node was read, or its `dependencies` listed or copied: `frond: <Original> was replaced by <Fake>; a fake has no dependencies, so <name> cannot be read`, or `so they cannot be listed`, where `<Fake>` is `a ready fake` for `Testing.ready`. It is thrown where the read is, so a body that reads it dies with it, and a constructor that does fails with `NodeConstructionFailed`. Source: `core/replacement.ts`. | [Testing](https://frondruntime.dev/docs/tools/testing) |
+| `Error` | The writing fiber dies, and the runtime reports it: `frond: Journal.update into a stage of the operation "<name>" after its section ended; join a fiber the section forks before Journal.stage's section returns`. A fiber a section forked wrote, or said `Journal.invalidate` or `confirm`, after the section returned. Source: `core/runtime/journal.ts`. | [Operations](https://frondruntime.dev/docs/work/operations) |
+| `Error` | The section dies: `frond: a stage inside another takes no optimistic option; it shows through the stage it is in`. Source: `core/runtime/journal.ts`. | [Optimistic operations](https://frondruntime.dev/docs/work/optimistic) |
 | `AggregateError` | A test runtime's `stop` dies after its scheduler reported defects. Source: `core/testing/testing.ts`. | [Testing](https://frondruntime.dev/docs/tools/testing) |
 | `TypeError`, `Error` | `useNodes` got other names than on its first render; `useRuntime` ran with no `FrondProvider` above it. Source: `react/useNodes.ts`, `provider.tsx`. | [React](https://frondruntime.dev/docs/react/react) |
 | `RangeError` | An attachment option out of range: `backlogCapacity`, `depthLimit`, `reconnectDelay`, or a tap's `capacity`. Source: `devtools/attach.ts`, `tap.ts`. | [Devtools](https://frondruntime.dev/docs/tools/devtools) |
 | `RangeError` | A hub start option out of range: `port`, `ringSize`, `answerTimeout`; or an unknown flag to the hub command. Source: `hub/server.ts`, `main.ts`. | [Devtools](https://frondruntime.dev/docs/tools/devtools) |
+
+## Compile errors
+
+| Error | When | Fix |
+| --- | --- | --- |
+| `Cannot find name 'stage'.`, with a guess such as `Did you mean 'Storage'?` | An operation body calls `Frond.Journal.update(stage, recipe)` outside a `Frond.Journal.stage` section, so no `stage` is in scope. An operation's `context` has no `update`. | Wrap the write, and the server call whose result it records, in `yield* Frond.Journal.stage((stage) => Frond.Journal.update(stage, recipe))`. [Operations](https://frondruntime.dev/docs/work/operations) |
+| `Property 'update' does not exist on type 'OperationContext<…>'.` | Code written for an earlier beta calls `context.update` in an operation. | The same: write through `Frond.Journal.stage` and `Frond.Journal.update`. |
 
 ## Devtools refusals
 

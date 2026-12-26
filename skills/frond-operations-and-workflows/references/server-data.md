@@ -82,13 +82,13 @@ class TaskActions extends Frond.Node(
 ) {}
 ```
 
-The caller gets a typed failure, `Unreachable` or `TimedOut`, and no answer to decode: a write with no reply needs no "unknown" result. A screen that must show the change before the server confirms it makes the operation optimistic ([Optimistic operations](optimistic.md)).
+The caller gets a typed failure, `Unreachable` or `TimedOut`, and no answer to decode: a write with no reply needs no "unknown" result. A screen that must show the change before the server confirms it opens its stage optimistic ([Optimistic operations](optimistic.md)).
 
 ## Pitfalls
 
 | Writing this | Does this | Write instead |
 | --- | --- | --- |
-| The write as an operation of `Tasks` that ends in `context.validity.invalidate` | Marks nothing when the call fails, times out, or loses its caller: the call's own word lands only with the call | An acting node's operation, marking `Tasks` through `Effect.ensuring` of its dependency view |
+| The write as an operation of `Tasks` that says `Frond.Journal.invalidate` in its stage | Marks nothing when the section fails, times out, or loses its caller: a word in a stage lands only with the stage | An acting node's operation, marking `Tasks` through `Effect.ensuring` of its dependency view |
 | `Frond.timeout` around the only request of an acquire, refresh, or operation | Bounds the same request twice and hides which bound fired | The body's own `timeout` option |
 | A second box for the open count, written next to the rows | Drifts from the rows the first time one write is missed | A `Computed` over the rows |
 | Rows held as a plain field of the result | Keeps the first rows: the result object stays for the incarnation, and a refresh changes it only through its boxes | A box, written with `context.update` |

@@ -43,9 +43,11 @@ export class Lobby extends Frond.Node(
           if (Source.peek(context.result.$titles).includes(title)) {
             return yield* Effect.fail(new TitleTaken({ title }));
           }
-          context.update((read, write) => {
-            write(context.result.$titles, [...read(context.result.$titles), title]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$titles, [...read(context.result.$titles), title]);
+            })
+          );
           return title;
         },
         { admission: "queue", timeout: "5 seconds" }
@@ -162,6 +164,7 @@ export function NewRoomScreen(props: { readonly runtime: Frond.Runtime; readonly
   every issue, and an untouched empty field reads invalid while showing none.
 - Put Sorus React's `RealmProvider` under `FrondProvider`, with the realm the runtime started with,
   because `useForm` makes the form in the provider's realm and `FrondProvider` gives none.
+- Reset or change a form after the call answers, from the component or the form's own methods, never inside a `Frond.Journal.update` recipe. `form.reset()` runs its own `Realm.update`, which Sorus refuses inside a stage recipe (`sorus/realm-write-in-recipe`): the section dies and nothing of its stage lands. A reset after the stage lands is a separate update, so a watcher can see the operation's result with the draft still filled for one notification.
 - Pass the handler as `<form action>`, not `onSubmit`: a submit that dies rejects the handler's
   promise, which React sends to the error boundary only from an action.
 

@@ -85,7 +85,7 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-overview",
     title: "Frond overview: where each call lives",
     description:
-      "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, writes through context.update), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react.",
+      "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, operation writes in Frond.Journal stages), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react.",
     claim:
       "Maps the whole runtime: each module and what it hands out, the three rules every body follows, and the call and the skill for each kind of task.",
     hub: [
@@ -190,7 +190,7 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-operations-and-workflows",
     title: "Frond operations, live work, validity, and workflows",
     description:
-      "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, context.update, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes.",
+      "Use for any change to Frond state (a save, submit, or server call: an operation, never a workflow) or work that keeps going: admission, Frond.Journal stages, optimistic writes, live bodies, channels, validity, refresh on stale, workflows over several nodes. For the node itself use frond-nodes.",
     claim:
       "Changes and keeps a node's state: operations and what a second call does, live work and channels, validity, and workflows that put right the steps that landed.",
     hub: [

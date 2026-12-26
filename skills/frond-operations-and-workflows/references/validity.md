@@ -90,10 +90,10 @@ test("a stale read answers the held list, and the refresh lands the new one", as
 - Declare a `refresh` on every node whose policy is `manual` or `timeBound`. Nothing else makes a stale value current, so a declaration without one fails to compile.
 - A read of a stale value answers the held result at once and starts one refresh; reads during it share that refresh. It lands the value `Current` unless a mark came after the node started it.
 - A successful refresh does not mean `Current`. `handle.refresh` joins a refresh already running with the same params, which may have read the server before a mark: the call succeeds and the value stays `Stale`. A refresh the node had started when the mark came lands `Stale`, even one whose body had not run yet; one that starts after the mark, such as one still waiting behind a call, lands `Current`.
-- A call's check of its own node's `validity.state` does not refuse a call made on stale data. The call waits behind a refresh already running, and by the time its body reads `context.validity.state` the value can be `Current`.
+- A call's check of its own node's `validity.state` does not refuse a call made on stale data. The call waits behind a refresh already running, and by the time its body reads `context.validity.state` the value can be `Current`. `context.validity` holds only `state`.
 - Only `handle.read`, a first watcher of `handle.state`, or `invalidate` on a watched node starts a stale refresh; that `invalidate` shares a refresh queued but not begun, and a watched value left stale with none in flight starts the next. A screen kept mounted while hidden does none of these, so run `handle.read` when it shows again.
 - A refresh that fails on a stale value, or interrupts itself, holds: nothing starts another until the next `invalidate`, or, under `timeBound`, until `staleAfter` has passed since the failure. A render loop cannot hammer a failing fetch.
-- `context.validity.invalidate` and `confirm` land with the call's `context.update` writes, the body's last word winning. A call that fails, is interrupted or superseded, or loses its callers marks nothing, so after a failed call the caller runs `handle.validity.invalidate`. A dependency view's `validity.invalidate` is not the call's word: it marks the dependency at once, as its handle's does, and stays if the call then fails.
+- An operation body says its node's validity with `Frond.Journal.invalidate` or `Frond.Journal.confirm`. Said in a stage, the word goes into the innermost one and lands with its writes, the last word winning; a section that fails, dies or is interrupted marks nothing, so after a failed call the caller runs `handle.validity.invalidate`. Said outside any stage, it applies at once. A refresh that a landed `invalidate` starts on a watched node waits for the lane the call holds, so it runs once the body ends. It can run before the caller's own code hears the call's answer. A dependency view's `validity.invalidate` is not the call's word: it marks the dependency at once, as its handle's does, and stays if the call then fails.
 - A server write that changes what another node holds belongs to the node that acts: its operation reads the other node as a dependency and pipes the request through `Effect.ensuring(context.dependencies.directory.validity.invalidate)`, `directory` being the declared name. The mark lands whether the request succeeds, fails, or is interrupted, since a request that did not answer may still have written.
 
 ## Answers
@@ -106,10 +106,10 @@ test("a stale read answers the held list, and the refresh lands the new one", as
 | `ValidityPolicy` | `"static"`, `"manual"`, or `"timeBound"`: the `policy` of `resultValidity`. |
 | `ValidityState` | `{ _tag: "Current" }` or `{ _tag: "Stale", staleAt }`, `staleAt` in epoch milliseconds. A node holding no value, and a new incarnation, read `Current`. |
 | `ValidityCause` | Why a `ValidityChanged` event fired: `"invalidate"` and `"staleAfter"` make the value stale, `"refresh"` and `"confirm"` make it current. |
-| `OperationValidity` | An operation's `context.validity`: `state` as above, which the call's own word does not move; `invalidate`, which marks the value stale as the call lands; and `confirm`, which marks it current as the call lands, unless something else marked it stale after the body said so, and restarts `staleAfter` from then. |
+| `Frond.Journal.invalidate`, `Frond.Journal.confirm` | An operation body's word, applied as its stage lands, or at once outside any stage: `invalidate` marks its node's value stale; `confirm` marks it current, unless something else marked it stale after the word, and restarts `staleAfter` from then. |
 
 ## See also
 
 - [Params and refresh](https://frondruntime.dev/docs/nodes/refresh): the refresh a stale read starts
-- [Operations](operations.md): bodies that call `confirm`
+- [Operations](operations.md): bodies that say `Frond.Journal.confirm`
 - [Observability](https://frondruntime.dev/docs/tools/observability): `ValidityChanged` events

@@ -10,6 +10,35 @@ pages it links show the current API, with no migration guide.
 
 ## 1.0.0-beta.2
 
+- An operation body writes its node's result through `Frond.Journal`:
+  `Frond.Journal.stage((stage) => section, { optimistic })` opens a Sorus stage around a section,
+  and `Frond.Journal.update(stage, (read, write) => …)` writes into it. A stage lands, with the
+  validity word said in it, as its section succeeds, and stays landed whatever the call does after;
+  a section that fails, dies, or is interrupted drops it. A stage inside another lands into it.
+  `Frond.Journal.invalidate` and `Frond.Journal.confirm` go into the innermost stage, or apply at
+  once outside any. A write without a stage fails to compile with `Cannot find name 'stage'`.
+  [Operations](https://frondruntime.dev/docs/work/operations), [Errors](https://frondruntime.dev/docs/reference/errors#compile-errors)
+- `Frond.Operation` takes `defects: "opaque"` too, as the other bodies do.
+  [Observability](https://frondruntime.dev/docs/tools/observability)
+- **Breaking.** `OperationContext` has no `update`. Wrap each write, and the server call whose
+  result it records, in `yield* Frond.Journal.stage((stage) => Frond.Journal.update(stage, recipe))`;
+  a body whose writes span several awaits returns `yield* Frond.Journal.stage((stage) =>
+  Effect.gen(…))`. Refresh and live bodies keep `context.update`.
+- **Breaking.** `Frond.Operation` takes no `optimistic` option: pass `{ optimistic: true }` to
+  `Frond.Journal.stage`. [Optimistic operations](https://frondruntime.dev/docs/work/optimistic)
+- **Breaking.** An operation's `context.validity` holds only `state`: say `Frond.Journal.invalidate`
+  or `Frond.Journal.confirm`. The `OperationValidity` type is removed. [Validity](https://frondruntime.dev/docs/work/validity)
+- **Breaking.** A call's writes no longer land all at once as it settles. Each stage lands as its
+  section ends, so a stage whose section succeeded stays even if the call then fails, times out,
+  is superseded, or loses its last caller; an open stage is dropped when the call ends early or
+  its incarnation ends.
+- **Breaking.** An optimistic stage whose section fails is taken back as it fails, not when the
+  call settles. An optimistic stage that stopped showing, because its recipe threw over a newer
+  value, is the section's answer, a defect.
+- **Breaking.** A refresh that a landed `Frond.Journal.invalidate` starts on a watched node runs
+  once the operation's body ends, and can run before the caller's own code hears the answer.
+- A write from a fiber a section forked and did not join, made after the section returned, is a
+  defect of that fiber and is reported. [Errors](https://frondruntime.dev/docs/reference/errors#errors-a-call-throws)
 - `Frond.Acquire`, `Frond.Refresh`, and `Frond.Live`'s new second argument, `LiveOptions`, take
   `defects: "opaque"`: a defect that ends the body reaches reports, spans, logs, devtools, and the
   caller as one error naming the node and the body, such as `Vault.acquire crashed`, with no text

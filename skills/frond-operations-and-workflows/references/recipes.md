@@ -51,10 +51,12 @@ class Feed extends Frond.Node(
             return;
           }
           const page = yield* (yield* History).page(cursor);
-          context.update((read, write) => {
-            write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
-            write(context.result.$next, page.next);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$rows, [...read(context.result.$rows), ...page.rows]);
+              write(context.result.$next, page.next);
+            })
+          );
         },
         { admission: "join", timeout: "10 seconds" }
       ),
@@ -177,8 +179,10 @@ class Seats extends Frond.Node(
       hold: Frond.Operation(
         function* (context, booking: string) {
           yield* Effect.void;
-          context.update((read, write) =>
-            write(context.result.$held, [...read(context.result.$held), booking])
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) =>
+              write(context.result.$held, [...read(context.result.$held), booking])
+            )
           );
         },
         { admission: "join", timeout: "10 seconds" }
@@ -187,10 +191,12 @@ class Seats extends Frond.Node(
       release: Frond.Operation(
         function* (context, booking: string) {
           yield* Effect.void;
-          context.update((read, write) =>
-            write(
-              context.result.$held,
-              read(context.result.$held).filter((held) => held !== booking)
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) =>
+              write(
+                context.result.$held,
+                read(context.result.$held).filter((held) => held !== booking)
+              )
             )
           );
         },
@@ -220,7 +226,11 @@ class Wallet extends Frond.Node(
           if (price > balance) {
             return yield* Effect.fail("insufficient funds" as const);
           }
-          context.update((_read, write) => write(context.result.$balance, balance - price));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) =>
+              write(context.result.$balance, balance - price)
+            )
+          );
         },
         { admission: "queue", timeout: "10 seconds" }
       ),
