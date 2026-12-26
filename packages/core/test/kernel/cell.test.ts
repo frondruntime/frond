@@ -6,6 +6,7 @@ import type { InterruptReason } from "../../src/interruption/interruptReason";
 import {
   type Call,
   type Cell,
+  type Exit,
   emptyCell,
   type Intent,
   type Mint,
@@ -13,9 +14,13 @@ import {
   type Phase,
   type Releasing,
   step,
+  type Word,
 } from "../../src/kernel/cell";
 import { demandOf } from "../../src/kernel/demand";
+import { landedAt, type Validity } from "../../src/kernel/validity";
 import { noWaiters, waitersOf } from "../../src/kernel/waiters";
+
+const valued = landedAt(0);
 
 const call = (id: number, name = "a"): Call => ({
   id,
@@ -55,12 +60,12 @@ const acquiring = at({
   incarnation: 1,
 });
 const ready = at({
-  phase: { _tag: "Ready", value: 1 },
+  phase: { _tag: "Ready", value: 1, ...valued },
   incarnation: 1,
 });
 const failed = at({ phase: { _tag: "Failed", failure: "boom" }, incarnation: 1 });
 const running = at({
-  phase: { _tag: "Running", value: 1, job: 2, call: call(7), inbox: [] },
+  phase: { _tag: "Running", value: 1, job: 2, call: call(7), inbox: [], ...valued, ran: 0 },
   incarnation: 1,
 });
 const runningPhase = running.phase;
@@ -122,6 +127,42 @@ const callExit = (to: number, exit: unknown): Order => ({
 // step made them.
 const ended = (reason: InterruptReason = "Evicted"): Order => ({ _tag: "Ended", reason });
 const committed: Order = { _tag: "Committed" };
+// A value stale from 5, and one whose refresh then failed at 6.
+const staleFrom5 = { _tag: "Stale", at: 5 } as const;
+const heldFrom6 = { _tag: "Held", at: 5, heldAt: 6 } as const;
+const readyWith = (validity: Validity, marks = 0, incarnation = 1) =>
+  at({ phase: { _tag: "Ready", value: 1, validity, marks }, incarnation });
+// The running call 7 on job 2, a refresh or an operation, valued as given, ordered at `ran` marks.
+const runningWith = (
+  kind: Call["kind"],
+  validity: Validity,
+  marks = 0,
+  ran = marks,
+  overrides: Partial<Call> = {}
+) =>
+  at({
+    phase: {
+      _tag: "Running",
+      value: 1,
+      job: 2,
+      call: { ...call(7), kind, ...overrides },
+      inbox: [],
+      validity,
+      marks,
+      ran,
+    },
+    incarnation: 1,
+  });
+const readyAs = (validity: Validity, marks = 0): Partial<Cell> => ({
+  phase: { _tag: "Ready", value: 1, validity, marks },
+});
+const settledAt9 = (exit: Exit, word?: Word): Intent =>
+  word === undefined
+    ? { _tag: "Settled", at: 9, job: 2, exit }
+    : { _tag: "Settled", at: 9, job: 2, exit, word };
+const current = (from: number) => ({ _tag: "Current", from }) as const;
+const failedWith = { _tag: "Failure", failure: "f", exit: "f" } as const;
+const invalidateWord: Word = { _tag: "Invalidate" };
 
 type Row = readonly [string, Cell, Intent, Partial<Cell>, ReadonlyArray<Order>];
 
@@ -208,7 +249,7 @@ const rows: ReadonlyArray<Row> = [
     ready,
     { _tag: "Call", call: call(3) },
     {
-      phase: { _tag: "Running", value: 1, job: 2, call: call(3), inbox: [] },
+      phase: { _tag: "Running", value: 1, job: 2, call: call(3), inbox: [], ...valued, ran: 0 },
     },
     [{ _tag: "Run", job: 2, call: call(3) }],
   ],
@@ -250,21 +291,21 @@ const rows: ReadonlyArray<Row> = [
       ...releasingClosing,
       phase: { ...releasingClosing.phase, releasing: releasingAt(2, [], "Evicted", 2) },
     }),
-    { _tag: "Settled", job: 2, exit: success(4) },
+    { _tag: "Settled", at: 0, job: 2, exit: success(4) },
     { phase: closing.phase },
     [{ _tag: "Released", job: 2 }],
   ],
   [
     "R53 Closing + the releasing call's Settled → its callers answer, whatever its exit",
     releasingClosing,
-    { _tag: "Settled", job: 2, exit: success(4) },
+    { _tag: "Settled", at: 0, job: 2, exit: success(4) },
     { phase: closing.phase },
     [{ _tag: "Released", job: 2 }, callInterrupted(7, "Evicted")],
   ],
   [
     "R53 Disposed + the releasing call's Settled → its callers answer",
     at({ ...disposed, phase: { _tag: "Disposed", releasing: releasingAt(2, [7], "Stopped", 3) } }),
-    { _tag: "Settled", job: 2, exit: { _tag: "Interrupted", exit: "x" } },
+    { _tag: "Settled", at: 0, job: 2, exit: { _tag: "Interrupted", exit: "x" } },
     { phase: { _tag: "Disposed" } },
     [{ _tag: "Released", job: 2 }, callInterrupted(7, "Stopped")],
   ],
@@ -378,37 +419,37 @@ const rows: ReadonlyArray<Row> = [
   [
     "R30 Acquiring + stale Settled is refused",
     acquiring,
-    { _tag: "Settled", job: 9, exit: success(1) },
+    { _tag: "Settled", at: 0, job: 9, exit: success(1) },
     acquiring,
     [],
   ],
   [
     "R31 Acquiring + Success → Ready",
     at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1, 2) } }),
-    { _tag: "Settled", job: 1, exit: success(5) },
-    { phase: { _tag: "Ready", value: 5 } },
+    { _tag: "Settled", at: 0, job: 1, exit: success(5) },
+    { phase: { _tag: "Ready", value: 5, ...valued } },
     [read(1), read(2), committed],
   ],
   [
     "R31+P1 Acquiring + Success with a queued call → Ready, then P1 runs the call",
     at({ ...acquiring, phase: { ...acquiring.phase, inbox: [call(3)] } }),
-    { _tag: "Settled", job: 1, exit: success(5) },
+    { _tag: "Settled", at: 0, job: 1, exit: success(5) },
     {
-      phase: { _tag: "Running", value: 5, job: 2, call: call(3), inbox: [] },
+      phase: { _tag: "Running", value: 5, job: 2, call: call(3), inbox: [], ...valued, ran: 0 },
     },
     [committed, { _tag: "Run", job: 2, call: call(3) }],
   ],
   [
     "R32 Acquiring + Failure → Failed{closing}, the waiters and calls read it, the close ordered",
     at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1), inbox: [call(3)] } }),
-    { _tag: "Settled", job: 1, exit: { _tag: "Failure", failure: "boom", exit: "boom" } },
+    { _tag: "Settled", at: 0, job: 1, exit: { _tag: "Failure", failure: "boom", exit: "boom" } },
     { phase: { _tag: "Failed", failure: "boom", closing: 2 } },
     [failure(1), callFailure(3), { _tag: "Close", job: 2 }],
   ],
   [
     "R33 Acquiring + Interrupted → Closing, its scope closed as the cell's close",
     at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1), inbox: [call(3)] } }),
-    { _tag: "Settled", job: 1, exit: { _tag: "Interrupted", exit: "x" } },
+    { _tag: "Settled", at: 0, job: 1, exit: { _tag: "Interrupted", exit: "x" } },
     {
       phase: { _tag: "Closing", job: 2, waiters: noWaiters, inbox: [] },
     },
@@ -422,22 +463,22 @@ const rows: ReadonlyArray<Row> = [
   [
     "R34 Running + stale Settled is refused",
     running,
-    { _tag: "Settled", job: 1, exit: success(2) },
+    { _tag: "Settled", at: 0, job: 1, exit: success(2) },
     running,
     [],
   ],
   [
     "R36 Running + Failure → Ready unchanged",
     running,
-    { _tag: "Settled", job: 2, exit: { _tag: "Failure", failure: "f", exit: "f" } },
-    { phase: { _tag: "Ready", value: 1 } },
+    { _tag: "Settled", at: 0, job: 2, exit: { _tag: "Failure", failure: "f", exit: "f" } },
+    { phase: { _tag: "Ready", value: 1, ...valued } },
     [callExit(7, "f")],
   ],
   [
     "R36 Running + Success → Ready with the value it had: a call never replaces the result",
     running,
-    { _tag: "Settled", job: 2, exit: success(4) },
-    { phase: { _tag: "Ready", value: 1 } },
+    { _tag: "Settled", at: 0, job: 2, exit: success(4) },
+    { phase: { _tag: "Ready", value: 1, ...valued } },
     [callExit(7, 4)],
   ],
   [
@@ -450,14 +491,14 @@ const rows: ReadonlyArray<Row> = [
   [
     "R40 Closing + the ended incarnation's late Settled is refused",
     closing,
-    { _tag: "Settled", job: 1, exit: { _tag: "Interrupted", exit: "x" } },
+    { _tag: "Settled", at: 0, job: 1, exit: { _tag: "Interrupted", exit: "x" } },
     closing,
     [],
   ],
   [
     "R40 Failed{closing} + the failed attempt's own late Settled is refused",
     closingFailed,
-    { _tag: "Settled", job: 2, exit: success(1) },
+    { _tag: "Settled", at: 0, job: 2, exit: success(1) },
     closingFailed,
     [],
   ],
@@ -485,14 +526,14 @@ const rows: ReadonlyArray<Row> = [
   [
     "R40 Failed{closing} + a Settled not of its close is refused",
     closingFailed,
-    { _tag: "Settled", job: 1, exit: success(1) },
+    { _tag: "Settled", at: 0, job: 1, exit: success(1) },
     closingFailed,
     [],
   ],
   [
     "R40 Disposed + Settled: nothing",
     disposed,
-    { _tag: "Settled", job: 1, exit: success(1) },
+    { _tag: "Settled", at: 0, job: 1, exit: success(1) },
     disposed,
     [],
   ],
@@ -519,8 +560,8 @@ const rows: ReadonlyArray<Row> = [
   [
     "R35 Running superseded + Success → Ready unchanged, Superseded",
     at({ ...running, phase: { ...runningPhase, call: { ...call(7), superseded: true } } }),
-    { _tag: "Settled", job: 2, exit: success(4) },
-    { phase: { _tag: "Ready", value: 1 } },
+    { _tag: "Settled", at: 0, job: 2, exit: success(4) },
+    { phase: { _tag: "Ready", value: 1, ...valued } },
     [callInterrupted(7, "Superseded")],
   ],
   [
@@ -592,9 +633,9 @@ const rows: ReadonlyArray<Row> = [
   [
     "R36+P1 Running + Failure with a queued call → Ready, then P1 runs the queued call",
     at({ ...running, phase: { ...running.phase, inbox: [call(8)] } }),
-    { _tag: "Settled", job: 2, exit: { _tag: "Failure", failure: "f", exit: "f" } },
+    { _tag: "Settled", at: 0, job: 2, exit: { _tag: "Failure", failure: "f", exit: "f" } },
     {
-      phase: { _tag: "Running", value: 1, job: 3, call: call(8), inbox: [] },
+      phase: { _tag: "Running", value: 1, job: 3, call: call(8), inbox: [], ...valued, ran: 0 },
     },
     [callExit(7, "f"), { _tag: "Run", job: 3, call: call(8) }],
   ],
@@ -602,7 +643,7 @@ const rows: ReadonlyArray<Row> = [
     "R51 Ready + a Call pinned to its incarnation → Running, as R12",
     ready,
     { _tag: "Call", call: call(3), incarnation: 1 },
-    { phase: { _tag: "Running", value: 1, job: 2, call: call(3), inbox: [] } },
+    { phase: { _tag: "Running", value: 1, job: 2, call: call(3), inbox: [], ...valued, ran: 0 } },
     [{ _tag: "Run", job: 2, call: call(3) }],
   ],
   [
@@ -757,8 +798,182 @@ const rows: ReadonlyArray<Row> = [
     { phase: { ...runningPhase, inbox: [] } },
     [],
   ],
+  [
+    "R31 Acquiring + Success → Ready current from the settle's time, unmarked",
+    acquiring,
+    { _tag: "Settled", at: 4, job: 1, exit: success(5) },
+    { phase: { _tag: "Ready", value: 5, validity: current(4), marks: 0 } },
+    [committed],
+  ],
+  [
+    "R58 Ready + Invalidate → stale from its time, the mark counted",
+    ready,
+    { _tag: "Invalidate", at: 5 },
+    readyAs(staleFrom5, 1),
+    [],
+  ],
+  [
+    "R58 Running + Invalidate pinned to its incarnation → stale, the call kept",
+    running,
+    { _tag: "Invalidate", at: 5, incarnation: 1 },
+    { phase: { ...runningPhase, validity: staleFrom5, marks: 1 } },
+    [],
+  ],
+  [
+    "R58 Ready stale + Invalidate → stale from the first mark, the mark counted",
+    readyWith(staleFrom5),
+    { _tag: "Invalidate", at: 8 },
+    readyAs(staleFrom5, 1),
+    [],
+  ],
+  [
+    "R58 Ready held + Invalidate → the hold lifts",
+    readyWith(heldFrom6),
+    { _tag: "Invalidate", at: 8 },
+    readyAs(staleFrom5, 1),
+    [],
+  ],
+  [
+    "R58 Ready + Invalidate pinned to an ended incarnation → nothing",
+    readyWith(current(0), 0, 2),
+    { _tag: "Invalidate", at: 5, incarnation: 1 },
+    { ...readyAs(current(0)), incarnation: 2 },
+    [],
+  ],
+  [
+    "R58 Acquiring + Invalidate → nothing: no value to mark",
+    acquiring,
+    { _tag: "Invalidate", at: 5 },
+    { phase: acquiring.phase },
+    [],
+  ],
+  [
+    "R59 Ready + Elapse → stale from the time it aged, no mark",
+    ready,
+    { _tag: "Elapse", stale: 20, lift: false },
+    readyAs({ _tag: "Stale", at: 20 }),
+    [],
+  ],
+  [
+    "R59 Ready stale + Elapse → stale from the first time",
+    readyWith(staleFrom5),
+    { _tag: "Elapse", stale: 20, lift: false },
+    readyAs(staleFrom5),
+    [],
+  ],
+  [
+    "R59 Ready held + Elapse lifting → stale again",
+    readyWith(heldFrom6),
+    { _tag: "Elapse", stale: undefined, lift: true },
+    readyAs(staleFrom5),
+    [],
+  ],
+  [
+    "R60 Running refresh + Success → Ready current from the settle's time",
+    runningWith("refresh", staleFrom5, 1),
+    settledAt9(success(4)),
+    readyAs(current(9), 1),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running refresh marked after it was ordered + Success → still stale",
+    runningWith("refresh", staleFrom5, 1, 0),
+    settledAt9(success(4)),
+    readyAs(staleFrom5, 1),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running refresh held and marked after it was ordered + Success → stale, the hold lifted",
+    runningWith("refresh", heldFrom6, 1, 0),
+    settledAt9(success(4)),
+    readyAs(staleFrom5, 1),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running operation + Success with invalidate → stale from the settle's time, marked",
+    runningWith("operation", current(0)),
+    settledAt9(success(4), invalidateWord),
+    readyAs({ _tag: "Stale", at: 9 }, 1),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running operation + Success with confirm and no later mark → current from the settle",
+    runningWith("operation", staleFrom5, 1),
+    settledAt9(success(4), { _tag: "Confirm", marks: 1 }),
+    readyAs(current(9), 1),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running operation + Success with confirm and a mark after it → still stale",
+    runningWith("operation", staleFrom5, 2),
+    settledAt9(success(4), { _tag: "Confirm", marks: 1 }),
+    readyAs(staleFrom5, 2),
+    [callExit(7, 4)],
+  ],
+  [
+    "R60 Running operation + Failure with invalidate → unchanged: a failed body's word drops",
+    runningWith("operation", current(0)),
+    settledAt9(failedWith, invalidateWord),
+    readyAs(current(0)),
+    [callExit(7, "f")],
+  ],
+  [
+    "R60 Running operation every caller left + Success with invalidate → unchanged",
+    runningWith("operation", current(0), 0, 0, { callers: waitersOf() }),
+    settledAt9(success(4), invalidateWord),
+    readyAs(current(0)),
+    [],
+  ],
+  [
+    "R60 Running operation superseded + Success with invalidate → unchanged",
+    runningWith("operation", current(0), 0, 0, { superseded: true }),
+    settledAt9(success(4), invalidateWord),
+    readyAs(current(0)),
+    [callInterrupted(7, "Superseded")],
+  ],
+  [
+    "R60+P1 Running marked twice + Success with a queued call → the call runs at two marks",
+    at({
+      ...runningWith("operation", staleFrom5, 2),
+      phase: { ...runningWith("operation", staleFrom5, 2).phase, inbox: [call(8)] },
+    }),
+    settledAt9(success(4)),
+    {
+      phase: {
+        _tag: "Running",
+        value: 1,
+        job: 3,
+        call: call(8),
+        inbox: [],
+        validity: staleFrom5,
+        marks: 2,
+        ran: 2,
+      },
+    },
+    [callExit(7, 4), { _tag: "Run", job: 3, call: call(8) }],
+  ],
+  [
+    "R61 Running refresh of a stale value + Failure → held from the settle's time",
+    runningWith("refresh", staleFrom5, 1),
+    settledAt9(failedWith),
+    readyAs({ _tag: "Held", at: 5, heldAt: 9 }, 1),
+    [callExit(7, "f")],
+  ],
+  [
+    "R61 Running refresh of a stale value that interrupts itself → held",
+    runningWith("refresh", staleFrom5, 1),
+    settledAt9({ _tag: "Interrupted", exit: "x" }),
+    readyAs({ _tag: "Held", at: 5, heldAt: 9 }, 1),
+    [callExit(7, "x")],
+  ],
+  [
+    "R61 Running refresh of a current value + Failure → current as it was",
+    runningWith("refresh", current(0)),
+    settledAt9(failedWith),
+    readyAs(current(0)),
+    [callExit(7, "f")],
+  ],
 ];
-
 describe("the cell step", () => {
   test.each(rows.map((row) => [row[0], row] as const))("%s", (_, [
     ,
@@ -803,7 +1018,7 @@ describe("the cell step", () => {
     }
     expect(demandOf(cell)).toBe(count);
     expect(demandOf(acquiring)).toBe(0);
-    const [, orders] = step(cell, { _tag: "Settled", job: 1, exit: success(1) }, mint);
+    const [, orders] = step(cell, { _tag: "Settled", at: 0, job: 1, exit: success(1) }, mint);
     const answered = orders.flatMap((order) => (order._tag === "AnswerWaiter" ? [order.to] : []));
     expect(answered).toEqual(Array.from({ length: count }, (_, index) => index + 1));
   });
@@ -814,6 +1029,7 @@ describe("the cell step", () => {
       at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1) } }),
       {
         _tag: "Settled",
+        at: 0,
         job: 1,
         exit: { _tag: "Failure", failure: "boom", exit: "boom" },
       },
@@ -847,6 +1063,7 @@ describe("the cell step", () => {
       left,
       {
         _tag: "Settled",
+        at: 0,
         job: 2,
         exit: { _tag: "Failure", failure: "f", exit: "f" },
       },
@@ -861,6 +1078,7 @@ describe("the cell step", () => {
       releasing,
       {
         _tag: "Settled",
+        at: 0,
         job: 2,
         exit: { _tag: "Interrupted", exit: "x" },
       },
@@ -923,6 +1141,7 @@ describe("the cell step", () => {
       after,
       {
         _tag: "Settled",
+        at: 0,
         job: 2,
         exit: { _tag: "Success", value: 5, exit: "ok" },
       },
@@ -953,6 +1172,7 @@ describe("the cell step", () => {
       at({ ...acquiring, phase: { ...acquiring.phase, waiters: waitersOf(1) } }),
       {
         _tag: "Settled",
+        at: 0,
         job: 1,
         exit: { _tag: "Interrupted", exit: "x" },
       },

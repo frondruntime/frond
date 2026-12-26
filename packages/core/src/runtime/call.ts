@@ -136,7 +136,6 @@ export const startCall = <A>(
     stage: undefined,
     word: undefined,
     call: call.name,
-    marks: shared.staleMarks,
     incarnation: number,
     span: undefined,
     // The fork yields first, so the body reads the record only once it is made.

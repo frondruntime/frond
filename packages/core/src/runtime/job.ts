@@ -12,21 +12,13 @@ import { Realm, type Write } from "@frondruntime/sorus-effect";
 import { Effect } from "effect";
 import { type Intent, type Exit as JobExit, type Order, step } from "../kernel/cell";
 import type { Output } from "../kernel/scheduler";
-import { hasValue } from "../kernel/value";
 import { idsOf } from "../kernel/waiters";
 import { answeredIn, deliver, deliverCalls, logUnlessHeard, unheard } from "./answer";
 import { interruptCall, startCall } from "./call";
 import { endCurrent, startAcquire, startClose, startLive } from "./incarnation";
-import {
-  commitBoxes,
-  type InstanceState,
-  reportDefect,
-  rest,
-  settled,
-  stampLanding,
-} from "./instanceState";
-import { land, release } from "./landing";
-import { owedRefresh } from "./validity";
+import { commitBoxes, type InstanceState, reportDefect, rest, settled } from "./instanceState";
+import { endSettled, land, release } from "./landing";
+import { owedRefresh, traceValidity } from "./validity";
 
 /** The projection writes one job owes, each written in the job's one Sorus `Realm.update`. */
 export type Commits = Set<(write: Write) => undefined>;
@@ -117,8 +109,11 @@ export class InstanceJobs<A> implements Jobs {
   settle(job: number, exit: JobExit, incarnation: number, commits: Commits): void {
     const shared = this.#shared;
     const left = leftCallers(shared, job);
+    const at = shared.clock.currentTimeMillisUnsafe();
     const settled: Intent =
-      left.length === 0 ? { _tag: "Settled", job, exit } : { _tag: "Settled", job, exit, left };
+      left.length === 0
+        ? { _tag: "Settled", job, exit, at }
+        : { _tag: "Settled", job, exit, left, at };
     const [landed, orders] = this.#step(settled, commits);
     if (landed._tag !== "Settled") {
       return;
@@ -138,12 +133,8 @@ export class InstanceJobs<A> implements Jobs {
     // lands drops, as a body that failed does.
     const landed = land(shared, intent);
     const [next, orders] = step(shared.cell, landed, shared.options.mint);
-    // Only an acquire's success moves a cell from `Acquiring` to a phase with a value.
-    if (shared.cell.phase._tag === "Acquiring" && hasValue(next.phase)) {
-      // Each incarnation's value lands current, a state of its own and no transition, so no
-      // event: a mark of the incarnation before it was a mark of a value that is gone.
-      shared.validity = { _tag: "Current", from: stampLanding(shared) };
-    }
+    traceValidity(shared, landed, shared.cell, next);
+    endSettled(shared, landed);
     const resting = shared.cell.phase._tag === "Empty";
     // An evict ends a failed incarnation whether or not its close still runs: a dependent a
     // retry's cascade returns from failure starts again from its first params, as at rest, though

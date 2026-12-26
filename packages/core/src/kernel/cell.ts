@@ -1,7 +1,8 @@
 // A cell is one state machine. `step` takes the cell and one intent and answers the next cell and
 // the orders the interpreter runs. It runs no fibers and opens no transaction; every row of the
 // table is named in the file of its concept, so a change names the row it changed:
-// demand (`demand.ts`), the lane (`lane.ts`) and the close (`close.ts`).
+// demand (`demand.ts`), the lane (`lane.ts`), the close (`close.ts`) and the value's validity
+// (`validity.ts`).
 // P1 is in `lane.ts`; P2 is in `close.ts`.
 //
 // The job id is the one stamp: a settle whose job is not the phase's job is refused.
@@ -10,6 +11,7 @@ import type { Admission } from "./admission";
 import { onClosed, onDispose, onEvict, onRetry } from "./close";
 import { onDemand } from "./demand";
 import { onAbort, onCall, onSettled } from "./lane";
+import { onElapse, onInvalidate, type Valuation } from "./validity";
 import type { Waiters } from "./waiters";
 
 export interface Call {
@@ -74,14 +76,16 @@ export type Waiting = {
 export type Phase =
   | { readonly _tag: "Empty" }
   | ({ readonly _tag: "Acquiring"; readonly job: number } & Waiting)
-  | { readonly _tag: "Ready"; readonly value: unknown }
-  | {
+  | ({ readonly _tag: "Ready"; readonly value: unknown } & Valuation)
+  | ({
       readonly _tag: "Running";
       readonly value: unknown;
       readonly job: number;
       readonly call: Call;
       readonly inbox: ReadonlyArray<Call>;
-    }
+      /** The value's marks when the call's body was ordered; a later one came while it ran. */
+      readonly ran: number;
+    } & Valuation)
   | {
       readonly _tag: "Failed";
       readonly failure: unknown;
@@ -110,6 +114,14 @@ export type Exit =
   | { readonly _tag: "Success"; readonly value: unknown; readonly exit: unknown }
   | { readonly _tag: "Failure"; readonly failure: unknown; readonly exit: unknown }
   | { readonly _tag: "Interrupted"; readonly exit: unknown };
+
+/**
+ * The last validity word an operation's body said: `invalidate`, or `confirm`, with the value's
+ * marks when it said it, so a mark that came after it wins.
+ */
+export type Word =
+  | { readonly _tag: "Invalidate" }
+  | { readonly _tag: "Confirm"; readonly marks: number };
 
 export type Intent =
   | { readonly _tag: "Demand"; readonly waiter: number }
@@ -150,8 +162,26 @@ export type Intent =
        * nor lands for them, and their `Abort` then finds no call (R47).
        */
       readonly left?: ReadonlyArray<number>;
+      /** When it settled: a value it lands counts as current from then. */
+      readonly at: number;
+      /** An operation body's last validity word, which lands only with the call (R60). */
+      readonly word?: Word;
     }
-  | { readonly _tag: "Closed"; readonly job: number };
+  | { readonly _tag: "Closed"; readonly job: number }
+  | {
+      readonly _tag: "Invalidate";
+      /** When the mark was made. */
+      readonly at: number;
+      /** A mark through a handle is pinned to the incarnation it was made on. */
+      readonly incarnation?: number;
+    }
+  | {
+      readonly _tag: "Elapse";
+      /** A current value is stale from this time, when given. */
+      readonly stale: number | undefined;
+      /** Whether a held value's hold lifts. */
+      readonly lift: boolean;
+    };
 
 export type Order =
   | { readonly _tag: "Acquire"; readonly job: number }
@@ -205,6 +235,8 @@ const transitions: { readonly [K in Intent["_tag"]]: Handler<K> } = {
   Evict: onEvict,
   Retry: onRetry,
   Dispose: onDispose,
+  Invalidate: onInvalidate,
+  Elapse: onElapse,
 };
 
 // The tag is its own type parameter, so the map's entry and the intent are read at the same `K`.

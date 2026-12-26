@@ -21,7 +21,6 @@ import {
 } from "./instanceState";
 import { paramsOf } from "./refreshRouting";
 import { dropStage, landStage } from "./stage";
-import { becomeCurrent, failRefresh, landWord, liftHold } from "./validity";
 
 // Ends the call on `job` that `record` holds, once what it staged has landed or dropped: its
 // record goes, and its end event is emitted. Every call ends here, once, whatever ended it.
@@ -59,7 +58,9 @@ type Settled = Extract<Intent, { readonly _tag: "Settled" }>;
 
 /**
  * Lands or drops what a settled call holds, and answers the intent the job steps, `intent` or a
- * defect in its place when the call's stage throws as it lands.
+ * defect in its place when the call's stage throws as it lands, carrying the body's validity word
+ * for the cell to apply where the call lands. A settle that lands a value, an acquire's or a
+ * refresh's, stamps the landing.
  */
 export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   if (intent._tag !== "Settled") {
@@ -67,12 +68,33 @@ export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
   }
   const record = shared.calls?.get(intent.job);
   if (record === undefined) {
+    const { phase } = shared.cell;
+    if (phase._tag === "Acquiring" && phase.job === intent.job && intent.exit._tag === "Success") {
+      return { ...intent, at: stampLanding(shared) };
+    }
     return intent;
   }
   const landed = landStaged(shared, intent, record);
-  // The call ends here, once what it held landed or dropped.
-  endCall(shared, intent.job, record, workEndOf(landed.exit));
-  return landed;
+  return record.word === undefined ? landed : { ...landed, word: record.word };
+};
+
+/**
+ * Ends the call `landed` settled, once the step has applied what it held: its validity word moves
+ * the value before its end is heard.
+ */
+export const endSettled = <A>(shared: InstanceState<A>, landed: Intent): void => {
+  if (landed._tag !== "Settled") {
+    return;
+  }
+  const record = shared.calls?.get(landed.job);
+  if (record !== undefined) {
+    endCall(shared, landed.job, record, workEndOf(landed.exit));
+  }
+};
+
+/** A refresh failed with `fault`, which its refresh state shows until the incarnation ends. */
+const failRefresh = <A>(shared: InstanceState<A>, fault: Fault): void => {
+  shared.lastRefresh = fault;
 };
 
 const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRecord): Settled => {
@@ -117,21 +139,11 @@ const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRe
     }
   }
   if (refreshes) {
-    // A refresh whose body was ordered before the value was marked stale fetched before the mark,
-    // so the value it lands stays stale from the mark.
-    const marked = record.marks !== shared.staleMarks && shared.validity._tag !== "Current";
+    // Whether the value it lands is current is the cell's: it stays stale when a mark came after
+    // the refresh began.
     shared.params = paramsOf(phase.call);
     shared.lastRefresh = settled;
-    const now = stampLanding(shared);
-    if (marked) {
-      liftHold(shared);
-    } else {
-      becomeCurrent(shared, "refresh", now);
-    }
-  }
-  // An operation body's last validity word lands with its call, once its stage has landed.
-  if (record.word !== undefined) {
-    landWord(shared, record.word);
+    return { ...intent, at: stampLanding(shared) };
   }
   return intent;
 };

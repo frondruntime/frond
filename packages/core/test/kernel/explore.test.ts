@@ -44,10 +44,14 @@ interface World {
   evicts: number;
   retries: number;
   disposes: number;
+  /** Marks and agings sent: `Invalidate`, `Elapse`, and an operation's settle with `invalidate`. */
+  marks: number;
 }
 
 const depth = Number(process.env["FROND_EXPLORE_DEPTH"] ?? 6);
-const limits = { demands: 2, calls: 3, evicts: 2, retries: 1, disposes: 1 };
+const limits = { demands: 2, calls: 3, evicts: 2, retries: 1, disposes: 1, marks: 1 };
+// The step owns no clock, so one time serves every intent that carries one.
+const now = 1;
 
 const callOf = (
   id: number,
@@ -176,6 +180,22 @@ const movesOf = (world: World): ReadonlyArray<Move> => {
       },
     ]);
   }
+  if (world.marks < limits.marks) {
+    const mark = (next: World): void => {
+      next.marks += 1;
+    };
+    for (const incarnation of [undefined, world.cell.incarnation, world.cell.incarnation - 1]) {
+      moves.push([
+        `Invalidate(pin=${incarnation ?? "-"})`,
+        incarnation === undefined
+          ? { _tag: "Invalidate", at: now }
+          : { _tag: "Invalidate", at: now, incarnation },
+        mark,
+      ]);
+    }
+    moves.push(["Elapse(stale)", { _tag: "Elapse", stale: now, lift: false }, mark]);
+    moves.push(["Elapse(lift)", { _tag: "Elapse", stale: undefined, lift: true }, mark]);
+  }
   const end = (next: World, job: number): void => {
     delete next.inflight[job];
     next.outlived = next.outlived.filter((other) => other !== job);
@@ -201,19 +221,45 @@ const movesOf = (world: World): ReadonlyArray<Move> => {
     }
     moves.push([
       `Settled(${job},Success)`,
-      { _tag: "Settled", job, exit: { _tag: "Success", value: `v${job}`, exit: `ok${job}` } },
+      {
+        _tag: "Settled",
+        at: 0,
+        job,
+        exit: { _tag: "Success", value: `v${job}`, exit: `ok${job}` },
+      },
       (next) => end(next, job),
     ]);
+    if (kind === "run" && world.marks < limits.marks) {
+      moves.push([
+        `Settled(${job},Success,invalidate)`,
+        {
+          _tag: "Settled",
+          at: now,
+          job,
+          exit: { _tag: "Success", value: `v${job}`, exit: `ok${job}` },
+          word: { _tag: "Invalidate" },
+        },
+        (next) => {
+          end(next, job);
+          next.marks += 1;
+        },
+      ]);
+    }
     if (kind === "acquire") {
       moves.push([
         `Settled(${job},Failure)`,
-        { _tag: "Settled", job, exit: { _tag: "Failure", failure: `f${job}`, exit: `bad${job}` } },
+        {
+          _tag: "Settled",
+          at: 0,
+          job,
+          exit: { _tag: "Failure", failure: `f${job}`, exit: `bad${job}` },
+        },
         (next) => end(next, job),
       ]);
     }
     moves.push([
       `Settled(${job},Interrupted)`,
-      { _tag: "Settled", job, exit: { _tag: "Interrupted", exit: `interrupted${job}` } },
+      { _tag: "Settled", at: 0, job, exit: { _tag: "Interrupted", exit: `interrupted${job}` } },
       (next) => end(next, job),
     ]);
   }
@@ -226,7 +272,7 @@ const lateMovesOf = (world: World): ReadonlyArray<readonly [label: string, inten
     (job): ReadonlyArray<readonly [string, Intent]> => [
       [
         `late Settled(${job})`,
-        { _tag: "Settled", job, exit: { _tag: "Success", value: "late", exit: "late" } },
+        { _tag: "Settled", at: 0, job, exit: { _tag: "Success", value: "late", exit: "late" } },
       ],
       [`late Closed(${job})`, { _tag: "Closed", job }],
     ]
@@ -352,6 +398,23 @@ const explore = (): Explored => {
           break;
       }
     }
+    if (intent._tag === "Invalidate" || intent._tag === "Elapse") {
+      const valueless = (cell: Cell): unknown => {
+        const {
+          validity: _validity,
+          marks: _marks,
+          ...rest
+        } = cell.phase as Record<string, unknown>;
+        return { ...cell, phase: rest };
+      };
+      if (orders.length > 0 || !Bun.deepEquals(valueless(before.cell), valueless(world.cell))) {
+        note(
+          `${intent._tag} moved more than the valuation`,
+          trace,
+          `orders ${orders.map((o) => o._tag)}`
+        );
+      }
+    }
     const { phase } = world.cell;
     const want = (job: number | undefined, kind: JobKind, what: string): void => {
       if (job !== undefined && world.inflight[job] !== kind) {
@@ -452,6 +515,7 @@ const explore = (): Explored => {
       evicts: 0,
       retries: 0,
       disposes: 0,
+      marks: 0,
     },
     0,
     []
@@ -469,7 +533,9 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Acquiring × Call": ["AnswerCallers"],
   "Acquiring × Demand": [],
   "Acquiring × Dispose": ["AnswerCallers", "AnswerWaiter", "Close", "Ended"],
+  "Acquiring × Elapse": [],
   "Acquiring × Evict": ["AnswerCallers", "AnswerWaiter", "Cascade", "Close", "Ended"],
+  "Acquiring × Invalidate": [],
   "Acquiring × Retry": [],
   "Acquiring × Settled": ["AnswerCallers", "AnswerWaiter", "Close", "Committed", "Ended", "Run"],
   "Closing × Abort": [],
@@ -477,7 +543,9 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Closing × Closed": ["Acquire"],
   "Closing × Demand": [],
   "Closing × Dispose": ["AnswerCallers", "AnswerWaiter"],
+  "Closing × Elapse": [],
   "Closing × Evict": [],
+  "Closing × Invalidate": [],
   "Closing × Retry": [],
   "Closing × Settled": [],
   "Closing+releasing × Abort": [],
@@ -485,35 +553,45 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Closing+releasing × Closed": ["Acquire", "AnswerCallers", "Released"],
   "Closing+releasing × Demand": [],
   "Closing+releasing × Dispose": ["AnswerCallers", "AnswerWaiter"],
+  "Closing+releasing × Elapse": [],
   "Closing+releasing × Evict": [],
+  "Closing+releasing × Invalidate": [],
   "Closing+releasing × Retry": [],
   "Closing+releasing × Settled": ["AnswerCallers", "Released"],
   "Disposed × Abort": [],
   "Disposed × Call": ["AnswerCallers"],
   "Disposed × Closed": [],
   "Disposed × Demand": ["AnswerWaiter"],
+  "Disposed × Elapse": [],
   "Disposed × Evict": [],
+  "Disposed × Invalidate": [],
   "Disposed × Retry": [],
   "Disposed × Settled": [],
   "Disposed+releasing × Abort": [],
   "Disposed+releasing × Call": ["AnswerCallers"],
   "Disposed+releasing × Closed": ["AnswerCallers", "Released"],
   "Disposed+releasing × Demand": ["AnswerWaiter"],
+  "Disposed+releasing × Elapse": [],
   "Disposed+releasing × Evict": [],
+  "Disposed+releasing × Invalidate": [],
   "Disposed+releasing × Retry": [],
   "Disposed+releasing × Settled": ["AnswerCallers", "Released"],
   "Empty × Abort": [],
   "Empty × Call": ["Acquire", "AnswerCallers"],
   "Empty × Demand": ["Acquire"],
   "Empty × Dispose": [],
+  "Empty × Elapse": [],
   "Empty × Evict": ["Cascade"],
+  "Empty × Invalidate": [],
   "Empty × Retry": [],
   "Empty × Settled": [],
   "Failed × Abort": [],
   "Failed × Call": ["AnswerCallers"],
   "Failed × Demand": ["AnswerWaiter"],
   "Failed × Dispose": ["Ended"],
+  "Failed × Elapse": [],
   "Failed × Evict": ["Cascade", "Ended"],
+  "Failed × Invalidate": [],
   "Failed × Retry": ["Acquire", "Cascade", "Ended"],
   "Failed × Settled": [],
   "Failed+closing × Abort": [],
@@ -521,21 +599,27 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Failed+closing × Closed": [],
   "Failed+closing × Demand": ["AnswerWaiter"],
   "Failed+closing × Dispose": ["Ended"],
+  "Failed+closing × Elapse": [],
   "Failed+closing × Evict": ["Cascade", "Ended"],
+  "Failed+closing × Invalidate": [],
   "Failed+closing × Retry": ["Cascade", "Ended"],
   "Failed+closing × Settled": [],
   "Ready × Abort": [],
   "Ready × Call": ["AnswerCallers", "Run"],
   "Ready × Demand": ["AnswerWaiter"],
   "Ready × Dispose": ["Close", "Ended"],
+  "Ready × Elapse": [],
   "Ready × Evict": ["Cascade", "Close", "Ended"],
+  "Ready × Invalidate": [],
   "Ready × Retry": [],
   "Ready × Settled": [],
   "Running × Abort": ["Interrupt"],
   "Running × Call": ["AnswerCallers", "Interrupt"],
   "Running × Demand": ["AnswerWaiter"],
   "Running × Dispose": ["AnswerCallers", "Close", "Ended"],
+  "Running × Elapse": [],
   "Running × Evict": ["AnswerCallers", "Cascade", "Close", "Ended"],
+  "Running × Invalidate": [],
   "Running × Retry": [],
   "Running × Settled": ["AnswerCallers", "Run"],
 };

@@ -60,7 +60,7 @@ export const demand =
     let starting: (() => void) | undefined;
     jobs.postBuilt(
       "Demand",
-      () => {
+      (commits) => {
         if (left) {
           return undefined;
         }
@@ -69,7 +69,7 @@ export const demand =
         if (link !== undefined) {
           linkDependent(shared, link);
         }
-        starting = noticeStale(shared, jobs);
+        starting = noticeStale(shared, jobs, commits);
         return { _tag: "Demand", waiter };
       },
       () => {

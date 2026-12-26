@@ -20,9 +20,11 @@ import {
   type Intent,
   type Phase,
   type WaiterAnswer,
+  type Word,
 } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import type { Scheduler } from "../kernel/scheduler";
+import type { Validity } from "../kernel/validity";
 import { hasValue } from "../kernel/value";
 import { noWaiters, waitersOf } from "../kernel/waiters";
 import { type Canonical, noValue } from "../key";
@@ -48,14 +50,6 @@ import { noSpans, type Spans } from "./spans";
 import type { CallStage } from "./stage";
 
 /**
- * The word an operation body said last through its own validity: `confirm`, with `staleMarks` as
- * it said it, so a mark from elsewhere after it keeps the value stale, or `invalidate`.
- */
-export type CallWord =
-  | { readonly _tag: "Confirm"; readonly marks: number }
-  | { readonly _tag: "Invalidate" };
-
-/**
  * One running call, from the `Run` that starts its body until the call ends, at its settle or as
  * its close gives up on it at the limit: how to reach its body, and what the body holds back until
  * then. It says nothing of what the call does next; that is the cell's.
@@ -68,11 +62,9 @@ export interface CallRecord {
   /** The body's stage, opened at its first `ctx.update`. */
   stage: CallStage | undefined;
   /** The body's last validity word. */
-  word: CallWord | undefined;
+  word: Word | undefined;
   /** The call's declared name, which its end event carries. */
   readonly call: string;
-  /** How many marks the value had when the call's body was ordered; a later one came during it. */
-  readonly marks: number;
   /** The incarnation the call runs on. */
   readonly incarnation: number;
   /** The span the body ran in, which its report names. */
@@ -133,13 +125,6 @@ export interface InstanceState<A> {
   readonly rule: ValidityRule;
   /** The observable validity projection, made on first use. */
   validityProjection: ValidityProjection | undefined;
-  /** Whether the value the instance holds is current, stale, or stale and held. */
-  validity: InstanceValidity;
-  /**
-   * How many times the value has been marked stale, so a `confirm` knows a later mark, and a
-   * refresh one that came while it ran.
-   */
-  staleMarks: number;
   /** The incarnation with an automatic refresh posted but not yet placed in the lane. */
   postedRefresh: number | undefined;
   /** Whether anything watches the instance's state, noted only for a node that may go stale. */
@@ -239,29 +224,27 @@ export const busyOf = <A>(shared: InstanceState<A>): boolean => {
 };
 
 /**
- * Whether the value an instance holds is current, and the times each state counts from, in epoch
- * milliseconds from the instance's clock. `Current` counts `from` when the value was last made
- * current, by a landing or an operation's `confirm`, and a time-bound value's `staleAfter` counts
- * from it; none while no value has landed. `Stale` holds when the value went stale, `at`. `Held` is
- * a stale value whose refresh failed at `heldAt`, which starts no other until the hold lifts.
+ * The validity of the value the instance holds, which lives with it in the cell; none while it
+ * holds none.
  */
-export type InstanceValidity =
-  | { readonly _tag: "Current"; readonly from: number | undefined }
-  | { readonly _tag: "Stale"; readonly at: number }
-  | { readonly _tag: "Held"; readonly at: number; readonly heldAt: number };
+export const validityIn = (cell: Cell): Validity | undefined =>
+  hasValue(cell.phase) ? cell.phase.validity : undefined;
 
-/** The validity of an instance with no value. */
-export const noValidity: InstanceValidity = { _tag: "Current", from: undefined };
+/** How many times the value the instance holds was marked stale; 0 while it holds none. */
+export const marksOf = <A>(shared: InstanceState<A>): number =>
+  hasValue(shared.cell.phase) ? shared.cell.phase.marks : 0;
 
 /** When the value the instance holds landed; none while it holds none. */
 export const landedAtOf = <A>(shared: InstanceState<A>): number | undefined =>
   hasValue(shared.cell.phase) ? shared.landed : undefined;
 
 /** The validity state the instance projects. */
-export const validityOf = <A>(shared: InstanceState<A>): ValidityState =>
-  shared.validity._tag !== "Current" && hasValue(shared.cell.phase)
-    ? { _tag: "Stale", staleAt: shared.validity.at }
-    : current;
+export const validityOf = <A>(shared: InstanceState<A>): ValidityState => {
+  const validity = validityIn(shared.cell);
+  return validity === undefined || validity._tag === "Current"
+    ? current
+    : { _tag: "Stale", staleAt: validity.at };
+};
 
 // Each accessor makes its box on first use, holding what the last job's write would have: every
 // field it derives from changes only inside a job, which writes each box made by then as it ends.
@@ -396,8 +379,6 @@ export const makeInstanceState = <A, E>(
     clock: Context.get(context, Clock.Clock),
     rule: options.resultValidity ?? staticValidity,
     validityProjection: undefined,
-    validity: noValidity,
-    staleMarks: 0,
     postedRefresh: undefined,
     watching: false,
     cell: emptyCell,
@@ -421,7 +402,6 @@ export const makeInstanceState = <A, E>(
  */
 export const rest = <A>(shared: InstanceState<A>): void => {
   shared.params = shared.options.params ?? noValue;
-  shared.validity = noValidity;
 };
 
 /**

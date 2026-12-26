@@ -40,8 +40,6 @@ type InstanceField =
   | "clock"
   | "rule"
   | "validityProjection"
-  | "validity"
-  | "staleMarks"
   | "postedRefresh"
   | "watching"
   | "cell"

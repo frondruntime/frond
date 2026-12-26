@@ -8,13 +8,18 @@ import { admit, deserted, superseded } from "./admission";
 import { answerCallers, answerWaiters, callers } from "./answer";
 import type { Call, Cell, Exit, Handler, Mint, Orders, Phase, WaiterAnswer } from "./cell";
 import { closingPhase, settleReleasing, toEmpty } from "./close";
+import { landedAt, settledValuation, type Valuation } from "./validity";
 import { hasValue } from "./value";
 import { hasWaiter, idsOf, noWaiters, withoutWaiter } from "./waiters";
 
-/** P1 Ready + a queued call → Running; no queued call → Ready. */
+/**
+ * P1 Ready + a queued call → Running; no queued call → Ready. The value keeps its valuation, and a
+ * call that starts notes the marks its body is ordered under.
+ */
 const toReady = (
   cell: Cell,
   value: unknown,
+  { validity, marks }: Valuation,
   inbox: ReadonlyArray<Call>,
   orders: Orders,
   mint: Mint
@@ -23,9 +28,12 @@ const toReady = (
   if (call !== undefined) {
     const job = mint();
     orders.push({ _tag: "Run", job, call });
-    return { ...cell, phase: { _tag: "Running", value, job, call, inbox: rest } };
+    return {
+      ...cell,
+      phase: { _tag: "Running", value, validity, marks, ran: marks, job, call, inbox: rest },
+    };
   }
-  return { ...cell, phase: { _tag: "Ready", value } };
+  return { ...cell, phase: { _tag: "Ready", value, validity, marks } };
 };
 
 export const onCall: Handler<"Call"> = (cell, intent, orders, mint) => {
@@ -70,7 +78,7 @@ export const onCall: Handler<"Call"> = (cell, intent, orders, mint) => {
     case "Empty":
       return toEmpty(cell, { waiters: noWaiters, inbox: admitted.inbox }, orders, mint);
     case "Ready":
-      return toReady(cell, phase.value, admitted.inbox, orders, mint);
+      return toReady(cell, phase.value, phase, admitted.inbox, orders, mint);
     default:
       return { ...cell, phase: { ...phase, inbox: admitted.inbox } };
   }
@@ -157,29 +165,35 @@ export const onAbort: Handler<"Abort"> = (cell, { caller: id }, orders) => {
   return { ...cell, phase: next };
 };
 
-/** The lane released with the value the call found; P1 takes the next queued call. */
+/**
+ * The lane released with the value the call found, valued as `valuation`; P1 takes the next queued
+ * call.
+ */
 const released = (
   cell: Cell,
   phase: Extract<Phase, { readonly _tag: "Running" }>,
+  valuation: Valuation,
   orders: Orders,
   mint: Mint
-): Cell => toReady(cell, phase.value, phase.inbox, orders, mint);
+): Cell => toReady(cell, phase.value, valuation, phase.inbox, orders, mint);
 
 /** R31 to R33: an attempt's own settle. */
 const acquired = (
   cell: Cell,
   phase: Extract<Phase, { readonly _tag: "Acquiring" }>,
   exit: Exit,
+  at: number,
   orders: Orders,
   mint: Mint
 ): Cell => {
   switch (exit._tag) {
     case "Success": {
-      // R31 Acquiring + Success → Ready, the waiters read it; P1 runs a queued call
+      // R31 Acquiring + Success → Ready, the waiters read it, the value current from `at`, with no
+      // mark of the incarnation before it; P1 runs a queued call
       const read: WaiterAnswer = { _tag: "Read", incarnation: cell.incarnation };
       answerWaiters(orders, phase.waiters, read);
       orders.push({ _tag: "Committed" });
-      return toReady(cell, exit.value, phase.inbox, orders, mint);
+      return toReady(cell, exit.value, landedAt(at), phase.inbox, orders, mint);
     }
     case "Failure": {
       // R32 Acquiring + Failure → Failed{closing}: the waiters and calls answer the failure now,
@@ -221,7 +235,8 @@ const heardBefore = (cell: Cell, job: number, left: ReadonlyArray<number> | unde
     : { ...cell, phase: hear(phase, left) };
 };
 
-export const onSettled: Handler<"Settled"> = (start, { job, exit, left }, orders, mint) => {
+export const onSettled: Handler<"Settled"> = (start, intent, orders, mint) => {
+  const { job, exit, left, at } = intent;
   const cell = heardBefore(start, job, left);
   const { phase } = cell;
   switch (phase._tag) {
@@ -229,7 +244,7 @@ export const onSettled: Handler<"Settled"> = (start, { job, exit, left }, orders
       if (phase.job !== job) {
         return cell; // R30 Acquiring + stale Settled: refused by the stamp
       }
-      return acquired(cell, phase, exit, orders, mint);
+      return acquired(cell, phase, exit, at, orders, mint);
     }
     case "Running": {
       if (phase.job !== job) {
@@ -239,11 +254,15 @@ export const onSettled: Handler<"Settled"> = (start, { job, exit, left }, orders
       if (phase.call.superseded) {
         // R35 Running + superseded by `latest` → Ready unchanged, whatever its exit; it answers Superseded
         answerCallers(orders, ids, superseded);
-        return released(cell, phase, orders, mint);
+        return released(cell, phase, phase, orders, mint);
       }
-      // R36 Running + any settle → Ready with the value it had: a call never replaces the result
+      // R36 Running + any settle → Ready with the value it had: a call never replaces the result.
+      // One its callers all left lands nothing; any other moves the value's validity (R60, R61).
       answerCallers(orders, ids, { _tag: "Exit", exit: exit.exit });
-      return released(cell, phase, orders, mint);
+      const valuation = deserted(phase.call)
+        ? phase
+        : settledValuation(phase, exit, intent.word, at);
+      return released(cell, phase, valuation, orders, mint);
     }
     default:
       // R53 a releasing call's own settle answers its callers; R40 any other settle in Closing,
