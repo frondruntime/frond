@@ -66,7 +66,7 @@
 // changes nothing. A failure names its seed, so it replays.
 import { describe, expect, test } from "bun:test";
 import { Box, Realm, Source } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber, Option, type Scope, Stream, Tracer } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Scope, Stream, Tracer } from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
@@ -490,6 +490,12 @@ const runModel = async (seed: number): Promise<void> => {
   // The stream that picks which runs come to rest before `stop`, so it leaves every other choice
   // as it was.
   const nextRest = random(seed + 1_800_000);
+  // The stream that picks which optimistic bodies fork their stage into a scope that outlives the
+  // call, so it leaves every other choice as it was.
+  const nextOutlive = random(seed + 2_000_000);
+  // The stream that picks which page bodies register a finalizer inside their stage that opens a
+  // stage of its own, so it leaves every other choice as it was.
+  const nextSectionFinalizer = random(seed + 2_100_000);
   const pick = <T>(items: ReadonlyArray<T>): T | undefined =>
     items[Math.floor(next() * items.length)];
 
@@ -907,6 +913,19 @@ const runModel = async (seed: number): Promise<void> => {
         for (const word of words) {
           yield* Frond.Journal[word];
         }
+        // A finalizer registered inside the stage runs once the stage has ended: the stage it
+        // opens is a root stage of its own, which lands whenever the call still runs, so its
+        // token goes to a box no check reads, and a death of its own would be a body's defect the
+        // model did not make.
+        if (nextSectionFinalizer() < 0.2) {
+          yield* Effect.addFinalizer(() =>
+            Frond.Journal.stage((closing) =>
+              Frond.Journal.update(closing, (_read, write) => {
+                write(finalizerTokens[instance] as Box<number>, token);
+              })
+            )
+          );
+        }
         yield* bodyOf(instance, result, publish);
         succeededTokens.add(token);
         return input.page;
@@ -916,7 +935,9 @@ const runModel = async (seed: number): Promise<void> => {
   // The body of the optimistic operation: one optimistic stage that shows a token of its own while
   // it runs, then answers
   // its page. The token joins `runningShown` while the body runs and `failedShown` once it ends
-  // without succeeding.
+  // without succeeding. Some bodies fork the stage into a scope that outlives the call instead, so
+  // it never closes: its token joins `outlivedShown` once the body ends, and must stop showing once
+  // the call has ended.
   const shownBodyOf = (
     instance: number,
     result: A,
@@ -927,12 +948,41 @@ const runModel = async (seed: number): Promise<void> => {
       tokens += 1;
       const token = tokens;
       runningShown.add(token);
+      const show = (stage: Frond.Journal.Stage) =>
+        Frond.Journal.update(stage, (_read, write) => {
+          write(shownTokens[instance] as Box<number>, token);
+        });
+      if (nextOutlive() < 0.2) {
+        return Effect.gen(function* () {
+          const shown = Deferred.makeUnsafe<void>();
+          yield* Effect.forkIn(
+            Frond.Journal.stage(
+              (stage) =>
+                Effect.gen(function* () {
+                  yield* show(stage);
+                  yield* Deferred.succeed(shown, undefined);
+                  return yield* Effect.never;
+                }),
+              { optimistic: true }
+            ),
+            outliving
+          );
+          yield* Deferred.await(shown);
+          yield* bodyOf(instance, result, publish);
+          return input.page;
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              runningShown.delete(token);
+              outlivedShown.add(token);
+            })
+          )
+        );
+      }
       return Frond.Journal.stage(
         (stage) =>
           Effect.gen(function* () {
-            yield* Frond.Journal.update(stage, (_read, write) => {
-              write(shownTokens[instance] as Box<number>, token);
-            });
+            yield* show(stage);
             yield* bodyOf(instance, result, publish);
             succeededTokens.add(token);
             return input.page;
@@ -966,12 +1016,18 @@ const runModel = async (seed: number): Promise<void> => {
   const shownTokens: Array<Box<number>> = [];
   const runningShown = new Set<number>();
   const failedShown = new Set<number>();
+  // Tokens of stages forked into `outliving` whose body has ended.
+  const outlivedShown = new Set<number>();
+  const outliving = Effect.runSync(Scope.make());
+  // A box per instance a page body's section finalizer writes its token to.
+  const finalizerTokens: Array<Box<number>> = [];
   let tokens = 0;
   for (let instance = 0; instance < classCount * shardCount; instance += 1) {
     writtenPages.push(Box.make(realm, 0));
     locks.push(Box.make(realm, false));
     stagedTokens.push(Box.make(realm, 0));
     shownTokens.push(Box.make(realm, 0));
+    finalizerTokens.push(Box.make(realm, 0));
     marksOf.push(0);
   }
 
@@ -1440,7 +1496,10 @@ const runModel = async (seed: number): Promise<void> => {
         realm,
         (read) => read(shownTokens[instance] as Box<number>),
         (token) => {
-          if (failedShown.has(token) || (!succeededTokens.has(token) && !runningShown.has(token))) {
+          if (
+            failedShown.has(token) ||
+            (!succeededTokens.has(token) && !runningShown.has(token) && !outlivedShown.has(token))
+          ) {
             failures.push(
               new Error(`instance ${instance} shows token ${token} of a body that did not succeed`)
             );
@@ -1567,6 +1626,12 @@ const runModel = async (seed: number): Promise<void> => {
       // Only a value can be stale.
       if (validity._tag === "Stale" && state._tag !== "Ready") {
         faults.push(`instance ${instance} is ${state._tag} and reads Stale`);
+      }
+      // A stage forked past its call drops once the call has ended, so with no call running the
+      // instance shows no token of such a stage.
+      const shownToken = Source.peek(shownTokens[instance] as Box<number>);
+      if (entry?.call === undefined && outlivedShown.has(shownToken)) {
+        faults.push(`instance ${instance} shows token ${shownToken} of a stage its call outlived`);
       }
       // Busy while an attempt or a call runs; never on a failed node, or a Ready one whose lane
       // runs nothing, which holds no queued call. A value is stamped with when it landed.
@@ -2111,6 +2176,7 @@ const runModel = async (seed: number): Promise<void> => {
       })
     )
   );
+  await Effect.runPromise(Scope.close(outliving, Exit.void));
   expect({ seed, inspected: runtime.inspect() }).toEqual({ seed, inspected: [] });
   // The runtime's stop waits for every close its instances ordered, and for every workflow run.
   expect({ seed, closedCounts }).toEqual({ seed, closedCounts: closedCounts.map(() => 1) });
