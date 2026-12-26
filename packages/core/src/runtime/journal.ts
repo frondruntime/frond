@@ -8,7 +8,7 @@
 // registered. Every stage is landed or dropped as its section ends, and a recipe's throw is kept on
 // the call's record, where `stageAnswer` reads it. A word said outside any stage applies at once,
 // in a job of its own.
-import { Stage } from "@frondruntime/sorus-effect";
+import { SorusUsageError, Stage } from "@frondruntime/sorus-effect";
 import { Cause, Effect, Exit } from "effect";
 import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "../journal";
 import type { Word } from "../kernel/cell";
@@ -85,22 +85,26 @@ export const callJournal = <A>(
   const running = () => live(shared.cell, job) && shared.calls?.get(job) === record;
 
   // The one way a root stage ends: it lands when `land` says so, the call still runs and no
-  // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves the record's blocks only
-  // then, so the close that gives up on the call drops whatever is still open. A recipe's throw,
-  // as the stage lands or as it replayed while shown, is kept on the record, where it owns the
-  // call's answer however the body ended, and is handed back.
+  // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves
+  // the record's blocks only then, so the close that gives up on the call drops whatever is still
+  // open. A recipe's throw, as the stage lands or as it replayed while shown, is kept on the
+  // record, where it owns the call's answer however the body ended. Sorus refusing the landing
+  // itself, such as over a child stage still open, is handed back to the section alone, so a
+  // finalizer's landing does not take the answer from the body's failure.
   const endRoot = (held: Held, land: boolean): { readonly failure: unknown } | undefined => {
     let thrown = stoppedStage(held.stage);
+    let replayed = thrown !== undefined;
     if (land && thrown === undefined) {
       try {
         landStage(held.stage);
       } catch (failure) {
         thrown = { failure };
+        replayed = !(failure instanceof SorusUsageError);
       }
     }
     dropStage(held.stage);
     record.blocks.delete(held.stage);
-    if (thrown !== undefined) record.replayed = thrown;
+    if (replayed) record.replayed = thrown;
     return thrown;
   };
 
@@ -172,8 +176,8 @@ export const callJournal = <A>(
         return ended;
       } catch (failure) {
         dropStage(held.stage);
-        record.replayed = { failure };
-        return answer(record.replayed);
+        if (!(failure instanceof SorusUsageError)) record.replayed = { failure };
+        return answer({ failure });
       }
     }
     dropStage(held.stage);
@@ -194,16 +198,23 @@ export const callJournal = <A>(
       return Effect.die(defect);
     });
 
-  // The recipe, its throw replaced by the opaque body's defect.
-  const seal =
-    (recipe: Recipe): Recipe =>
-    (read, write) => {
+  // The recipe, its throw on a replay replaced by the opaque body's defect. Its first run is the
+  // write itself, inside the body, which may catch the throw and seals it at its own boundary.
+  const seal = (recipe: Recipe): Recipe => {
+    let replay = false;
+    return (read, write) => {
+      if (!replay) {
+        replay = true;
+        recipe(read, write);
+        return;
+      }
       try {
         recipe(read, write);
       } catch {
         throw new OpaqueDefect(sealed ?? name);
       }
     };
+  };
 
   const wordNow = (word: Word): Effect.Effect<void> =>
     Effect.callback<void>((resume) => {

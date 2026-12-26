@@ -652,3 +652,119 @@ describe("a recipe's throw, in the shapes a third review found", () => {
     expect(answer).toEqual({ _tag: "Defect", defect: full });
   });
 });
+
+describe("a section that waits on several effects at once", () => {
+  const landed = async (Desk: ReturnType<typeof deskOf>) => {
+    const runtime = await run(Testing.start());
+    const desk = runtime.handle(Desk);
+    const answer = await Frond.runEffect(desk.operations.save());
+    const box = (await run(desk.read)).result;
+    const value = Source.peek(box);
+    await Effect.runPromiseExit(runtime.stop);
+    return [answer._tag, value];
+  };
+
+  test("lands a write made inside a timeout that finished in time", async () => {
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(
+        (stage) =>
+          Effect.timeout(
+            Effect.andThen(
+              Effect.sleep("1 millis"),
+              Frond.Journal.update(stage, (_, write) => write(ctx.result, 1))
+            ),
+            "1 second"
+          ),
+        { optimistic: true }
+      );
+    });
+    expect(await landed(Desk)).toEqual(["Success", 1]);
+  });
+
+  test("drops what it showed when the timeout runs out", async () => {
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage(
+        (stage) =>
+          Effect.andThen(
+            Frond.Journal.update(stage, (_, write) => write(ctx.result, 1)),
+            Effect.timeout(Effect.never, "5 millis")
+          ),
+        { optimistic: true }
+      );
+    });
+    expect(await landed(Desk)).toEqual(["Failure", 0]);
+  });
+
+  test("lands the writes of a concurrent Effect.all and of a race's winner", async () => {
+    const add = (stage: Frond.Journal.Stage, box: Box<number>, by: number) =>
+      Frond.Journal.update(stage, (read, write) => write(box, read(box) + by));
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage((stage) =>
+        Effect.andThen(
+          Effect.all(
+            [
+              Effect.andThen(Effect.sleep("2 millis"), add(stage, ctx.result, 1)),
+              add(stage, ctx.result, 2),
+            ],
+            { concurrency: "unbounded" }
+          ),
+          Effect.race(
+            Effect.andThen(Effect.sleep("1 millis"), add(stage, ctx.result, 4)),
+            Effect.never
+          )
+        )
+      );
+    });
+    expect(await landed(Desk)).toEqual(["Success", 7]);
+  });
+});
+
+describe("a throw the body can answer itself", () => {
+  test("from a recipe's first run in an opaque body is the body's to catch", async () => {
+    class OutOfStock extends Error {}
+    const runtime = await run(Testing.start());
+    const Desk = deskOf(
+      function* (ctx) {
+        yield* Effect.catchCauseIf(
+          Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              if (read(ctx.result) === 0) throw new OutOfStock();
+              write(ctx.result, read(ctx.result) - 1);
+            })
+          ),
+          (cause) => Cause.squash(cause) instanceof OutOfStock,
+          () => Effect.fail("sold out")
+        );
+      },
+      { opaque: true }
+    );
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(answer).toEqual({ _tag: "Failure", error: "sold out" });
+  });
+
+  test("Sorus refusing a finalizer's landing leaves the body's failure as the answer", async () => {
+    const runtime = await run(Testing.start());
+    const ready = Deferred.makeUnsafe<void>();
+    const Desk = deskOf(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.scoped(
+          Frond.Journal.stage(() =>
+            Effect.gen(function* () {
+              yield* Effect.forkScoped(
+                Frond.Journal.stage(() =>
+                  Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)
+                )
+              );
+              yield* Deferred.await(ready);
+            })
+          )
+        )
+      );
+      return yield* Effect.fail("offline");
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(answer).toEqual({ _tag: "Failure", error: "offline" });
+  });
+});
