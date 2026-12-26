@@ -164,10 +164,17 @@ export interface Hub {
 interface Connection {
   readonly send: (message: Protocol.HubMessage) => Effect.Effect<void, Socket.SocketError>;
   /** The requests waiting on this connection for their answer, by their request id. */
-  readonly pending: Map<string, Deferred.Deferred<Answer, RuntimeDetached>>;
+  readonly pending: Map<string, Pending>;
 }
 
 type Answer = Protocol.SnapshotAnswer | Protocol.ActionAnswer | Protocol.SorusAnswer;
+
+// A request waiting for its answer, with the kind of answer it asked for: an answer of another
+// kind under its id is ignored, so each request reads only the answer it expects.
+interface Pending {
+  readonly kind: Answer["_tag"];
+  readonly answer: Deferred.Deferred<Answer, RuntimeDetached>;
+}
 
 // One connection the hub has seen open and not yet close, by its number.
 interface Link {
@@ -254,11 +261,15 @@ export const makeHub = (options: HubOptions): Hub => {
   };
 
   // Sends the request `ask` makes on the runtime's connection and waits for its answer.
-  const request = (
+  const request = <Kind extends Answer["_tag"]>(
     runtime: string,
+    kind: Kind,
     ask: (requestId: string) => Protocol.HubMessage,
     late: AnswerTimedOut
-  ) =>
+  ): Effect.Effect<
+    Extract<Answer, { readonly _tag: Kind }>,
+    RuntimeNotFound | RuntimeDetached | AnswerTimedOut
+  > =>
     Effect.gen(function* () {
       const connection = entries.get(runtime)?.connection;
       if (!entries.has(runtime)) {
@@ -270,10 +281,12 @@ export const makeHub = (options: HubOptions): Hub => {
       requests += 1;
       const requestId = String(requests);
       const answer = yield* Deferred.make<Answer, RuntimeDetached>();
-      connection.pending.set(requestId, answer);
+      connection.pending.set(requestId, { kind, answer });
       return yield* connection.send(ask(requestId)).pipe(
         Effect.mapError(() => detached(runtime)),
         Effect.andThen(Deferred.await(answer)),
+        // `receive` completes it only with an answer of `kind`.
+        Effect.map((each) => each as Extract<Answer, { readonly _tag: Kind }>),
         Effect.timeoutOrElse({ duration: options.answerTimeout, orElse: () => Effect.fail(late) }),
         Effect.ensuring(Effect.sync(() => connection.pending.delete(requestId)))
       );
@@ -283,22 +296,23 @@ export const makeHub = (options: HubOptions): Hub => {
     Effect.map(
       request(
         runtime,
+        "SnapshotAnswer",
         (requestId) => ({ _tag: "SnapshotRequest", requestId }),
         timedOut(runtime, options.answerTimeout)
       ),
-      // An answer to a request is matched by its id, so it is the snapshot answer.
-      (answer) => (answer._tag === "SnapshotAnswer" ? answer.entries : [])
+      (answer) => answer.entries
     );
 
   const sorus = (runtime: string) =>
     Effect.flatMap(
       request(
         runtime,
+        "SorusAnswer",
         (requestId) => ({ _tag: "SorusRequest", requestId }),
         timedOut(runtime, options.answerTimeout)
       ),
       (answer) =>
-        answer._tag === "SorusAnswer" && answer.declared
+        answer.declared
           ? Effect.succeed(answer.snapshot)
           : Effect.fail(
               new SorusNotDeclared({
@@ -317,16 +331,11 @@ export const makeHub = (options: HubOptions): Hub => {
       return Effect.map(
         request(
           runtime,
+          "ActionAnswer",
           (requestId) => ({ _tag: "ActionRequest", requestId, action }),
           actionTimedOut(runtime, options.answerTimeout, afterIndex)
         ),
-        (answer): Acted => ({
-          outcome:
-            answer._tag === "ActionAnswer"
-              ? answer.outcome
-              : { _tag: "Refused", reason: "ActionsOff", message: "The app answered no action." },
-          afterIndex,
-        })
+        (answer): Acted => ({ outcome: answer.outcome, afterIndex })
       );
     });
 
@@ -371,9 +380,9 @@ export const makeHub = (options: HubOptions): Hub => {
       message._tag === "ActionAnswer" ||
       message._tag === "SorusAnswer"
     ) {
-      const answer = link.connection.pending.get(message.requestId);
-      if (answer !== undefined) {
-        Deferred.doneUnsafe(answer, Exit.succeed(message));
+      const waiting = link.connection.pending.get(message.requestId);
+      if (waiting !== undefined && waiting.kind === message._tag) {
+        Deferred.doneUnsafe(waiting.answer, Exit.succeed(message));
       }
       return;
     }
@@ -414,7 +423,7 @@ export const makeHub = (options: HubOptions): Hub => {
           return;
         }
         entry.connection = undefined;
-        for (const answer of link.connection.pending.values()) {
+        for (const { answer } of link.connection.pending.values()) {
           Deferred.doneUnsafe(answer, Exit.fail(detached(runtime)));
         }
       }

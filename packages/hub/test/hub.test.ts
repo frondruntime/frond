@@ -535,6 +535,27 @@ describe("the hub's reads, through a follower of it", () => {
     expect(JSON.parse(fake.received[0] ?? "{}")).toMatchObject({ _tag: "SnapshotRequest" });
   });
 
+  test("a read takes only an answer of the kind it asked for, under its id", async () => {
+    const { hub, client } = await hubWith({ answerTimeout: "5 seconds" });
+    const fake = await openFake(hub.attachUrl);
+    cleanups.push(fake.close);
+    fake.send({
+      _tag: "Hello",
+      version: 2,
+      name: "shop",
+      runtimeId: "runtime_1_000000",
+      values: "full",
+      actions: [],
+    });
+    await untilAttached(client, "shop");
+    const answered = client.call("read_state", { runtime: "shop" });
+    const requestId = await requestOf(fake, 0);
+    fake.send({ _tag: "ActionAnswer", requestId, outcome: { _tag: "Done" } });
+    const entry = { node: "Desk", keyText: "", incarnation: 1, state: "Ready" };
+    fake.send({ _tag: "SnapshotAnswer", requestId, entries: [entry] });
+    expect(await answered).toStrictEqual({ ok: true, value: { instances: [entry] } });
+  }, 2_000);
+
   // The answer timeout is longer than the test's own, so only the close can answer the read.
   test("answers RuntimeDetached to a read still waiting when its attachment closes", async () => {
     const { hub, client } = await hubWith({ answerTimeout: "5 seconds" });
