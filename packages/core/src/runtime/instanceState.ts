@@ -62,6 +62,11 @@ export interface CallRecord {
   stage: CallStage | undefined;
   /** The stages an operation body opened directly with `Journal.stage` and has not closed. */
   readonly blocks: Set<CallStage>;
+  /**
+   * The throw of an optimistic stage that stopped as it replayed over a newer value: it owns the
+   * call's answer, a defect, even when a timeout replaced the body's.
+   */
+  replayed: { readonly failure: unknown } | undefined;
   /** The call's declared name, which its end event carries. */
   readonly call: string;
   /** The incarnation the call runs on. */

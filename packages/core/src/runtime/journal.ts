@@ -31,7 +31,7 @@ const isOpen = (stage: CallStage): boolean => Stage.inspect(stage).status === "o
 
 // The answer of a section whose optimistic stage stopped: the recipe's throw, beside any other
 // defect the section ended in.
-const replayDefect = <A, E>(defect: unknown, cause: Cause.Cause<E>): Exit.Exit<A, E> =>
+export const replayDefect = <A, E>(defect: unknown, cause: Cause.Cause<E>): Exit.Exit<A, E> =>
   Exit.failCause(
     Cause.fromReasons([
       Cause.makeDieReason(defect),
@@ -87,8 +87,12 @@ export const callJournal = <A>(
     );
 
   const open = (options: StageOptions | undefined, parent: Held | undefined): Held => {
+    // A stage opened once the call stopped running, from a finalizer the close gave up on, shows
+    // nothing: it would only be dropped, after the call's answer.
     if (parent === undefined) {
-      const stage = openStage(shared.realm, name, options?.optimistic === true);
+      const shows =
+        options?.optimistic === true && running() && shared.options.stopped?.() !== true;
+      const stage = openStage(shared.realm, name, shows);
       record.blocks.add(stage);
       return { "frond: an open journal stage": true, stage, parent, word: undefined, ended: false };
     }
@@ -117,6 +121,9 @@ export const callJournal = <A>(
       if (held.parent === undefined) record.blocks.delete(held.stage);
       dropStage(held.stage);
       if (stopped === undefined) return ended;
+      // Kept on the record too, so it owns the call's answer even when a timeout replaces the
+      // body's.
+      record.replayed = stopped;
       return replayDefect(stopped.failure, Exit.isFailure(ended) ? ended.cause : Cause.empty);
     }
     if (held.parent !== undefined) {
@@ -159,7 +166,11 @@ export const callJournal = <A>(
       Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
           // A stage the body may not open, such as an optimistic one inside another, is a defect.
-          Effect.sync(() => open(options, parent === undefined ? undefined : heldOf(parent))),
+          // A parent whose section ended, as for a finalizer that section registered, is none.
+          Effect.sync(() => {
+            const outer = parent === undefined ? undefined : heldOf(parent);
+            return open(options, outer?.ended === true ? undefined : outer);
+          }),
           (held) =>
             Effect.flatMap(Effect.exit(restore(Effect.suspend(() => section(held)))), (ended) =>
               close(held, ended)
@@ -176,15 +187,14 @@ export const callJournal = <A>(
       }),
     say: (said, open) =>
       Effect.suspend(() => {
+        if (open !== undefined && heldOf(open).ended) return late(`Journal.${said}`);
         if (shared.rule.policy === "static") return Effect.void;
         const word: Word =
           said === "invalidate"
             ? { _tag: "Invalidate" }
             : { _tag: "Confirm", marks: marksOf(shared) };
         if (open !== undefined) {
-          const held = heldOf(open);
-          if (held.ended) return late(`Journal.${said}`);
-          held.word = word;
+          heldOf(open).word = word;
           return Effect.void;
         }
         return running() ? wordNow(word) : Effect.void;

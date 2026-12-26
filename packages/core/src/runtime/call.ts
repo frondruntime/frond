@@ -27,7 +27,7 @@ import {
   validityStateOf,
 } from "./instanceState";
 import type { Jobs } from "./job";
-import { callJournal } from "./journal";
+import { callJournal, replayDefect } from "./journal";
 import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
 import { noteSpan } from "./spans";
@@ -136,6 +136,7 @@ export const startCall = <A>(
     bodyStarted: false,
     stage: undefined,
     blocks: new Set(),
+    replayed: undefined,
     call: call.name,
     incarnation: number,
     span: undefined,
@@ -175,7 +176,11 @@ export const startCall = <A>(
     // A body may end with an exit it shares with other runs, such as a module-level
     // `Effect.fail`, so the exit its callers are answered from is made anew for this occurrence,
     // and its report is filed under it.
-    const exit = occurrenceOf(ran);
+    const occurred = occurrenceOf(ran);
+    const exit =
+      record.replayed !== undefined && Exit.isFailure(occurred)
+        ? replayDefect(record.replayed.failure, occurred.cause)
+        : occurred;
     const settled = toJobExit(exit);
     shared.reports.settled(settled, exit, callAt(record, job));
     jobs.postSteps("Settled", (commits) => {

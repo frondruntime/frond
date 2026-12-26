@@ -23,7 +23,8 @@ import {
 import { paramsOf } from "./refreshRouting";
 import { dropStage, landStage } from "./stage";
 
-// Ends the call on `job` that `record` holds, once what it staged has landed or dropped: its
+// Ends the call on `job` that `record` holds, once what it staged has landed or dropped: a journal
+// stage still open, carried by a fiber that outlives the call, drops with the call's answer, its
 // record goes, and its end event is emitted. Every call ends here, once, whatever ended it.
 const endCall = <A>(
   shared: InstanceState<A>,
@@ -31,6 +32,10 @@ const endCall = <A>(
   record: CallRecord,
   end: WorkEnd
 ): void => {
+  for (const stage of record.blocks) {
+    dropStage(stage);
+  }
+  record.blocks.clear();
   shared.calls?.delete(job);
   shared.trace.callEnded(record.incarnation, job, record.call, end);
 };
@@ -50,10 +55,6 @@ export const release = <A>(shared: InstanceState<A>, job: number): void => {
   if (record.stage !== undefined) {
     dropStage(record.stage);
   }
-  for (const stage of record.blocks) {
-    dropStage(stage);
-  }
-  record.blocks.clear();
   const exit = record.fiber.pollUnsafe();
   endCall(shared, job, record, exit === undefined ? "Interrupted" : workEndOf(toJobExit(exit)));
 };
