@@ -112,7 +112,7 @@ export function RetryNode({
 
 ## An error boundary
 
-An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` ([Observability](https://frondruntime.dev/docs/tools/observability)), so reporting it again from `componentDidCatch` counts one failure twice. A `key` on the boundary clears a failure when the params change.
+An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` by its class, leaving out an `expected` or `silent` one on purpose ([Observability](https://frondruntime.dev/docs/tools/observability)), so reporting it again from `componentDidCatch` counts one failure twice or reports what the class kept quiet. An app with no reporter listed sees none of these. A `key` on the boundary clears a failure when the params change.
 
 ```tsx
 import { failureOf, useNode } from "@frondruntime/react";
@@ -129,14 +129,15 @@ export const messageOf = (error: unknown): string => {
         ? "The profile is unavailable right now"
         : "Could not load the profile";
     case "Interrupted":
-      return "The app is closing";
+      return failure.reason === "Stopped" ? "The app is closing" : "Loading stopped, try again";
     default:
       return "Something went wrong";
   }
 };
 
-// The runtime's reporter already received what a node failed or died with, so the boundary
-// reports only an error Frond did not throw, such as a bug in a component's render.
+// The runtime hands what a node failed or died with to the app's reporters, by its class: a failure
+// classed `expected` or `silent` is left out on purpose. So the boundary reports only an error Frond
+// did not throw, such as a bug in a component's render.
 export const reportable = (error: unknown): boolean => failureOf(error) === undefined;
 
 export class ProfileBoundary extends Component<

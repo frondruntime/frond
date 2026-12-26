@@ -18,7 +18,7 @@ The fallback of an app's error boundary recovers the node that failed.
 
 ## An error boundary
 
-An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` ([Observability](../tools/observability.md)), so reporting it again from `componentDidCatch` counts one failure twice. A `key` on the boundary clears a failure when the params change.
+An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` by its class, leaving out an `expected` or `silent` one on purpose ([Observability](../tools/observability.md)), so reporting it again from `componentDidCatch` counts one failure twice or reports what the class kept quiet. An app with no reporter listed sees none of these. A `key` on the boundary clears a failure when the params change.
 
 <!-- region hooks.tsx#boundary -->
 
