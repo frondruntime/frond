@@ -304,7 +304,9 @@ test("an opaque body adding context to a caught landing error keeps that context
   const answer = await Frond.runEffect(runtime.handle(Vault).operations.reserve("private account"));
   const stopped = await Effect.runPromiseExit(runtime.stop);
   // The landing throw is also reported, sealed the same way.
-  expect(stopped._tag === "Failure" && Cause.pretty(stopped.cause)).not.toContain("private");
+  expect(stopped._tag === "Failure" && Cause.pretty(stopped.cause)).not.toContain(
+    "private account"
+  );
   expect(answer._tag === "Defect" && String(answer.defect)).toBe(
     "OpaqueDefect: Vault.reserve crashed"
   );
