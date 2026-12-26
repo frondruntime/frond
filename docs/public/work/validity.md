@@ -13,6 +13,12 @@ The test joins a room, marks `Directory` stale, reads, and waits for the refresh
 
 <!-- region validity.test.ts#staleRead -->
 
+## A screen shown again
+
+A screen that comes back to the foreground marks the list stale and reads it, and a pull waits for the refresh it asked for. The held rooms stay on screen while either fetches.
+
+<!-- region validity.screen.tsx#showAgain -->
+
 ## Rules
 
 - Declare a `refresh` on every node whose policy is `manual` or `timeBound`. Nothing else loads a stale value again, so a declaration without one fails to compile; an operation's `Frond.Journal.confirm` only marks the value it already holds current.

@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/work/validity.md.
 
-Sections: Example, Rules, Answers, See also.
+Sections: Example, A screen shown again, Rules, Answers, See also.
 
 ## Example
 
@@ -83,6 +83,60 @@ test("a stale read answers the held list, and the refresh lands the new one", as
   ]);
   expect(seen).toEqual([["general", "garden"], { _tag: "Current" }]);
 });
+```
+
+## A screen shown again
+
+A screen that comes back to the foreground marks the list stale and reads it, and a pull waits for the refresh it asked for. The held rooms stay on screen while either fetches.
+
+```tsx
+import { Frond } from "@frondruntime/core";
+import { useNode, useRuntime } from "@frondruntime/react";
+import { useValue } from "@frondruntime/sorus-react";
+import { Effect } from "effect";
+import { useEffect, useState } from "react";
+import { Directory } from "./validity";
+
+// Marks the list stale, then reads it. A watched list starts its refresh at the mark; for one
+// nobody watches, the read starts it. Either way the held rooms stay on screen until it lands.
+export const showAgain = (runtime: Frond.Runtime) => {
+  const directory = runtime.handle(Directory);
+  return directory.validity.invalidate.pipe(Effect.andThen(directory.read), Effect.asVoid);
+};
+
+// A pull waits for the fetch it asked for, so its spinner stops once the rooms land.
+export const pull = (runtime: Frond.Runtime) => runtime.handle(Directory).refresh();
+
+export function RoomList() {
+  const runtime = useRuntime();
+  const rooms = useValue(useNode(Directory).result.$rooms);
+  const [pulling, setPulling] = useState(false);
+  useEffect(() => {
+    // The effect only listens. The work runs from the event, once each time the page shows.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void Frond.runEffect(showAgain(runtime));
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [runtime]);
+  const onPull = async () => {
+    setPulling(true);
+    await Frond.runEffect(pull(runtime));
+    setPulling(false);
+  };
+  return (
+    <>
+      <button type="button" onClick={onPull} disabled={pulling}>
+        Refresh
+      </button>
+      <ul>
+        {rooms.map((room) => (
+          <li key={room}>{room}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
 ```
 
 ## Rules
