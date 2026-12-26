@@ -74,4 +74,11 @@ describe("failureOf", () => {
     expect(failureOf("broken")).toBeUndefined();
     expect(failureOf(Object.assign(new Error("odd"), { outcome: 3 }))).toBeUndefined();
   });
+
+  test("answers undefined for an app's own error that carries an outcome-shaped field", () => {
+    class CheckoutError extends Error {
+      readonly outcome = { _tag: "Failure", error: "declined" } as const;
+    }
+    expect(failureOf(new CheckoutError())).toBeUndefined();
+  });
 });

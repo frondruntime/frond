@@ -14,7 +14,9 @@ const tags: ReadonlySet<unknown> = new Set(["Failure", "Defect", "Interrupted"])
  */
 export const failureOf = (thrown: unknown): Thrown | undefined => {
   try {
-    if (!(thrown instanceof Error) || !("outcome" in thrown)) {
+    // The class is core's own and not exported, so its name tells it from an app's error that
+    // happens to carry an `outcome` field.
+    if (!(thrown instanceof Error) || thrown.name !== "FrondError" || !("outcome" in thrown)) {
       return undefined;
     }
     const outcome: unknown = thrown.outcome;
