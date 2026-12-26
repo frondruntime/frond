@@ -97,10 +97,14 @@ test("a call that fails lands none of its staged writes", async () => {
       operations: {
         add: Frond.Operation(
           function* (context) {
-            context.update((_read, write) => {
-              write(context.result.$count, 1);
-            });
-            return yield* Effect.fail("refused" as const);
+            return yield* Frond.Journal.stage((stage) =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.update(stage, (_read, write) => {
+                  write(context.result.$count, 1);
+                });
+                return yield* Effect.fail("refused" as const);
+              })
+            );
           },
           { admission: "queue", timeout: "unbounded" }
         ),

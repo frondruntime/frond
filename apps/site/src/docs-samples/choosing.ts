@@ -41,7 +41,9 @@ class Nickname extends Frond.Node(
       rename: Frond.Operation(
         function* (context, name: string) {
           const saved = yield* (yield* Accounts).rename(name);
-          context.update((_read, write) => write(context.result.$name, saved));
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => write(context.result.$name, saved))
+          );
           return saved;
         },
         { admission: "queue", timeout: "10 seconds" }

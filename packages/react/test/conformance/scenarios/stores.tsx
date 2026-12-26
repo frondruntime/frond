@@ -178,13 +178,17 @@ export const storeScenarios: ReadonlyArray<Scenario> = [
           operations: {
             move: Frond.Operation(
               function* (ctx, amount: number) {
-                ctx.update((read, write) => {
-                  write(ctx.result.from, read(ctx.result.from) - amount);
-                });
-                yield* Deferred.await(gate);
-                ctx.update((read, write) => {
-                  write(ctx.result.to, read(ctx.result.to) + amount);
-                });
+                return yield* Frond.Journal.stage((stage) =>
+                  Effect.gen(function* () {
+                    yield* Frond.Journal.update(stage, (read, write) => {
+                      write(ctx.result.from, read(ctx.result.from) - amount);
+                    });
+                    yield* Deferred.await(gate);
+                    yield* Frond.Journal.update(stage, (read, write) => {
+                      write(ctx.result.to, read(ctx.result.to) + amount);
+                    });
+                  })
+                );
               },
               { timeout: "unbounded", admission: "queue" }
             ),

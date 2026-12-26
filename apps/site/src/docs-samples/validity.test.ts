@@ -58,11 +58,15 @@ test("a confirm marks the held value current when its call succeeds", async () =
       refresh: Frond.Refresh(function* () {}, { timeout: "5 seconds" }),
       operations: {
         confirm: Frond.Operation(
-          function* (context, succeed: boolean) {
-            yield* context.validity.confirm;
-            if (!succeed) {
-              return yield* Effect.fail("rejected" as const);
-            }
+          function* (_context, succeed: boolean) {
+            return yield* Frond.Journal.stage(() =>
+              Effect.gen(function* () {
+                yield* Frond.Journal.confirm;
+                if (!succeed) {
+                  return yield* Effect.fail("rejected" as const);
+                }
+              })
+            );
           },
           { admission: "queue", timeout: "5 seconds" }
         ),

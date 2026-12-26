@@ -36,15 +36,23 @@ class Likes extends Frond.Node(
     operations: {
       like: Frond.Operation(
         function* (context) {
-          // The guess, written before the request: every reader sees it at once.
-          context.update((read, write) =>
-            write(context.result.$count, read(context.result.$count) + 1)
+          return yield* Frond.Journal.stage(
+            (stage) =>
+              Effect.gen(function* () {
+                // The guess, written before the request: every reader sees it at once.
+                yield* Frond.Journal.update(stage, (read, write) =>
+                  write(context.result.$count, read(context.result.$count) + 1)
+                );
+                const count = yield* (yield* SendLike)(context.key.messageId);
+                // The server's count replaces the guess as the stage lands.
+                yield* Frond.Journal.update(stage, (_read, write) =>
+                  write(context.result.$count, count)
+                );
+              }),
+            { optimistic: true }
           );
-          const count = yield* (yield* SendLike)(context.key.messageId);
-          // The server's count replaces the guess as the call lands.
-          context.update((_read, write) => write(context.result.$count, count));
         },
-        { admission: "queue", timeout: "5 seconds", optimistic: true }
+        { admission: "queue", timeout: "5 seconds" }
       ),
     },
   }

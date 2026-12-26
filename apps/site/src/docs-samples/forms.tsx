@@ -34,9 +34,11 @@ export class Lobby extends Frond.Node(
           if (Source.peek(context.result.$titles).includes(title)) {
             return yield* Effect.fail(new TitleTaken({ title }));
           }
-          context.update((read, write) => {
-            write(context.result.$titles, [...read(context.result.$titles), title]);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) => {
+              write(context.result.$titles, [...read(context.result.$titles), title]);
+            })
+          );
           return title;
         },
         { admission: "queue", timeout: "5 seconds" }

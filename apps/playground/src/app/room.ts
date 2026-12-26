@@ -78,10 +78,12 @@ export class Room extends Frond.Node(
             token: tokenOf(session),
             roomId: context.key.roomId,
           });
-          context.update((_read, write) => {
-            write(context.result.$joined, true);
-            write(context.result.$members, members);
-          });
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (_read, write) => {
+              write(context.result.$joined, true);
+              write(context.result.$members, members);
+            })
+          );
         },
         // A second click while the first join runs shares its answer.
         { admission: "join", timeout: "10 seconds" }
@@ -95,8 +97,10 @@ export class Room extends Frond.Node(
             text: input.text,
             replyTo: input.replyTo,
           });
-          context.update((read, write) =>
-            write(context.result.$messages, withMessage(read(context.result.$messages), message))
+          yield* Frond.Journal.stage((stage) =>
+            Frond.Journal.update(stage, (read, write) =>
+              write(context.result.$messages, withMessage(read(context.result.$messages), message))
+            )
           );
           return message;
         },
