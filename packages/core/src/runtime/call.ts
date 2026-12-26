@@ -269,13 +269,17 @@ const bodyOf = <A>(
   }
   return (ctx, record) => {
     const held = heldOf(shared, job, record);
-    return operation.body(
-      {
-        ...ctx,
-        update: stagedUpdate(shared, held, call.name, visible),
-        validity: callValidity(shared, held),
-      },
-      call.input
+    return opaqueDefects(
+      operation.body(
+        {
+          ...ctx,
+          update: stagedUpdate(shared, held, call.name, visible),
+          validity: callValidity(shared, held),
+        },
+        call.input
+      ),
+      operation.opaque,
+      `${shared.options.name ?? "a node"}.${call.name}`
     );
   };
 };

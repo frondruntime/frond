@@ -111,7 +111,7 @@ export function sendFromHost(runtime: Frond.Runtime, text: string, signal: Abort
 | Call | Answers |
 | --- | --- |
 | `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
-| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `optimistic: true` shows the body's writes while it runs ([Optimistic operations](optimistic.md)). |
+| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `optimistic: true` shows the body's writes while it runs ([Optimistic operations](optimistic.md)); `defects: "opaque"` keeps a defect's text out of every outlet ([Observability](https://frondruntime.dev/docs/tools/observability)). |
 | `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `update`, `publish` ([Live work](live.md)), `validity` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
 | `context.update(recipe)` | Adds the writes of `recipe(read, write)` to this call's stage and returns nothing. |
 | `Admission` `"queue"` | A later call waits its turn. |

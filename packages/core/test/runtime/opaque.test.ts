@@ -172,6 +172,34 @@ describe('a body declared with defects: "opaque"', () => {
     expectOpaque(await finish(), undefined, { node: "Vault", kind: "live", call: null });
   });
 
+  test("an operation's thrown secret reaches no outlet, and its report names the node and body", async () => {
+    const { runtime, finish } = await watched();
+    class Room extends Frond.Node(
+      { name: "Room", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("lobby");
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          submit: Frond.Operation(
+            function* (_ctx, password: string) {
+              return yield* Effect.die(new Error(`could not decode ${password}`));
+            },
+            { admission: "reject", timeout: "unbounded", defects: "opaque" }
+          ),
+        },
+      }
+    ) {}
+    const room = runtime.handle(Room);
+    await run(room.read);
+    const caller = await errorOf(room.operations.submit(secret));
+    expect(caller._tag).toBe("Defect");
+    expectOpaque(await finish(), caller, { node: "Room", kind: "call", call: "submit" });
+  });
+
   test("leaves a body without the option as it was, its defect's text in its report", async () => {
     const { runtime, finish } = await watched();
     class Vault extends Frond.Node(

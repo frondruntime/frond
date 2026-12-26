@@ -211,6 +211,8 @@ export interface OperationDefinition<A> {
   readonly optimistic: boolean;
   /** Whether every settle of a call marks the value stale, `invalidates: "always"`. */
   readonly invalidates: boolean;
+  /** Whether a defect of the body is replaced by one that names only the node and the body. */
+  readonly opaque: boolean;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -573,6 +575,7 @@ export const Node = <
           admission: declared.admission,
           optimistic: declared.optimistic,
           invalidates: declared.invalidates,
+          opaque: declared.opaque,
         },
       ])
     ),

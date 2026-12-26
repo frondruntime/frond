@@ -128,6 +128,13 @@ export interface OperationBaseOptions<T = Timeout> {
    * to check confirmed values and keep its writes hidden until it lands.
    */
   readonly optimistic?: boolean;
+  /**
+   * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
+   * event or caller sees it, with one error naming the node and the operation, such as
+   * `Room.submit crashed`, which carries no message, cause or stack from the original. The
+   * defect is still filed, with its node, body and span. Typed failures are untouched.
+   */
+  readonly defects?: "opaque";
 }
 
 /**
@@ -153,6 +160,7 @@ export interface Operation<
   readonly admission: Admission;
   readonly optimistic: boolean;
   readonly invalidates: boolean;
+  readonly opaque: boolean;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -305,5 +313,6 @@ export const Operation = <
     admission: options.admission,
     optimistic: options.optimistic === true,
     invalidates: options.invalidates === "always",
+    opaque: options.defects === "opaque",
   }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };
