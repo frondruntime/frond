@@ -13,6 +13,12 @@ The test reads `Transport`, stops the runtime, and checks that the socket closed
 
 <!-- region cleanup.test.ts#stop -->
 
+## A host app
+
+The host owns the realm and the runtime. It starts the runtime, reads what the first screen needs, and shuts both down when that read fails, so a retry starts on a fresh realm. A shutdown stops the runtime before it disposes the realm. A hot reload boots the next app and hands it to the tree before the old one shuts down ([React](../react/react.md)).
+
+<!-- region host.ts#host -->
+
 ## Rules
 
 - A resource an acquire adds to its scope closes when its incarnation ends, by an evict or
