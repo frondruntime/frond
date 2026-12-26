@@ -164,8 +164,6 @@ export type Intent =
       readonly left?: ReadonlyArray<number>;
       /** When it settled: a value it lands counts as current from then. */
       readonly at: number;
-      /** An operation body's last validity word, which lands only with the call (R60). */
-      readonly word?: Word;
     }
   | { readonly _tag: "Closed"; readonly job: number }
   | {

@@ -156,10 +156,8 @@ const runningWith = (
 const readyAs = (validity: Validity, marks = 0): Partial<Cell> => ({
   phase: { _tag: "Ready", value: 1, validity, marks },
 });
-const settledAt9 = (exit: Exit, word?: Word): Intent =>
-  word === undefined
-    ? { _tag: "Settled", at: 9, job: 2, exit }
-    : { _tag: "Settled", at: 9, job: 2, exit, word };
+const settledAt9 = (exit: Exit): Intent => ({ _tag: "Settled", at: 9, job: 2, exit });
+const wordAt9 = (word: Word, job = 2): Intent => ({ _tag: "Word", at: 9, job, word });
 const current = (from: number) => ({ _tag: "Current", from }) as const;
 const failedWith = { _tag: "Failure", failure: "f", exit: "f" } as const;
 const invalidateWord: Word = { _tag: "Invalidate" };
@@ -890,46 +888,46 @@ const rows: ReadonlyArray<Row> = [
     [callExit(7, 4)],
   ],
   [
-    "R60 Running operation + Success with invalidate → stale from the settle's time, marked",
-    runningWith("operation", current(0)),
-    settledAt9(success(4), invalidateWord),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [callExit(7, 4)],
-  ],
-  [
-    "R60 Running operation + Success with confirm and no later mark → current from the settle",
+    "R60 Running operation + Success → Ready with the valuation it had",
     runningWith("operation", staleFrom5, 1),
-    settledAt9(success(4), { _tag: "Confirm", marks: 1 }),
-    readyAs(current(9), 1),
+    settledAt9(success(4)),
+    readyAs(staleFrom5, 1),
     [callExit(7, 4)],
   ],
   [
-    "R60 Running operation + Success with confirm and a mark after it → still stale",
-    runningWith("operation", staleFrom5, 2),
-    settledAt9(success(4), { _tag: "Confirm", marks: 1 }),
-    readyAs(staleFrom5, 2),
-    [callExit(7, 4)],
-  ],
-  [
-    "R60 Running operation + Failure with invalidate → unchanged: a failed body's word drops",
+    "Running operation + its Word invalidate → stale from the word's time, marked",
     runningWith("operation", current(0)),
-    settledAt9(failedWith, invalidateWord),
-    readyAs(current(0)),
-    [callExit(7, "f")],
-  ],
-  [
-    "R60 Running operation every caller left + Success with invalidate → unchanged",
-    runningWith("operation", current(0), 0, 0, { callers: waitersOf() }),
-    settledAt9(success(4), invalidateWord),
-    readyAs(current(0)),
+    wordAt9(invalidateWord),
+    { phase: { _tag: "Running", validity: { _tag: "Stale", at: 9 }, marks: 1 } } as Partial<Cell>,
     [],
   ],
   [
-    "R60 Running operation superseded + Success with invalidate → unchanged",
-    runningWith("operation", current(0), 0, 0, { superseded: true }),
-    settledAt9(success(4), invalidateWord),
+    "Running operation + its Word confirm and no later mark → current from the word's time",
+    runningWith("operation", staleFrom5, 1),
+    wordAt9({ _tag: "Confirm", marks: 1 }),
+    { phase: { _tag: "Running", validity: current(9), marks: 1 } } as Partial<Cell>,
+    [],
+  ],
+  [
+    "Running operation + its Word confirm and a mark after it → still stale",
+    runningWith("operation", staleFrom5, 2),
+    wordAt9({ _tag: "Confirm", marks: 1 }),
+    { phase: { _tag: "Running", validity: staleFrom5, marks: 2 } } as Partial<Cell>,
+    [],
+  ],
+  [
+    "Running operation + a Word from another job → unchanged",
+    runningWith("operation", current(0)),
+    wordAt9(invalidateWord, 3),
+    { phase: { _tag: "Running", validity: current(0), marks: 0 } } as Partial<Cell>,
+    [],
+  ],
+  [
+    "Ready + a Word → unchanged: its call has settled",
+    readyWith(current(0)),
+    wordAt9(invalidateWord),
     readyAs(current(0)),
-    [callInterrupted(7, "Superseded")],
+    [],
   ],
   [
     "R60+P1 Running marked twice + Success with a queued call → the call runs at two marks",

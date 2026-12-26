@@ -230,17 +230,11 @@ const movesOf = (world: World): ReadonlyArray<Move> => {
       (next) => end(next, job),
     ]);
     if (kind === "run" && world.marks < limits.marks) {
+      // A stage the running call closed says its word while the call still runs.
       moves.push([
-        `Settled(${job},Success,invalidate)`,
-        {
-          _tag: "Settled",
-          at: now,
-          job,
-          exit: { _tag: "Success", value: `v${job}`, exit: `ok${job}` },
-          word: { _tag: "Invalidate" },
-        },
+        `Word(${job},invalidate)`,
+        { _tag: "Word", at: now, job, word: { _tag: "Invalidate" } },
         (next) => {
-          end(next, job);
           next.marks += 1;
         },
       ]);
@@ -525,9 +519,10 @@ const explore = (): Explored => {
 
 // Each phase and intent the exploration reaches, with every order the step makes there. A late
 // settle or close is checked apart: it must change nothing, so it is not a row of its own. A row
-// that is missing here is one the cell never reaches. Depth 7 reaches every row and depth 8 adds
-// none; depth 6, the default, reaches all but `Failed × Settled`, a body a close gave up on that
-// settles after its incarnation failed again.
+// that is missing here is one the cell never reaches. Depth 7 reaches every row; depth 8 added
+// none before the `Word` move came, and was not run since. Depth 6, the default, reaches all but
+// `Failed × Settled`, a body a close gave up on that settles after its incarnation failed again,
+// and three `Word` rows, each a word from a body a close waits on or gave up on.
 const matrix: Record<string, Array<Order["_tag"]>> = {
   "Acquiring × Abort": [],
   "Acquiring × Call": ["AnswerCallers"],
@@ -538,6 +533,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Acquiring × Invalidate": [],
   "Acquiring × Retry": [],
   "Acquiring × Settled": ["AnswerCallers", "AnswerWaiter", "Close", "Committed", "Ended", "Run"],
+  "Acquiring × Word": [],
   "Closing × Abort": [],
   "Closing × Call": ["AnswerCallers"],
   "Closing × Closed": ["Acquire"],
@@ -548,6 +544,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Closing × Invalidate": [],
   "Closing × Retry": [],
   "Closing × Settled": [],
+  "Closing × Word": [],
   "Closing+releasing × Abort": [],
   "Closing+releasing × Call": ["AnswerCallers"],
   "Closing+releasing × Closed": ["Acquire", "AnswerCallers", "Released"],
@@ -558,6 +555,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Closing+releasing × Invalidate": [],
   "Closing+releasing × Retry": [],
   "Closing+releasing × Settled": ["AnswerCallers", "Released"],
+  "Closing+releasing × Word": [],
   "Disposed × Abort": [],
   "Disposed × Call": ["AnswerCallers"],
   "Disposed × Closed": [],
@@ -567,6 +565,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Disposed × Invalidate": [],
   "Disposed × Retry": [],
   "Disposed × Settled": [],
+  "Disposed × Word": [],
   "Disposed+releasing × Abort": [],
   "Disposed+releasing × Call": ["AnswerCallers"],
   "Disposed+releasing × Closed": ["AnswerCallers", "Released"],
@@ -576,6 +575,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Disposed+releasing × Invalidate": [],
   "Disposed+releasing × Retry": [],
   "Disposed+releasing × Settled": ["AnswerCallers", "Released"],
+  "Disposed+releasing × Word": [],
   "Empty × Abort": [],
   "Empty × Call": ["Acquire", "AnswerCallers"],
   "Empty × Demand": ["Acquire"],
@@ -585,6 +585,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Empty × Invalidate": [],
   "Empty × Retry": [],
   "Empty × Settled": [],
+  "Empty × Word": [],
   "Failed × Abort": [],
   "Failed × Call": ["AnswerCallers"],
   "Failed × Demand": ["AnswerWaiter"],
@@ -604,6 +605,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Failed+closing × Invalidate": [],
   "Failed+closing × Retry": ["Cascade", "Ended"],
   "Failed+closing × Settled": [],
+  "Failed+closing × Word": [],
   "Ready × Abort": [],
   "Ready × Call": ["AnswerCallers", "Run"],
   "Ready × Demand": ["AnswerWaiter"],
@@ -613,6 +615,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Ready × Invalidate": [],
   "Ready × Retry": [],
   "Ready × Settled": [],
+  "Ready × Word": [],
   "Running × Abort": ["Interrupt"],
   "Running × Call": ["AnswerCallers", "Interrupt"],
   "Running × Demand": ["AnswerWaiter"],
@@ -622,6 +625,7 @@ const matrix: Record<string, Array<Order["_tag"]>> = {
   "Running × Invalidate": [],
   "Running × Retry": [],
   "Running × Settled": ["AnswerCallers", "Run"],
+  "Running × Word": [],
 };
 
 describe("the cell, explored to a depth", () => {
@@ -642,7 +646,13 @@ describe("the cell, explored to a depth", () => {
       return;
     }
     if (depth === 6) {
-      const { "Failed × Settled": _deeper, ...atSix } = matrix;
+      const {
+        "Failed × Settled": _deeper,
+        "Closing × Word": _closingWord,
+        "Failed+closing × Word": _failedClosingWord,
+        "Ready × Word": _readyWord,
+        ...atSix
+      } = matrix;
       expect(reached).toEqual(atSix);
       return;
     }

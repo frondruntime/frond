@@ -259,9 +259,7 @@ export const onSettled: Handler<"Settled"> = (start, intent, orders, mint) => {
       // R36 Running + any settle → Ready with the value it had: a call never replaces the result.
       // One its callers all left lands nothing; any other moves the value's validity (R60, R61).
       answerCallers(orders, ids, { _tag: "Exit", exit: exit.exit });
-      const valuation = deserted(phase.call)
-        ? phase
-        : settledValuation(phase, exit, intent.word, at);
+      const valuation = deserted(phase.call) ? phase : settledValuation(phase, exit, at);
       return released(cell, phase, valuation, orders, mint);
     }
     default:

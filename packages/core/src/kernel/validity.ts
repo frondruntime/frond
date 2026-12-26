@@ -4,7 +4,7 @@
 // aged or a hold has lapsed, and sends that as an intent carrying the time, as a settle carries
 // the time it lands at. A value is marked stale (R58), ages (R59), and moves when a call that is
 // still the lane's settles (R60, R61).
-import type { Exit, Handler, Phase, Word } from "./cell";
+import type { Exit, Handler, Phase } from "./cell";
 
 /**
  * Whether the value is current, and from when. `Current` counts from when it landed or was
@@ -117,18 +117,12 @@ export const onElapse: Handler<"Elapse"> = (cell, { stale, lift }) => {
  *
  * R60 a refresh that succeeds makes the value current from `at`, unless a mark came after its body
  * was ordered: it fetched before the mark, so the value stays stale and only a hold lifts. An
- * operation that succeeds applies its body's last word: `invalidate` marks the value as R58 does;
- * `confirm` makes it current from `at`, unless a mark came after the word.
+ * operation's words apply as its stages land (`Word`), so its settle leaves the valuation as it is.
  *
  * R61 a refresh that fails, or interrupts itself, holds a stale value from `at`. Every other end
- * leaves the valuation as it was, and an operation's word with it.
+ * leaves the valuation as it was.
  */
-export const settledValuation = (
-  phase: Running,
-  exit: Exit,
-  word: Word | undefined,
-  at: number
-): Valuation => {
+export const settledValuation = (phase: Running, exit: Exit, at: number): Valuation => {
   const { validity, marks } = phase;
   if (phase.call.kind === "refresh") {
     if (exit._tag !== "Success") {
@@ -138,11 +132,5 @@ export const settledValuation = (
       ? { validity: lifted(validity), marks }
       : { validity: { _tag: "Current", from: at }, marks };
   }
-  if (exit._tag !== "Success" || word === undefined) {
-    return phase;
-  }
-  if (word._tag === "Invalidate") {
-    return marked(phase, at);
-  }
-  return word.marks === marks ? { validity: { _tag: "Current", from: at }, marks } : phase;
+  return phase;
 };
