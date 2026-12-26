@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { Box, Realm } from "@frondruntime/sorus-effect";
 import { Deferred, Effect, Fiber } from "effect";
 import { Frond } from "../../src/index";
-import { host, open, release, run, turns } from "../runtime/runtimeTestFixtures";
+import { errorOf, host, open, release, run, turns } from "../runtime/runtimeTestFixtures";
 
 const peek = <V>(realm: Realm, box: Box<V>): V => Realm.untracked(realm, (read) => read(box));
 
@@ -22,6 +22,16 @@ const set = (ledger: Ledger, status: string) =>
   Frond.Journal.write((_read, write) => {
     write(ledger.$status, status);
   });
+
+/** Gates by name, for an operation whose input must stay plain data to be compared. */
+const gates = new Map<string, Deferred.Deferred<void>>();
+const gateOf = (name: string): Deferred.Deferred<void> => {
+  const known = gates.get(name);
+  if (known !== undefined) return known;
+  const made = Deferred.makeUnsafe<void>();
+  gates.set(name, made);
+  return made;
+};
 
 interface Plan {
   /** Waits on this after the first stage, before answering. */
@@ -171,6 +181,27 @@ const ledgerOf = (
                 exit._tag === "Success"
                   ? Effect.void
                   : Frond.Journal.stage(set(ctx.result, "unknown"))
+            );
+          },
+          { timeout, admission }
+        ),
+        // Records "<label> sending", then "<label> sent", or on its way out "<label> unknown"
+        // once the gate "<label> exit" opens.
+        relabel: Frond.Operation(
+          function* (ctx, label: string) {
+            yield* Frond.Journal.stage(set(ctx.result, `${label} sending`));
+            return yield* Effect.onExit(
+              Effect.gen(function* () {
+                yield* Deferred.await(gateOf(label));
+                yield* Frond.Journal.stage(set(ctx.result, `${label} sent`));
+              }),
+              (exit) =>
+                exit._tag === "Success"
+                  ? Effect.void
+                  : Effect.andThen(
+                      Deferred.await(gateOf(`${label} exit`)),
+                      Frond.Journal.stage(set(ctx.result, `${label} unknown`))
+                    )
             );
           },
           { timeout, admission }
@@ -372,6 +403,37 @@ describe("a stage opened on the way out", () => {
       expect(failures).toEqual([]);
     });
   }
+});
+
+describe("a call superseded under latest", () => {
+  test("lands its way out before the newer call starts, never over it", async () => {
+    const { realm, runtime, failures } = host();
+    gates.clear();
+    const ledger = runtime.handle(ledgerOf(realm, "latest"));
+    const { $status } = (await run(ledger.read)).result;
+    const heard: Array<string> = [];
+    const unwatch = Realm.watch(
+      realm,
+      (read) => read($status),
+      (status) => void heard.push(status)
+    );
+    const first = Effect.runFork(ledger.operations.relabel("a"));
+    await run(turns);
+    const second = Effect.runFork(ledger.operations.relabel("b"));
+    release(gateOf("b"));
+    await run(turns);
+    // The superseded body is still on its way out, so the newer one has not started.
+    expect(heard).toEqual(["a sending"]);
+    release(gateOf("a exit"));
+    expect(await errorOf(Fiber.join(first))).toEqual({ _tag: "Interrupted", reason: "Superseded" });
+    expect(await run(Fiber.join(second))).toBe(undefined);
+    await run(turns);
+    unwatch();
+    expect(heard).toEqual(["a sending", "a unknown", "b sending", "b sent"]);
+    expect(peek(realm, $status)).toBe("b sent");
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
 });
 
 describe("a later stage", () => {
