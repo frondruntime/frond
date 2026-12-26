@@ -551,16 +551,12 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - An operation's body decides its node's validity itself, since some operations answer the new
   shape and some do not: `ctx.validity.confirm` makes the value current as the call lands,
   restarting `staleAfter`, and `ctx.validity.invalidate` marks it stale as the call lands.
-  The body's last call wins, and a mark from elsewhere after `confirm` keeps the value stale.
+  Operations take no validity option; the body's last call wins, and a mark from elsewhere after
+  `confirm` keeps the value stale.
 - An operation body's `confirm` and `invalidate` land with its call or not at all, in the settle's
   one job and update with its staged writes, the last word winning: a body that fails, is
   interrupted or superseded, or loses its callers marks nothing, and the caller invalidates through
   `handle.validity.invalidate`, since everything a call changes lands at its settle or not at all.
-- An operation declared `invalidates: "always"` marks the value stale at every settle of its call,
-  however it ended, in the job and update that land or drop its staged writes, and over its body's
-  word, `confirm` included: a write that failed or timed out may still have reached where the value
-  came from. The mark belongs to the incarnation the call ran on, so a call that outlived it marks
-  nothing. A static node refuses the option in its type, since it has no validity to mark.
 - Two demands on one instance with conflicting params are an authoring error: the part of the params
   they differ on belongs in the key, so they name two instances. The runtime does not detect it;
   the later refresh wins. Of two refreshes that meet a node still closing with nothing before

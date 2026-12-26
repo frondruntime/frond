@@ -6,23 +6,17 @@
 // stage opened in another is a Sorus savepoint, applied into its parent at once on success. A word
 // said outside any stage applies at once, in a job of its own.
 import { Stage } from "@frondruntime/sorus-effect";
-import { Effect, Exit } from "effect";
-import {
-  Block,
-  type JournalShape,
-  type OpenStage,
-  type Recipe,
-  type StageOptions,
-} from "../journal";
+import { Cause, Effect, Exit } from "effect";
+import type { JournalShape, Recipe, Stage as JournalStage, StageOptions } from "../journal";
 import type { Word } from "../kernel/cell";
 import { live } from "../kernel/lane";
 import { type CallRecord, type InstanceState, marksOf, reportDefect } from "./instanceState";
 import type { Jobs } from "./job";
-import { type CallStage, dropStage, landStage, openStage, writeStage } from "./stage";
+import { type CallStage, dropStage, landStage, openStage, stoppedStage, writeStage } from "./stage";
 
 // The journal's own view of a stage it opened: the Sorus stage, the stage it was opened in, and
 // the last validity word its section said.
-interface Held extends OpenStage {
+interface Held extends JournalStage {
   readonly stage: CallStage;
   readonly parent: Held | undefined;
   word: Word | undefined;
@@ -31,9 +25,21 @@ interface Held extends OpenStage {
   ended: boolean;
 }
 
-const heldOf = (open: OpenStage): Held => open as Held;
+const heldOf = (open: JournalStage): Held => open as Held;
 
 const isOpen = (stage: CallStage): boolean => Stage.inspect(stage).status === "open";
+
+// The answer of a section whose optimistic stage stopped: the recipe's throw, beside any other
+// defect the section ended in.
+const replayDefect = <A, E>(defect: unknown, cause: Cause.Cause<E>): Exit.Exit<A, E> =>
+  Exit.failCause(
+    Cause.fromReasons([
+      Cause.makeDieReason(defect),
+      ...cause.reasons.filter(
+        (reason) => Cause.isDieReason(reason) && !Object.is(reason.defect, defect)
+      ),
+    ])
+  );
 
 /** The journal of the call `record` holds, running as `job` on `shared`. */
 export const callJournal = <A>(
@@ -102,12 +108,17 @@ export const callJournal = <A>(
 
   // Closes a stage whose section ended: a nested one applies into its parent and hands its word
   // up; a root one lands in a job. Any other end drops it.
+  // An optimistic stage whose recipe threw as it replayed over a newer value stopped showing: that
+  // throw is the section's answer, a defect, beside any other defect the section ended in.
   const close = <A2, E>(held: Held, ended: Exit.Exit<A2, E>): Effect.Effect<A2, E> => {
     held.ended = true;
     if (Exit.isFailure(ended) || !isOpen(held.stage)) {
+      const stopped =
+        held.parent === undefined && running() ? stoppedStage(held.stage) : undefined;
       if (held.parent === undefined) record.blocks.delete(held.stage);
       dropStage(held.stage);
-      return ended;
+      if (stopped === undefined) return ended;
+      return replayDefect(stopped.failure, Exit.isFailure(ended) ? ended.cause : Cause.empty);
     }
     if (held.parent !== undefined) {
       Stage.apply(held.stage);
@@ -152,15 +163,15 @@ export const callJournal = <A>(
           Effect.sync(() => open(options, parent === undefined ? undefined : heldOf(parent))),
           (held) =>
             Effect.flatMap(
-              Effect.exit(restore(Effect.provideService(section, Block, held))),
+              Effect.exit(restore(Effect.suspend(() => section(held)))),
               (ended) => close(held, ended)
             )
         )
       ),
-    write: (open, recipe: Recipe) =>
+    update: (open, recipe: Recipe) =>
       Effect.suspend(() => {
         const held = heldOf(open);
-        if (held.ended) return late("a write");
+        if (held.ended) return late("Journal.update");
         // A stage dropped because the call was given up takes no more writes, quietly.
         if (isOpen(held.stage)) writeStage(held.stage, recipe);
         return Effect.void;

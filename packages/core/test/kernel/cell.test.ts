@@ -30,7 +30,6 @@ const call = (id: number, name = "a"): Call => ({
   admission: "queue",
   callers: waitersOf(id),
   superseded: false,
-  invalidates: false,
   kind: "operation",
 });
 // The step takes each job id from the runtime's counter. A test's counter starts past every id its
@@ -972,55 +971,6 @@ const rows: ReadonlyArray<Row> = [
     runningWith("refresh", current(0)),
     settledAt9(failedWith),
     readyAs(current(0)),
-    [callExit(7, "f")],
-  ],
-  [
-    "R62 Running always marking + Success → stale from the settle's time, marked",
-    runningWith("operation", current(0), 0, 0, { invalidates: true }),
-    settledAt9(success(4)),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [callExit(7, 4)],
-  ],
-  [
-    "R62 Running always marking + Failure → marked: the body may have reached the server",
-    runningWith("operation", current(0), 0, 0, { invalidates: true }),
-    settledAt9(failedWith),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [callExit(7, "f")],
-  ],
-  [
-    "R62 Running always marking + Interrupted → marked",
-    runningWith("operation", current(0), 0, 0, { invalidates: true }),
-    settledAt9({ _tag: "Interrupted", exit: "x" }),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [callExit(7, "x")],
-  ],
-  [
-    "R62 Running always marking, every caller left + Success → marked, no one answered",
-    runningWith("operation", current(0), 0, 0, { invalidates: true, callers: waitersOf() }),
-    settledAt9(success(4)),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [],
-  ],
-  [
-    "R62 Running always marking, superseded + Success → marked, it answers Superseded",
-    runningWith("operation", current(0), 0, 0, { invalidates: true, superseded: true }),
-    settledAt9(success(4)),
-    readyAs({ _tag: "Stale", at: 9 }, 1),
-    [callInterrupted(7, "Superseded")],
-  ],
-  [
-    "R62 Running always marking + Success with a matching confirm → marked: the mark wins",
-    runningWith("operation", staleFrom5, 1, 1, { invalidates: true }),
-    settledAt9(success(4), { _tag: "Confirm", marks: 1 }),
-    readyAs(staleFrom5, 2),
-    [callExit(7, 4)],
-  ],
-  [
-    "R62 Running always marking, held + Failure → the hold lifts, marked",
-    runningWith("operation", heldFrom6, 1, 1, { invalidates: true }),
-    settledAt9(failedWith),
-    readyAs(staleFrom5, 2),
     [callExit(7, "f")],
   ],
 ];

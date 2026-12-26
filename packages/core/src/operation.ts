@@ -18,7 +18,7 @@ import type { Realm } from "@frondruntime/sorus-effect";
 import { Effect, type Scope } from "effect";
 import type { Publish } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
-import type { Block, Journal } from "./journal";
+import type { Journal } from "./journal";
 import type { Admission } from "./kernel/admission";
 import type { NodeBase } from "./nodeBase";
 import { bounded, type TimedOutOf, type Timeout, timeoutOf } from "./timeout";
@@ -73,28 +73,8 @@ export interface OperationContext<
   readonly validity: Pick<Validity<V>, "state">;
 }
 
-/** What an operation takes beside its body, on a node whose validity follows `V`. */
-export type OperationOptions<
-  T = Timeout,
-  V extends ValidityPolicy = ValidityPolicy,
-> = OperationBaseOptions<T> &
-  ([V] extends [Exclude<ValidityPolicy, "static">]
-    ? {
-        /**
-         * `"always"` marks the node's value stale as every call settles, whatever its end: it
-         * succeeds, fails, dies, times out, is interrupted or superseded, or loses its callers.
-         * For a body that writes where the value came from, which may have reached the server
-         * before it failed. The mark lands in the update that lands or drops the call's staged
-         * writes, so a watched node's refresh lands after them. It is pinned to the call's
-         * incarnation, and it replaces the body's own `confirm` or `invalidate`. A `static` node
-         * has no validity to mark, so it is offered only on a node that may go stale.
-         */
-        readonly invalidates?: "always";
-      }
-    : { readonly invalidates?: never });
-
-/** What every operation takes beside its body. */
-export interface OperationBaseOptions<T = Timeout> {
+/** What an operation takes beside its body. */
+export interface OperationOptions<T = Timeout> {
   /** What a call does when another call of the node runs or waits. Every operation names one. */
   readonly admission: Admission;
   /**
@@ -103,16 +83,6 @@ export interface OperationBaseOptions<T = Timeout> {
    * that waits on a person, which bounds its own requests with `Frond.timeout`.
    */
   readonly timeout: T;
-  /**
-   * `true` shows the body's `update` writes over earlier visible stages in the same realm.
-   * They land as the call succeeds and are taken back if it fails, times out, is interrupted
-   * or superseded, or its incarnation ends.
-   * Every read at rest sees them meanwhile. A call waiting for the lane shows nothing.
-   * A guard in another node's optimistic recipe can throw on a pending value even if this
-   * call later rolls back. Omit `optimistic` or set it to `false` on the reading operation
-   * to check confirmed values and keep its writes hidden until it lands.
-   */
-  readonly optimistic?: boolean;
   /**
    * `"opaque"` replaces a defect that ends this body, before any report, span, log line, devtools
    * event or caller sees it, with one error naming the node and the operation, such as
@@ -143,8 +113,6 @@ export interface Operation<
     input: Input
   ): Effect.Effect<Output, Failure, Scope.Scope | Journal>;
   readonly admission: Admission;
-  readonly optimistic: boolean;
-  readonly invalidates: boolean;
   readonly opaque: boolean;
 }
 
@@ -255,27 +223,13 @@ export type BodyChecked<F, Allowed, Message> = F extends (...input: never) => in
 /** Whether a declared operation's body has the shape an operation needs. */
 // The body's answer is read here, where the node class is used, and not where `Frond.Operation` is
 // called: a body may answer members of its own class, which reading it there would make circular.
-// TypeScript reads a generator as a whole, so the line of a write itself is out of reach either way.
 export type OperationChecked<O> = O extends { readonly [bodyKey]?: infer F }
   ? BodyChecked<
       F,
       Effect.Effect<unknown, unknown, Scope.Scope | Journal>,
-      [Extract<NeedsOf<F>, Block>] extends [never]
-        ? "frond: an operation body is a generator that yields Effects needing only Scope and Journal"
-        : WriteOutsideStage
+      "frond: an operation body is a generator that yields Effects needing only Scope and Journal"
     >
   : true;
-
-/** What a body that writes outside any stage reads as where it is declared. */
-export type WriteOutsideStage =
-  "frond: Journal.write runs inside Journal.stage(section); wrap the write in a stage";
-
-// The requirement of what a body yields.
-type NeedsOf<F> = F extends (...input: never) => Generator<infer Y, unknown, never>
-  ? Y extends Effect.Effect<unknown, unknown, infer R>
-    ? R
-    : never
-  : never;
 
 /**
  * Declares an operation: `Frond.Operation(body, { admission, timeout })`, placed in a node's
@@ -299,7 +253,7 @@ export const Operation = <
   // The intersection hands the body its context, and checks it against nothing but itself.
   // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
   body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: never) => any),
-  options: OperationOptions<T, V>
+  options: OperationOptions<T>
 ): OperationOf<F, T, A, Views, K, P, V> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an operation");
@@ -316,8 +270,6 @@ export const Operation = <
     );
   return Object.assign(run, {
     admission: options.admission,
-    optimistic: options.optimistic === true,
-    invalidates: options.invalidates === "always",
     opaque: options.defects === "opaque",
   }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };

@@ -27,7 +27,7 @@ export class Profile extends Frond.Node(
       // A write with no stage around it.
       bare: Frond.Operation(
         function* (ctx, name: string) {
-          yield* Frond.Journal.write((_read, write) => write(ctx.result.$name, name));
+          yield* Frond.Journal.update(stage, (_read, write) => write(ctx.result.$name, name));
         },
         { timeout: "unbounded", admission: "queue" }
       ),
@@ -39,11 +39,14 @@ export class Profile extends Frond.Node(
         },
         { timeout: "unbounded", admission: "queue" }
       ),
-      // A stage handed out of its section, to write after it closed.
+      // A stage handed out of its section, to write after it closed: it compiles, and the runtime
+      // refuses the write.
       leaked: Frond.Operation(
         function* (ctx, name: string) {
-          const later = yield* Frond.Journal.stage(
-            Effect.succeed(Frond.Journal.write((_read, write) => write(ctx.result.$name, name)))
+          const later = yield* Frond.Journal.stage((stage) =>
+            Effect.succeed(
+              Frond.Journal.update(stage, (_read, write) => write(ctx.result.$name, name))
+            )
           );
           yield* later;
         },
@@ -61,7 +64,7 @@ export class Profile extends Frond.Node(
 ) {}
 
 // A stage outside any operation.
-export const outside: Effect.Effect<void> = Frond.Journal.stage(Effect.void);
+export const outside: Effect.Effect<void> = Frond.Journal.stage(() => Effect.void);
 
 // Using the class is where Frond checks each body's requirements.
 declare const runtime: Frond.Runtime;

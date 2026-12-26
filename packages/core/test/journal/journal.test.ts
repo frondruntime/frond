@@ -13,13 +13,13 @@ interface Ledger {
   readonly $log: Box<ReadonlyArray<string>>;
 }
 
-const note = (ledger: Ledger, line: string) =>
-  Frond.Journal.write((read, write) => {
+const note = (stage: Frond.Journal.Stage, ledger: Ledger, line: string) =>
+  Frond.Journal.update(stage, (read, write) => {
     write(ledger.$log, [...read(ledger.$log), line]);
   });
 
-const set = (ledger: Ledger, status: string) =>
-  Frond.Journal.write((_read, write) => {
+const set = (stage: Frond.Journal.Stage, ledger: Ledger, status: string) =>
+  Frond.Journal.update(stage, (_read, write) => {
     write(ledger.$status, status);
   });
 
@@ -73,7 +73,7 @@ const ledgerOf = (
         // A plain save: a stage lands, then the body waits before it answers.
         save: Frond.Operation(
           function* (ctx, plan: Plan) {
-            yield* Frond.Journal.stage(set(ctx.result, "saved"));
+            yield* Frond.Journal.stage((stage) => set(stage, ctx.result, "saved"));
             if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
             if (plan.fail === true) return yield* Effect.fail("refused" as const);
             return "done";
@@ -83,9 +83,9 @@ const ledgerOf = (
         // An optimistic stage that stays open while the body waits.
         guess: Frond.Operation(
           function* (ctx, plan: Plan) {
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* set(ctx.result, "guessed");
+                yield* set(stage, ctx.result, "guessed");
                 if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
                 if (plan.fail === true) return yield* Effect.fail("refused" as const);
               }),
@@ -97,9 +97,9 @@ const ledgerOf = (
         // Data and a word in one stage.
         stale: Frond.Operation(
           function* (ctx) {
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* set(ctx.result, "changed");
+                yield* set(stage, ctx.result, "changed");
                 yield* Frond.Journal.invalidate;
               })
             );
@@ -109,16 +109,16 @@ const ledgerOf = (
         // Invalidates in one stage, then confirms in the next.
         twoWords: Frond.Operation(
           function* (ctx, plan: Plan) {
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* note(ctx.result, "sent");
+                yield* note(stage, ctx.result, "sent");
                 yield* Frond.Journal.invalidate;
               })
             );
             if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* note(ctx.result, "fresh");
+                yield* note(stage, ctx.result, "fresh");
                 yield* Frond.Journal.confirm;
               })
             );
@@ -128,10 +128,10 @@ const ledgerOf = (
         // An inner stage inside an outer one that fails.
         nested: Frond.Operation(
           function* (ctx) {
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* Frond.Journal.stage(note(ctx.result, "inner"));
-                yield* note(ctx.result, "outer");
+                yield* Frond.Journal.stage((stage) => note(stage, ctx.result, "inner"));
+                yield* note(stage, ctx.result, "outer");
                 return yield* Effect.fail("outer failed" as const);
               })
             );
@@ -141,8 +141,8 @@ const ledgerOf = (
         // A recipe that writes through Realm.update, as a form's reset() does inside a recipe.
         directInRecipe: Frond.Operation(
           function* (ctx) {
-            yield* Frond.Journal.stage(
-              Frond.Journal.write((_read, write) => {
+            yield* Frond.Journal.stage((stage) =>
+              Frond.Journal.update(stage, (_read, write) => {
                 write(ctx.result.$status, "moved");
                 Realm.update(realm, (_inner, direct) => {
                   direct(ctx.result.$log, ["reset"]);
@@ -156,11 +156,11 @@ const ledgerOf = (
         forked: Frond.Operation(
           function* (ctx, plan: Plan) {
             const gate = plan.gate ?? Deferred.makeUnsafe<void>();
-            yield* Frond.Journal.stage(
+            yield* Frond.Journal.stage((stage) =>
               Effect.gen(function* () {
-                yield* note(ctx.result, "in time");
+                yield* note(stage, ctx.result, "in time");
                 yield* Effect.forkDetach(
-                  Effect.andThen(Deferred.await(gate), note(ctx.result, "late"))
+                  Effect.andThen(Deferred.await(gate), note(stage, ctx.result, "late"))
                 );
               })
             );
@@ -171,16 +171,16 @@ const ledgerOf = (
         // Records "sending" on the main path, then "unknown" on its way out if it did not finish.
         send: Frond.Operation(
           function* (ctx, plan: Plan) {
-            yield* Frond.Journal.stage(set(ctx.result, "sending"));
+            yield* Frond.Journal.stage((stage) => set(stage, ctx.result, "sending"));
             return yield* Effect.onExit(
               Effect.gen(function* () {
                 if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
-                yield* Frond.Journal.stage(set(ctx.result, "sent"));
+                yield* Frond.Journal.stage((stage) => set(stage, ctx.result, "sent"));
               }),
               (exit) =>
                 exit._tag === "Success"
                   ? Effect.void
-                  : Frond.Journal.stage(set(ctx.result, "unknown"))
+                  : Frond.Journal.stage((stage) => set(stage, ctx.result, "unknown"))
             );
           },
           { timeout, admission }
@@ -189,18 +189,18 @@ const ledgerOf = (
         // once the gate "<label> exit" opens.
         relabel: Frond.Operation(
           function* (ctx, label: string) {
-            yield* Frond.Journal.stage(set(ctx.result, `${label} sending`));
+            yield* Frond.Journal.stage((stage) => set(stage, ctx.result, `${label} sending`));
             return yield* Effect.onExit(
               Effect.gen(function* () {
                 yield* Deferred.await(gateOf(label));
-                yield* Frond.Journal.stage(set(ctx.result, `${label} sent`));
+                yield* Frond.Journal.stage((stage) => set(stage, ctx.result, `${label} sent`));
               }),
               (exit) =>
                 exit._tag === "Success"
                   ? Effect.void
                   : Effect.andThen(
                       Deferred.await(gateOf(`${label} exit`)),
-                      Frond.Journal.stage(set(ctx.result, `${label} unknown`))
+                      Frond.Journal.stage((stage) => set(stage, ctx.result, `${label} unknown`))
                     )
             );
           },
@@ -211,9 +211,9 @@ const ledgerOf = (
         withdraw: Frond.Operation(
           function* (ctx, plan: Plan) {
             const { $status, $log } = ctx.result;
-            yield* Frond.Journal.stage(set(ctx.result, "sending"));
-            yield* Frond.Journal.stage(
-              Frond.Journal.write((read, write) => {
+            yield* Frond.Journal.stage((stage) => set(stage, ctx.result, "sending"));
+            yield* Frond.Journal.stage((stage) =>
+              Frond.Journal.update(stage, (read, write) => {
                 write($log, [...read($log), `main read ${read($status)}`]);
               })
             );
@@ -223,12 +223,12 @@ const ledgerOf = (
             }).pipe(
               Effect.onExit((exit) =>
                 exit._tag === "Success"
-                  ? Frond.Journal.stage(set(ctx.result, "sent"))
-                  : Frond.Journal.stage(set(ctx.result, "unknown"))
+                  ? Frond.Journal.stage((stage) => set(stage, ctx.result, "sent"))
+                  : Frond.Journal.stage((stage) => set(stage, ctx.result, "unknown"))
               ),
               Effect.onError(() =>
-                Frond.Journal.stage(
-                  Frond.Journal.write((read, write) => {
+                Frond.Journal.stage((stage) =>
+                  Frond.Journal.update(stage, (read, write) => {
                     write($log, [...read($log), `exit read ${read($status)}`]);
                     if (read($status) === "sending") write($status, "editing");
                   })
@@ -326,7 +326,7 @@ describe("a journal stage", () => {
     await run(turns);
     expect(peek(realm, $log)).toEqual(["in time"]);
     expect(failures.map((failure) => String(failure))).toEqual([
-      'Error: frond: a write into a stage of the operation "forked" after its section ended; ' +
+      'Error: frond: Journal.update into a stage of the operation "forked" after its section ended; ' +
         "join a fiber the section forks before Journal.stage's section returns",
     ]);
     await run(runtime.stop);

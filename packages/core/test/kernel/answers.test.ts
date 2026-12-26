@@ -252,7 +252,6 @@ const runSeed = (seed: number): Leaves => {
           admission,
           callers: listened ? waitersOf(ids) : waitersOf(),
           superseded: false,
-          invalidates: false,
           kind: refresh ? "refresh" : "operation",
         };
         // A dependent's operation is pinned to the incarnation it saw, the current one or the one
@@ -396,7 +395,6 @@ const callBy = (
     admission,
     callers: waitersOf(id),
     superseded: false,
-    invalidates: false,
   },
 });
 

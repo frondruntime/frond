@@ -31,12 +31,6 @@ export interface Call {
   readonly input: unknown;
   readonly admission: Admission;
   /**
-   * Whether its settle marks the value stale whatever its end (R62): an operation declared
-   * `invalidates: "always"`, whose body writes where the value came from. Always `false` for a
-   * refresh.
-   */
-  readonly invalidates: boolean;
-  /**
    * The callers that own it, its placer first. A caller leaves this list in the step that answers
    * it, or that hears it leave before the call releases; only a caller on it is answered, so no
    * caller hears twice.

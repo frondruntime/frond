@@ -208,10 +208,6 @@ export interface OperationDefinition<A> {
     input: unknown
   ): Effect.Effect<unknown, unknown, Scope.Scope | Journal>;
   readonly admission: Admission;
-  /** Whether the body's `update` writes show while it runs. */
-  readonly optimistic: boolean;
-  /** Whether every settle of a call marks the value stale, `invalidates: "always"`. */
-  readonly invalidates: boolean;
   /** Whether a defect of the body is replaced by one that names only the node and the body. */
   readonly opaque: boolean;
 }
@@ -574,8 +570,6 @@ export const Node = <
         {
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
-          optimistic: declared.optimistic,
-          invalidates: declared.invalidates,
           opaque: declared.opaque,
         },
       ])

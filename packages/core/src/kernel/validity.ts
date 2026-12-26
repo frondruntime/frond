@@ -2,8 +2,8 @@
 // phase with no value has no validity to mask and an incarnation's marks end with it. The step
 // owns no clock and no policy: the runtime reads the time, decides when a time-bound value has
 // aged or a hold has lapsed, and sends that as an intent carrying the time, as a settle carries
-// the time it lands at. A value is marked stale (R58), ages (R59), moves when a call that is still
-// the lane's settles (R60, R61), and is marked by every settle of a call that always marks (R62).
+// the time it lands at. A value is marked stale (R58), ages (R59), and moves when a call that is
+// still the lane's settles (R60, R61).
 import type { Exit, Handler, Phase, Word } from "./cell";
 
 /**
@@ -112,13 +112,8 @@ export const onElapse: Handler<"Elapse"> = (cell, { stale, lift }) => {
 };
 
 /**
- * The valuation the running call leaves as it settles at `at`. `lands` says whether the call is
- * still the lane's, not superseded, with a caller on it; one that does not land leaves the
- * valuation as it was, unless R62 holds.
- *
- * R62 a call that always marks marks the value as R58 does, at `at`, whatever its end and whether
- * it lands, its body's word aside: its body wrote where the value came from, and may have reached
- * the server before it failed, timed out, was interrupted, superseded, or lost its callers.
+ * The valuation the running call leaves as it settles at `at` and lands: still the lane's, not
+ * superseded, with a caller on it.
  *
  * R60 a refresh that succeeds makes the value current from `at`, unless a mark came after its body
  * was ordered: it fetched before the mark, so the value stays stale and only a hold lifts. An
@@ -132,15 +127,8 @@ export const settledValuation = (
   phase: Running,
   exit: Exit,
   word: Word | undefined,
-  at: number,
-  lands: boolean
+  at: number
 ): Valuation => {
-  if (phase.call.invalidates) {
-    return marked(phase, at);
-  }
-  if (!lands) {
-    return phase;
-  }
   const { validity, marks } = phase;
   if (phase.call.kind === "refresh") {
     if (exit._tag !== "Success") {

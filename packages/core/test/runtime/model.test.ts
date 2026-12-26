@@ -18,9 +18,9 @@
 // that body succeeded, and that a write to a refresh's params after its call reaches no body and
 // no params. Two operations take a page, under `join` and `latest`: the run checks that a
 // caller answered with a value was answered by a body that ran with its own page, that a write
-// to the input after its call reaches no body, and that a token each body stages with
-// `ctx.update` shows only once that body succeeded. A fourth, `optimistic`, shows the token its body
-// stages while the body runs: the run checks that a shown token is never one of a body that ended
+// to the input after its call reaches no body, and that a token each body writes into its journal
+// stage shows only once that body succeeded. A fourth, `optimistic`, shows the token its body
+// writes into an optimistic stage while the body runs: the run checks that a shown token is never one of a body that ended
 // without succeeding, and that once `stop` returned only a succeeded one shows. A fifth takes a ticket that is not plain data,
 // under `join`: its body must run with the caller's own ticket, and a caller is answered with its
 // own ticket's page, so only a call with the same ticket joins it. Each class is keyed by a shard, and
@@ -873,59 +873,70 @@ const runModel = async (seed: number): Promise<void> => {
   // invalidates, and the landings of tokens whose body's last word was `invalidate`.
   const marksOf: Array<number> = [];
   // The body of an operation that takes a page: it answers the page it ran with, which must be a
-  // frozen copy its caller's later write cannot reach. It first stages a token of its own with
-  // `ctx.update`, which dies as it is written or as it replays while the instance is locked.
+  // frozen copy its caller's later write cannot reach. Its whole run is one journal stage: it first
+  // writes a token of its own into it, which dies as it is written or as it replays while the
+  // instance is locked, then says its words into it, so the token and the last word land together
+  // once the body succeeded.
   const pageBodyOf = (
     instance: number,
     result: A,
     input: Page,
     publish: Frond.Publish,
-    update: Frond.RefreshContext<A>["update"],
-    said?: Word
-  ): Effect.Effect<number, string | Muted, Scope.Scope> =>
-    Effect.gen(function* () {
-      if (input.page === writtenLater || !Object.isFrozen(input)) {
-        failures.push(new Error(`instance ${instance} ran a body on input its caller still owns`));
-      }
-      tokens += 1;
-      const token = tokens;
-      if (said !== undefined) {
-        wordOf.set(token, said);
-      }
-      update((read, write) => {
-        write(stagedTokens[instance] as Box<number>, token);
-        if (read(locks[instance] as Box<boolean>)) {
-          bodiesDied += 1;
-          throw "body defect";
+    words: ReadonlyArray<Word> = []
+  ): Effect.Effect<number, string | Muted, Scope.Scope | Frond.Journal.Journal> =>
+    Frond.Journal.stage((stage) =>
+      Effect.gen(function* () {
+        if (input.page === writtenLater || !Object.isFrozen(input)) {
+          failures.push(new Error(`instance ${instance} ran a body on input its caller still owns`));
         }
-      });
-      yield* bodyOf(instance, result, publish);
-      succeededTokens.add(token);
-      return input.page;
-    });
+        tokens += 1;
+        const token = tokens;
+        const said = words.at(-1);
+        if (said !== undefined) {
+          wordOf.set(token, said);
+        }
+        yield* Frond.Journal.update(stage, (read, write) => {
+          write(stagedTokens[instance] as Box<number>, token);
+          if (read(locks[instance] as Box<boolean>)) {
+            bodiesDied += 1;
+            throw "body defect";
+          }
+        });
+        for (const word of words) {
+          yield* Frond.Journal[word];
+        }
+        yield* bodyOf(instance, result, publish);
+        succeededTokens.add(token);
+        return input.page;
+      })
+    );
 
-  // The body of the optimistic operation: it shows a token of its own while it runs, then answers
+  // The body of the optimistic operation: one optimistic stage that shows a token of its own while
+  // it runs, then answers
   // its page. The token joins `runningShown` while the body runs and `failedShown` once it ends
   // without succeeding.
   const shownBodyOf = (
     instance: number,
     result: A,
     input: Page,
-    publish: Frond.Publish,
-    update: Frond.RefreshContext<A>["update"]
-  ): Effect.Effect<number, string | Muted, Scope.Scope> =>
+    publish: Frond.Publish
+  ): Effect.Effect<number, string | Muted, Scope.Scope | Frond.Journal.Journal> =>
     Effect.suspend(() => {
       tokens += 1;
       const token = tokens;
       runningShown.add(token);
-      return Effect.gen(function* () {
-        update((_read, write) => {
-          write(shownTokens[instance] as Box<number>, token);
-        });
-        yield* bodyOf(instance, result, publish);
-        succeededTokens.add(token);
-        return input.page;
-      }).pipe(
+      return Frond.Journal.stage(
+        (stage) =>
+          Effect.gen(function* () {
+            yield* Frond.Journal.update(stage, (_read, write) => {
+              write(shownTokens[instance] as Box<number>, token);
+            });
+            yield* bodyOf(instance, result, publish);
+            succeededTokens.add(token);
+            return input.page;
+          }),
+        { optimistic: true }
+      ).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             runningShown.delete(token);
@@ -1092,10 +1103,18 @@ const runModel = async (seed: number): Promise<void> => {
           queue: Frond.Operation(
             function* (ctx) {
               selfHolds(ctx.self(), ctx.result, "an operation");
-              if (nextCurrent() < 0.3) {
-                yield* ctx.validity.confirm;
+              const body = bodyOf(instanceOf(index, ctx.key), ctx.result, ctx.publish);
+              const confirm = nextCurrent();
+              // A confirm said in a stage lands with it, once the body succeeded; one said with no
+              // stage, after the body, applies as it is said.
+              if (confirm < 0.15) {
+                return yield* Frond.Journal.stage(() => Effect.andThen(Frond.Journal.confirm, body));
               }
-              return yield* bodyOf(instanceOf(index, ctx.key), ctx.result, ctx.publish);
+              const answer = yield* body;
+              if (confirm < 0.3) {
+                yield* Frond.Journal.confirm;
+              }
+              return answer;
             },
             { timeout: "unbounded", admission: "queue" }
           ),
@@ -1119,13 +1138,7 @@ const runModel = async (seed: number): Promise<void> => {
           ),
           joinPage: Frond.Operation(
             function* (ctx, input: Page) {
-              return yield* pageBodyOf(
-                instanceOf(index, ctx.key),
-                ctx.result,
-                input,
-                ctx.publish,
-                ctx.update
-              );
+              return yield* pageBodyOf(instanceOf(index, ctx.key), ctx.result, input, ctx.publish);
             },
             { timeout: "unbounded", admission: "join" }
           ),
@@ -1133,11 +1146,8 @@ const runModel = async (seed: number): Promise<void> => {
             function* (ctx, input: Page) {
               // A superseded or deserted call that marked the value current must not make it so.
               const confirmed = nextCurrent() < 0.3;
-              if (confirmed) {
-                yield* ctx.validity.confirm;
-              }
-              // Nor may one that marked it stale, or said both: only a call that lands marks the
-              // value, with its body's last word, in the update that lands its token.
+              // Nor may one that marked it stale, or said both: only a call whose stage lands marks
+              // the value, with the stage's last word, in the update that lands its token.
               const choice = nextWord();
               const words: ReadonlyArray<Word> =
                 choice < 0.15
@@ -1147,31 +1157,21 @@ const runModel = async (seed: number): Promise<void> => {
                     : choice < 0.35
                       ? ["confirm", "invalidate"]
                       : [];
-              for (const word of words) {
-                yield* ctx.validity[word];
-              }
               return yield* pageBodyOf(
                 instanceOf(index, ctx.key),
                 ctx.result,
                 input,
                 ctx.publish,
-                ctx.update,
-                words.at(-1) ?? (confirmed ? "confirm" : undefined)
+                confirmed ? ["confirm", ...words] : words
               );
             },
             { timeout: "unbounded", admission: "latest" }
           ),
           optimistic: Frond.Operation(
             function* (ctx, input: Page) {
-              return yield* shownBodyOf(
-                instanceOf(index, ctx.key),
-                ctx.result,
-                input,
-                ctx.publish,
-                ctx.update
-              );
+              return yield* shownBodyOf(instanceOf(index, ctx.key), ctx.result, input, ctx.publish);
             },
-            { timeout: "unbounded", admission: "queue", optimistic: true }
+            { timeout: "unbounded", admission: "queue" }
           ),
           // Notes the number its caller was issued under and ends at once, so the numbers each
           // instance notes show the order its queued calls ran in.
@@ -1199,8 +1199,7 @@ const runModel = async (seed: number): Promise<void> => {
                 instanceOf(index, ctx.key),
                 ctx.result,
                 Object.freeze({ page: input.page }),
-                ctx.publish,
-                ctx.update
+                ctx.publish
               );
             },
             { timeout: "unbounded", admission: "join" }
@@ -2381,17 +2380,19 @@ describe("the glue model", () => {
 // params and manual validity, at two shards. Every body waits on a gate the model opens: its
 // acquire, which the model lets succeed or fail, and whose cleanup after a failure waits on a
 // second gate, so a failed attempt's close runs until the model ends it; its refresh, which takes
-// the page from its params; its `save` operation, under `join`, which stages its token through
-// `ctx.update`; and its `post` operation, under `queue`, declared `invalidates: "always"`. Each
-// step, from the seed: a read, a read's leave, a save, a second caller joining a running save, a
-// save caller's leave, a post, a post caller's leave, a refresh with a page, a refresh caller's leave, a mark
+// the page from its params; its `save` operation, under `join`, which writes its token into a
+// journal stage; and its `post` operation, under `queue`, which says `Journal.invalidate` however
+// its body ends. Each step, from the seed: a read, a read's leave, a save, a second caller joining
+// a running save, a save caller's leave, a post, a post caller's leave, a refresh with a page, a
+// refresh caller's leave, a mark
 // stale followed by a read, an invalidate during a refresh, an evict, a retry of a failed node,
 // a body let finish, alone or with every caller of a save leaving in that same turn, a save queued
 // behind a running body whose caller leaves in the
 // turn that body is let finish, a failed attempt's close let end, or the turns. Then every gate
 // opens and the runtime stops. Each run checks, each check under its own name:
 // - lastCallerLeaves: a save whose every caller had left when its body was let finish lands nothing.
-// - lateLeave: a save whose every caller leaves in the turn its body is let finish lands nothing.
+// - lateLeave: a save whose every caller leaves in the turn its body is let finish shows its token
+//   only if its stage's section ended: a stage whose section ended lands, whoever left after.
 // - queuedLeaves: a queued save whose callers leave in the turn the body ahead of it is let
 //   finish never starts its body.
 // - loadsFinish: no acquire body is interrupted, though every reader of the loading node left, a
@@ -2582,6 +2583,8 @@ const runLifecycle = (
       // The saves let finish with every caller gone, and with every caller leaving in that turn.
       const leftBefore = new Set<number>();
       const leftLate = new Set<number>();
+      // The save tokens whose stage's section ended, which alone may show.
+      const sectionsEnded = new Set<number>();
       // The queued saves whose callers left as the body ahead of them was let finish.
       const leftQueued = new Set<number>();
 
@@ -2668,18 +2671,28 @@ const runLifecycle = (
               function* (ctx, token: number) {
                 const shard = ctx.key.shard;
                 const box = landed[shard] as Box<ReadonlyArray<number>>;
-                ctx.update((read, write) => {
-                  write(box, [...read(box), token]);
-                });
-                yield* waitOn(startBody("save", shard, token));
+                yield* Frond.Journal.stage((stage) =>
+                  Effect.andThen(
+                    Frond.Journal.update(stage, (read, write) => {
+                      write(box, [...read(box), token]);
+                    }),
+                    Effect.tap(waitOn(startBody("save", shard, token)), () =>
+                      Effect.sync(() => sectionsEnded.add(token))
+                    )
+                  )
+                );
               },
               { admission: "join", timeout: "unbounded" }
             ),
             post: Frond.Operation(
               function* (ctx) {
-                yield* waitOn(startBody("post", ctx.key.shard));
+                // However its wait ends, the post marks its value Stale on its way out.
+                yield* Effect.ensuring(
+                  waitOn(startBody("post", ctx.key.shard)),
+                  Frond.Journal.invalidate
+                );
               },
-              { admission: "queue", timeout: "unbounded", invalidates: "always" }
+              { admission: "queue", timeout: "unbounded" }
             ),
             relay: Frond.Operation(
               function* (ctx) {
@@ -3060,7 +3073,14 @@ const runLifecycle = (
       const shown = shards.map((shard) =>
         Realm.untracked(realm, (read) => read(landed[shard] as Box<ReadonlyArray<number>>))
       );
-      for (const token of [...leftBefore, ...leftLate]) {
+      for (const token of leftLate) {
+        const callers = callersOf(token);
+        const shard = callers[0]?.shard ?? 0;
+        if (!sectionsEnded.has(token) && (shown[shard] ?? []).includes(token)) {
+          fault("lateLeave", `save ${token} of shard ${shard} landed, though its section never ended`);
+        }
+      }
+      for (const token of leftBefore) {
         const callers = callersOf(token);
         const answered = callers.some((caller) => {
           const exit = caller.fiber.pollUnsafe();
@@ -3069,7 +3089,7 @@ const runLifecycle = (
         const shard = callers[0]?.shard ?? 0;
         if (!answered && (shown[shard] ?? []).includes(token)) {
           fault(
-            leftBefore.has(token) ? "lastCallerLeaves" : "lateLeave",
+            "lastCallerLeaves",
             `save ${token} of shard ${shard} landed, though every caller left`
           );
         }
@@ -3130,7 +3150,7 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("lastCallerLeaves")).toEqual([]);
   });
 
-  test("a save whose every caller leaves in the turn its body ends lands nothing", async () => {
+  test("a save whose every caller leaves in the turn its body ends lands only an ended section", async () => {
     expect(await lifecycleFaults("lateLeave")).toEqual([]);
   });
 
@@ -3166,7 +3186,7 @@ describe("the lifecycle model", () => {
     expect(await lifecycleFaults("retryDuringClose")).toEqual([]);
   });
 
-  test('a post declared invalidates: "always" leaves its value Stale however it ends', async () => {
+  test("a post that invalidates on its way out leaves its value Stale however it ends", async () => {
     expect(await lifecycleFaults("postMarks")).toEqual([]);
   });
 
@@ -3381,8 +3401,9 @@ test("a sweep forgets keys reached only by the cycle check before a watcher evic
   }
 });
 
-// Change the confirmed count beneath a visible operation, then let its body
-// settle. A recipe that stopped the preview owns the answer and its report.
+// Change the confirmed count beneath an optimistic stage, then let its body
+// settle. A recipe that stopped the preview owns the answer and its report; a
+// stage whose section already failed is gone, so nothing replays over it.
 for (const outcome of [
   "success",
   "failure",
@@ -3428,17 +3449,23 @@ for (const outcome of [
         operations: {
           add: Frond.Operation(
             function* (ctx) {
-              ctx.update((read, write) => {
-                const count = read(ctx.result);
-                if (count >= 3) throw full;
-                write(ctx.result, count + 1);
-              });
-              release(staged);
-              yield* Deferred.await(finish);
-              resumed = true;
-              if (outcome !== "success") return yield* Effect.fail("offline");
+              yield* Frond.Journal.stage(
+                (stage) =>
+                  Effect.gen(function* () {
+                    yield* Frond.Journal.update(stage, (read, write) => {
+                      const count = read(ctx.result);
+                      if (count >= 3) throw full;
+                      write(ctx.result, count + 1);
+                    });
+                    release(staged);
+                    yield* Deferred.await(finish);
+                    resumed = true;
+                    if (outcome !== "success") return yield* Effect.fail("offline");
+                  }),
+                { optimistic: true }
+              );
             },
-            { admission: "queue", optimistic: true, timeout: "unbounded" }
+            { admission: "queue", timeout: "unbounded" }
           ),
         },
       }
@@ -3455,15 +3482,17 @@ for (const outcome of [
         await Promise.resolve();
         expect(resumed).toBe(true);
       }
-      const replay = outcome !== "failure without replay";
-      if (replay) {
+      // A stage whose section failed is dropped as it fails, so a write after that replays
+      // nothing over it.
+      const replay = outcome === "success" || outcome === "failure";
+      if (outcome !== "failure without replay") {
         Realm.update(realm, (_read, write) => write(source, 3));
-        expect(errors).toEqual([full]);
+        expect(errors).toEqual(replay ? [full] : []);
         expect(Source.peek(source)).toBe(3);
       }
       release(finish);
       const result = await add;
-      expect(Source.peek(source)).toBe(replay ? 3 : 1);
+      expect(Source.peek(source)).toBe(outcome === "failure without replay" ? 1 : 3);
       expect(result).toEqual(
         replay ? { _tag: "Defect", defect: full } : { _tag: "Failure", error: "offline" }
       );

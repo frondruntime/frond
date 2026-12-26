@@ -68,7 +68,6 @@ const callOf = (
   admission,
   callers: waitersOf(id),
   superseded: false,
-  invalidates: false,
 });
 
 const variants: ReadonlyArray<readonly [Call["kind"], string, Admission]> = [
