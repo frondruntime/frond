@@ -1,6 +1,11 @@
 // What the compiler refuses in an operation body under the journal.
 import { Box, Realm } from "@frondruntime/sorus-effect";
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
+
+class Database extends Context.Service<Database, { readonly ping: Effect.Effect<void> }>()(
+  "Database"
+) {}
+
 import { Frond } from "../../src/index";
 
 const realm = Realm.make();
@@ -41,6 +46,13 @@ export class Profile extends Frond.Node(
             Effect.succeed(Frond.Journal.write((_read, write) => write(ctx.result.$name, name)))
           );
           yield* later;
+        },
+        { timeout: "unbounded", admission: "queue" }
+      ),
+      // A body that needs a service Frond does not provide.
+      needsService: Frond.Operation(
+        function* () {
+          yield* Effect.service(Database);
         },
         { timeout: "unbounded", admission: "queue" }
       ),

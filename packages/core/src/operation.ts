@@ -18,7 +18,7 @@ import type { Realm } from "@frondruntime/sorus-effect";
 import { Effect, type Scope } from "effect";
 import type { Publish } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
-import type { Journal } from "./journal";
+import type { Block, Journal } from "./journal";
 import type { Admission } from "./kernel/admission";
 import type { NodeBase } from "./nodeBase";
 import { bounded, type TimedOutOf, type Timeout, timeoutOf } from "./timeout";
@@ -253,13 +253,29 @@ export type BodyChecked<F, Allowed, Message> = F extends (...input: never) => in
   : Message;
 
 /** Whether a declared operation's body has the shape an operation needs. */
+// The body's answer is read here, where the node class is used, and not where `Frond.Operation` is
+// called: a body may answer members of its own class, which reading it there would make circular.
+// TypeScript reads a generator as a whole, so the line of a write itself is out of reach either way.
 export type OperationChecked<O> = O extends { readonly [bodyKey]?: infer F }
   ? BodyChecked<
       F,
       Effect.Effect<unknown, unknown, Scope.Scope | Journal>,
-      "frond: an operation body is a generator that yields Effects needing only Scope and Journal"
+      [Extract<NeedsOf<F>, Block>] extends [never]
+        ? "frond: an operation body is a generator that yields Effects needing only Scope and Journal"
+        : WriteOutsideStage
     >
   : true;
+
+/** What a body that writes outside any stage reads as where it is declared. */
+export type WriteOutsideStage =
+  "frond: Journal.write runs inside Journal.stage(section); wrap the write in a stage";
+
+// The requirement of what a body yields.
+type NeedsOf<F> = F extends (...input: never) => Generator<infer Y, unknown, never>
+  ? Y extends Effect.Effect<unknown, unknown, infer R>
+    ? R
+    : never
+  : never;
 
 /**
  * Declares an operation: `Frond.Operation(body, { admission, timeout })`, placed in a node's

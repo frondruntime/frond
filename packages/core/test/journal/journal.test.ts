@@ -128,6 +128,20 @@ const ledgerOf = (
           },
           { timeout, admission }
         ),
+        // A recipe that writes through Realm.update, as a form's reset() does inside a recipe.
+        directInRecipe: Frond.Operation(
+          function* (ctx) {
+            yield* Frond.Journal.stage(
+              Frond.Journal.write((_read, write) => {
+                write(ctx.result.$status, "moved");
+                Realm.update(realm, (_inner, direct) => {
+                  direct(ctx.result.$log, ["reset"]);
+                });
+              })
+            );
+          },
+          { timeout, admission }
+        ),
         // A fiber forked inside a stage writes after the stage closed.
         forked: Frond.Operation(
           function* (ctx, plan: Plan) {
@@ -253,7 +267,7 @@ describe("a journal stage", () => {
       (read) => [read($status), read(ledger.validity.state)._tag] as [string, string],
       (pair) => void heard.push(pair)
     );
-    await run(ledger.operations.stale({}));
+    await run(ledger.operations.stale());
     // One notification holding both, never the data with the old validity.
     expect(heard[0]).toEqual(["changed", "Stale"]);
     expect(heard.length).toBeGreaterThan(0);
@@ -266,12 +280,12 @@ describe("a journal stage", () => {
     const { realm, runtime } = host();
     const ledger = runtime.handle(ledgerOf(realm));
     const { $log } = (await run(ledger.read)).result;
-    await run(Effect.flip(ledger.operations.nested({})));
+    await run(Effect.flip(ledger.operations.nested()));
     expect(peek(realm, $log)).toEqual([]);
     await run(runtime.stop);
   });
 
-  test("a write from a forked fiber after the stage closed is lost", async () => {
+  test("a write from a forked fiber after the stage closed is a reported defect", async () => {
     const { realm, runtime, failures } = host();
     const gate = open();
     const ledger = runtime.handle(ledgerOf(realm));
@@ -280,8 +294,11 @@ describe("a journal stage", () => {
     release(gate);
     await run(turns);
     expect(peek(realm, $log)).toEqual(["in time"]);
+    expect(failures.map((failure) => String(failure))).toEqual([
+      'Error: frond: a write into a stage of the operation "forked" after its section ended; ' +
+        "join a fiber the section forks before Journal.stage's section returns",
+    ]);
     await run(runtime.stop);
-    expect(failures).toEqual([]);
   });
 
   test("invalidate in one stage then confirm in the next, while watched", async () => {
@@ -397,5 +414,19 @@ describe("a later stage", () => {
     expect(peek(realm, $status)).toBe("unknown");
     await run(runtime.stop);
     expect(failures).toEqual([]);
+  });
+});
+
+describe("a recipe that writes the realm directly", () => {
+  // A form's reset() runs its own Realm.update, so a reset inside a stage's recipe hits this.
+  test("is refused by Sorus: the call fails and nothing of the stage lands", async () => {
+    const { realm, runtime } = host();
+    const ledger = runtime.handle(ledgerOf(realm));
+    const { $status, $log } = (await run(ledger.read)).result;
+    const exit = await run(Effect.exit(ledger.operations.directInRecipe()));
+    expect(String(exit)).toContain("sorus: a stage recipe writes the realm");
+    expect(peek(realm, $status)).toBe("idle");
+    expect(peek(realm, $log)).toEqual([]);
+    await run(runtime.stop);
   });
 });

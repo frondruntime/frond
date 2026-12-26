@@ -16,7 +16,7 @@ import {
 } from "../journal";
 import type { Word } from "../kernel/cell";
 import { live } from "../kernel/lane";
-import { type CallRecord, type InstanceState, marksOf } from "./instanceState";
+import { type CallRecord, type InstanceState, marksOf, reportDefect } from "./instanceState";
 import type { Jobs } from "./job";
 import { type CallStage, dropStage, landStage, openStage, writeStage } from "./stage";
 
@@ -26,6 +26,9 @@ interface Held extends OpenStage {
   readonly stage: CallStage;
   readonly parent: Held | undefined;
   word: Word | undefined;
+  // Set as the section ends, whatever the stage does then. A stage dropped while its section still
+  // runs, because the call was given up, is not ended: its section's writes stay quiet.
+  ended: boolean;
 }
 
 const heldOf = (open: OpenStage): Held => open as Held;
@@ -81,7 +84,7 @@ export const callJournal = <A>(
     if (parent === undefined) {
       const stage = openStage(shared.realm, name, options?.optimistic === true);
       record.blocks.add(stage);
-      return { "frond: an open journal stage": true, stage, parent, word: undefined };
+      return { "frond: an open journal stage": true, stage, parent, word: undefined, ended: false };
     }
     if (options?.optimistic !== undefined) {
       throw new Error(
@@ -93,12 +96,14 @@ export const callJournal = <A>(
       stage: Stage.make(parent.stage, { name }),
       parent,
       word: undefined,
+      ended: false,
     };
   };
 
   // Closes a stage whose section ended: a nested one applies into its parent and hands its word
   // up; a root one lands in a job. Any other end drops it.
   const close = <A2, E>(held: Held, ended: Exit.Exit<A2, E>): Effect.Effect<A2, E> => {
+    held.ended = true;
     if (Exit.isFailure(ended) || !isOpen(held.stage)) {
       if (held.parent === undefined) record.blocks.delete(held.stage);
       dropStage(held.stage);
@@ -111,6 +116,19 @@ export const callJournal = <A>(
     }
     return Effect.flatMap(landRoot(held), () => ended);
   };
+
+  // A write or a word into a stage whose section has ended: a fiber the section forked and did not
+  // join. It would be lost, so it is a defect, of the fiber that wrote and of the runtime's report,
+  // since nothing may await that fiber.
+  const late = (what: string): Effect.Effect<never> =>
+    Effect.suspend(() => {
+      const defect = new Error(
+        `frond: ${what} into a stage of the operation "${name}" after its section ended; ` +
+          "join a fiber the section forks before Journal.stage's section returns"
+      );
+      reportDefect(shared, defect, record.incarnation);
+      return Effect.die(defect);
+    });
 
   const wordNow = (word: Word): Effect.Effect<void> =>
     Effect.callback<void>((resume) => {
@@ -140,10 +158,12 @@ export const callJournal = <A>(
         )
       ),
     write: (open, recipe: Recipe) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         const held = heldOf(open);
-        // A fiber the section forked may write after the stage closed: such a write is lost.
+        if (held.ended) return late("a write");
+        // A stage dropped because the call was given up takes no more writes, quietly.
         if (isOpen(held.stage)) writeStage(held.stage, recipe);
+        return Effect.void;
       }),
     say: (said, open) =>
       Effect.suspend(() => {
@@ -153,7 +173,9 @@ export const callJournal = <A>(
             ? { _tag: "Invalidate" }
             : { _tag: "Confirm", marks: marksOf(shared) };
         if (open !== undefined) {
-          heldOf(open).word = word;
+          const held = heldOf(open);
+          if (held.ended) return late(`Journal.${said}`);
+          held.word = word;
           return Effect.void;
         }
         return running() ? wordNow(word) : Effect.void;
