@@ -1008,33 +1008,37 @@ export const makeRuntime = ({
     // bodies are interrupted by their close fibers, so no author cleanup runs on this stack. Every
     // instance any record made is disposed, at rest or not, so a request posted before `stop` on
     // one at rest meets its dispose. The wait runs in a fiber of its own, which a waiting caller
-    // cannot interrupt. It completes `shutdown` as it ends.
+    // cannot interrupt. It completes `shutdown` as it ends, and it starts even if a step before it
+    // throws, so the runtime never stays `Stopping` with every later `stop` waiting for good.
     const begin = (shutdown: Deferred.Deferred<void>): void => {
-      channels.stop();
       const disposes: Array<Fiber.Fiber<void>> = [];
-      for (const byKey of handles.values()) {
-        for (const ref of byKey.values()) {
-          const made = ref.deref()?.made();
-          if (made !== undefined) {
-            // A dispose posts its intent as it starts, so every one is posted when the loop ends.
-            disposes.push(Effect.runForkWith(context)(made.dispose));
-            made.interruptUnstarted();
+      try {
+        channels.stop();
+        for (const byKey of handles.values()) {
+          for (const ref of byKey.values()) {
+            const made = ref.deref()?.made();
+            if (made !== undefined) {
+              // A dispose posts its intent as it starts, so every one is posted when the loop ends.
+              disposes.push(Effect.runForkWith(context)(made.dispose));
+              made.interruptUnstarted();
+            }
           }
         }
+      } finally {
+        // The workflow runs end before the closes are waited for, and the events stop once they
+        // have ended, so the ends both emit are read.
+        Effect.runForkWith(context)(
+          Effect.ensuring(
+            Effect.andThen(workflows.stop, settle(disposes)),
+            Effect.sync(() => {
+              resident.clear();
+              phase = stoppedPhase;
+              events.stop();
+              Deferred.doneUnsafe(shutdown, Exit.void);
+            })
+          )
+        );
       }
-      // The workflow runs end before the closes are waited for, and the events stop once they
-      // have ended, so the ends both emit are read.
-      Effect.runForkWith(context)(
-        Effect.ensuring(
-          Effect.andThen(workflows.stop, settle(disposes)),
-          Effect.sync(() => {
-            resident.clear();
-            phase = stoppedPhase;
-            events.stop();
-            Deferred.doneUnsafe(shutdown, Exit.void);
-          })
-        )
-      );
     };
     // The runtime is `Stopping` before the shutdown begins, so a caller that anything the shutdown
     // does answers, such as a workflow run it interrupts, meets a runtime that admits no new work.
