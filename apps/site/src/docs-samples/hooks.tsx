@@ -2,6 +2,7 @@
 import { Frond } from "@frondruntime/core";
 import {
   FrondProvider,
+  failureOf,
   handleOf,
   useHandle,
   useNode,
@@ -9,8 +10,8 @@ import {
   useNodes,
 } from "@frondruntime/react";
 import { useValue } from "@frondruntime/sorus-react";
-import { Effect } from "effect";
-import { Suspense } from "react";
+import { Effect, Predicate } from "effect";
+import { Component, type ReactNode, Suspense } from "react";
 import { Profile } from "./nodes";
 import { Chat, Room } from "./start";
 
@@ -97,5 +98,72 @@ export function RetryNode({
       Retry
     </button>
   );
+}
+// #endregion
+
+// #region boundary
+// What the fallback says, read from the failure the node declared.
+export const messageOf = (error: unknown): string => {
+  const failure = failureOf(error);
+  switch (failure?._tag) {
+    case "Failure":
+      return Predicate.isTagged(failure.error, "ProfileUnavailable")
+        ? "The profile is unavailable right now"
+        : "Could not load the profile";
+    case "Interrupted":
+      return "The app is closing";
+    default:
+      return "Something went wrong";
+  }
+};
+
+// The runtime's reporter already received what a node failed or died with, so the boundary
+// reports only an error Frond did not throw, such as a bug in a component's render.
+export const reportable = (error: unknown): boolean => failureOf(error) === undefined;
+
+export class ProfileBoundary extends Component<
+  { readonly report: (error: unknown) => void; readonly children: ReactNode },
+  { readonly error: unknown; readonly failed: boolean }
+> {
+  override state = { error: undefined, failed: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error, failed: true };
+  }
+
+  override componentDidCatch(error: unknown) {
+    if (reportable(error)) this.props.report(error);
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <>
+        <p>{messageOf(this.state.error)}</p>
+        <RetryNode
+          error={this.state.error}
+          reset={() => this.setState({ error: undefined, failed: false })}
+        />
+      </>
+    );
+  }
+}
+
+// A new `key` starts a fresh boundary, so a failure on one user does not stay up for the next.
+export function AuthorCard(props: {
+  readonly userId: string;
+  readonly report: (error: unknown) => void;
+}) {
+  return (
+    <ProfileBoundary key={props.userId} report={props.report}>
+      <Suspense fallback={<p>Loading</p>}>
+        <AuthorName userId={props.userId} />
+      </Suspense>
+    </ProfileBoundary>
+  );
+}
+
+function AuthorName({ userId }: { readonly userId: string }) {
+  return <p>{useNode(Profile, { userId }).result.name}</p>;
 }
 // #endregion

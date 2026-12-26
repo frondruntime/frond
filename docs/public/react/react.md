@@ -16,6 +16,12 @@ The fallback of an app's error boundary recovers the node that failed.
 
 <!-- region hooks.tsx#retry -->
 
+## An error boundary
+
+An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` ([Observability](../tools/observability.md)), so reporting it again from `componentDidCatch` counts one failure twice. A `key` on the boundary clears a failure when the params change.
+
+<!-- region hooks.tsx#boundary -->
+
 ## Rules
 
 - The host starts and stops the runtime; the tree receives it through `FrondProvider`. `useRuntime`
@@ -31,6 +37,8 @@ The fallback of an app's error boundary recovers the node that failed.
   same instance and needs no memoization.
 - A refresh's failure is not thrown, and a `Ready` node keeps rendering its value during a refresh.
   Read `refreshState` ([Params and refresh](../nodes/refresh.md)) to show a refresh failure.
+- Never start a read or an operation from a `useEffect`. Reads go through `useNode`, `useNodes`, `useNodeRead`, or `Preload`, which share one read per handle; an operation runs from the event that asked for it, such as a click or a `visibilitychange` listener. An effect runs again under `StrictMode` and on every change of its dependencies, so the work it starts runs twice or in a loop. Evicting a screen's own node when it is left is the exception ([Recipes](../work/recipes.md)).
+- In a boundary, `failureOf(error)` answers `Failure` with the node's declared error, `Defect`, or `Interrupted`, and `undefined` for an error Frond did not throw. Report from the boundary only that last kind.
 - Read the nodes of a list's rows with one `useNodes` list in the parent, so every row's acquire
   starts in one render. Rows that each call `useNode` under one `Suspense` boundary start one at a
   time.

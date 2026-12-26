@@ -3,7 +3,7 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/react/react.md.
 
-Sections: Example, Rules, Answers, See also.
+Sections: Example, An error boundary, Rules, Answers, See also.
 
 ## Example
 
@@ -110,6 +110,82 @@ export function RetryNode({
 }
 ```
 
+## An error boundary
+
+An app's own boundary reads why a node failed with `failureOf`, and reports only what Frond did not throw: the runtime has already handed a node's failure to the app's `Frond.Reporter` ([Observability](https://frondruntime.dev/docs/tools/observability)), so reporting it again from `componentDidCatch` counts one failure twice. A `key` on the boundary clears a failure when the params change.
+
+```tsx
+import { failureOf, useNode } from "@frondruntime/react";
+import { Predicate } from "effect";
+import { Component, type ReactNode, Suspense } from "react";
+import { Profile } from "./nodes";
+
+// What the fallback says, read from the failure the node declared.
+export const messageOf = (error: unknown): string => {
+  const failure = failureOf(error);
+  switch (failure?._tag) {
+    case "Failure":
+      return Predicate.isTagged(failure.error, "ProfileUnavailable")
+        ? "The profile is unavailable right now"
+        : "Could not load the profile";
+    case "Interrupted":
+      return "The app is closing";
+    default:
+      return "Something went wrong";
+  }
+};
+
+// The runtime's reporter already received what a node failed or died with, so the boundary
+// reports only an error Frond did not throw, such as a bug in a component's render.
+export const reportable = (error: unknown): boolean => failureOf(error) === undefined;
+
+export class ProfileBoundary extends Component<
+  { readonly report: (error: unknown) => void; readonly children: ReactNode },
+  { readonly error: unknown; readonly failed: boolean }
+> {
+  override state = { error: undefined, failed: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error, failed: true };
+  }
+
+  override componentDidCatch(error: unknown) {
+    if (reportable(error)) this.props.report(error);
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <>
+        <p>{messageOf(this.state.error)}</p>
+        <RetryNode
+          error={this.state.error}
+          reset={() => this.setState({ error: undefined, failed: false })}
+        />
+      </>
+    );
+  }
+}
+
+// A new `key` starts a fresh boundary, so a failure on one user does not stay up for the next.
+export function AuthorCard(props: {
+  readonly userId: string;
+  readonly report: (error: unknown) => void;
+}) {
+  return (
+    <ProfileBoundary key={props.userId} report={props.report}>
+      <Suspense fallback={<p>Loading</p>}>
+        <AuthorName userId={props.userId} />
+      </Suspense>
+    </ProfileBoundary>
+  );
+}
+
+function AuthorName({ userId }: { readonly userId: string }) {
+  return <p>{useNode(Profile, { userId }).result.name}</p>;
+}
+```
+
 ## Rules
 
 - The host starts and stops the runtime; the tree receives it through `FrondProvider`. `useRuntime`
@@ -125,6 +201,8 @@ export function RetryNode({
   same instance and needs no memoization.
 - A refresh's failure is not thrown, and a `Ready` node keeps rendering its value during a refresh.
   Read `refreshState` ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)) to show a refresh failure.
+- Never start a read or an operation from a `useEffect`. Reads go through `useNode`, `useNodes`, `useNodeRead`, or `Preload`, which share one read per handle; an operation runs from the event that asked for it, such as a click or a `visibilitychange` listener. An effect runs again under `StrictMode` and on every change of its dependencies, so the work it starts runs twice or in a loop. Evicting a screen's own node when it is left is the exception ([Recipes](https://frondruntime.dev/docs/work/recipes)).
+- In a boundary, `failureOf(error)` answers `Failure` with the node's declared error, `Defect`, or `Interrupted`, and `undefined` for an error Frond did not throw. Report from the boundary only that last kind.
 - Read the nodes of a list's rows with one `useNodes` list in the parent, so every row's acquire
   starts in one render. Rows that each call `useNode` under one `Suspense` boundary start one at a
   time.
