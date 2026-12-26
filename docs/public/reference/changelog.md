@@ -6,6 +6,25 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## 1.0.0-beta.2
+
+- `Frond.Acquire`, `Frond.Refresh`, and `Frond.Live`'s new second argument, `LiveOptions`, take
+  `defects: "opaque"`: a defect that ends the body reaches reports, spans, logs, devtools, and the
+  caller as one error naming the node and the body, such as `Vault.acquire crashed`, with no text
+  from the original. [Observability](../tools/observability.md)
+- `failureOf(error)` in `@frondruntime/react` answers the `Failure`, `Defect`, or `Interrupted`
+  outcome a hook threw, for an error boundary's fallback. [React](../react/react.md)
+- A runtime from `Frond.Runtime.start` is `AsyncDisposable`: `await using` runs `stop`.
+  [Lifetime and cleanup](../failures/lifetime.md)
+- **Breaking.** An object typed as `Frond.Runtime`, such as a facade over it, now needs
+  `[Symbol.asyncDispose]`.
+- **Fix.** An acquire, refresh, or operation body that awaits a call or a refresh of its own node
+  dies at once with a defect naming the body and what it awaited. It waited for good, or until its
+  timeout, behind itself.
+- **Fix.** A caller that leaves while its call settles no longer interrupts that call.
+- **Fix.** A devtools hub request takes only an answer of the kind it asked for, so a state read
+  no longer answers an empty list.
+
 ## 1.0.0-beta.1
 
 - Sorus moves to `1.0.0-beta.1`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
