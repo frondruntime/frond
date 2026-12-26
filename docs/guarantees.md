@@ -77,19 +77,30 @@ An acquire's result becomes visible in one commit, so a consumer sees the node b
 it, not halfway. The result is then fixed: an operation, or a method on the result, changes the node through the result's boxes,
 and Sorus makes the writes of one `update` visible together the same way.
 
-The boxes an operation body writes with `ctx.update` are staged: they land together, with the
-validity the body marked, as the call succeeds, before its caller is answered, and a call that
-fails, times out, is interrupted or superseded, that every caller left before it settled, or whose
-incarnation ends leaves every box as it was, and its validity mark with them, even when its body
-succeeded before the interrupt reached it. A refresh lands whoever left, since it serves every read
-of the value. The body does not see those writes outside its recipes, and each recipe runs again as
-its stage lands, so it is a function of its `read`. A `ctx.update` that work the body forked makes
-after the body ended does nothing. A write through a method on the result is not staged: it shows at
-once, and stays whatever the call does after it.
+An operation body writes the result's boxes through its journal. `Frond.Journal.stage((stage) =>
+section)` opens a Sorus stage and hands the section its handle; `Frond.Journal.update(stage,
+recipe)` writes into it. A write names its stage and only the section holds one, so a write
+outside any stage does not compile. When the section succeeds, the stage lands in one update, with
+the validity word the section said, while the call still runs, and it stays landed whatever the call
+does after: it records a fact, such as a server write that went through. A section that fails, dies
+or is interrupted drops its stage, and its word with it. Whether a stage lands depends only on its
+own section: one whose section ended lands though every caller left, the call timed out or a newer
+call superseded it, as long as the body still runs on its incarnation, so a stage closed in a
+finalizer, recording that the outcome is unknown, lands too. Once the incarnation ends, `stop`
+answers, or the close limit gives up on the call, a stage still open is dropped and a section that
+ends later lands nothing. A stage opened inside another is a Sorus savepoint: it lands into the
+outer stage, which lands or drops all of it. The body does not see staged writes outside its
+recipes, and each recipe runs again as its stage lands, so it is a function of its `read`. A write
+into a stage whose section has ended, from a fiber the section forked and did not join, is a
+defect of that fiber, reported by the runtime. A write through a method on the result is not
+staged: it shows at once, and stays whatever the call does after it.
 
-An operation declared `optimistic: true` shows its staged writes to every read at rest from its
-first `ctx.update`. A call waiting for the lane shows nothing. The writes land or are taken back
-as above, at the latest at the close limit, so none shows once `stop` answers.
+A stage opened with `{ optimistic: true }` shows its writes to every read at rest from its first
+`Frond.Journal.update`. A call waiting for the lane shows nothing. A failed section takes them back
+as it fails; a call that ends early, by a timeout, an interruption or its incarnation ending, takes
+back a stage still open with its answer, at the latest at the close limit, so none shows once `stop`
+answers. Only a stage opened directly in the body takes the option; a stage inside another shows
+through its parent.
 
 Each node has its own lane. When two nodes run optimistic operations in the same realm, the
 later stage can read writes that the earlier stage still shows. A guard in the later recipe can
@@ -231,18 +242,19 @@ another in a stack navigator, is not mounted again when it shows, so going back 
 the app reads its node when the screen gains focus, such as by running `handle.read` from the
 navigator's focus callback. Nothing runs on the clock: a time-bound value turns stale at the first
 read after `staleAfter`, so a screen nobody reads again keeps what it shows. A refresh that lands,
-started this way or by the app, makes the value current, and so does an operation whose body calls
-`ctx.validity.confirm` because it wrote the fresh value the server answered: as the call lands, if
-its body succeeded and nothing marked the value stale after it, and a time-bound value's
-`staleAfter` counts from then, by the clock: `landedAt` moves a millisecond per landing within one
-millisecond, `staleAfter` does not. Operations declare no validity of their own. An operation body's
-`ctx.validity.invalidate` and `confirm` are noted with its call, the last one wins, and it lands
-where the call lands, in the update that lands its staged writes: a call that fails, is interrupted
-or superseded, loses its callers, or is let go at the close limit marks nothing, so a caller that
-wants the value stale after a failed call runs `handle.validity.invalidate`. An `invalidate` on a
-dependency's view is not the call's word: it marks the dependency at once, as its handle's does, and
-stays if the call then fails. The `ValidityChanged` event a landed word makes comes before its
-call's `CallEnded`, whether or not the call staged writes. `ctx.validity.state` reads the value as
+started this way or by the app, makes the value current, and so does an operation whose body says
+`Frond.Journal.confirm` because it wrote the fresh value the server answered: as its stage lands, if
+nothing marked the value stale after the word, and a time-bound value's `staleAfter` counts from
+then, by the clock: `landedAt` moves a millisecond per landing within one millisecond, `staleAfter`
+does not. Operations declare no validity of their own. `Frond.Journal.invalidate` and `confirm`
+said inside a stage go into the innermost one, the last word winning, and land where it lands, in
+the update that lands its writes: a section that fails, dies or is interrupted marks nothing, so a
+caller that wants the value stale after a failed call runs `handle.validity.invalidate`. A word said
+outside any stage applies at once. A refresh a landed `invalidate` starts on a watched node waits
+for the lane, so it runs once the operation's body ends, and it may run before the caller's own
+fiber hears the call's answer. An `invalidate` on a dependency's view is not the call's word: it
+marks the dependency at once, as its handle's does, and stays if the call then fails. The
+`ValidityChanged` event a landed word makes comes before its call's `CallEnded`. `ctx.validity.state` reads the value as
 it stands while the body runs. A stale refresh that fails starts nothing more until the value is
 marked stale again or, under `timeBound`, until `staleAfter` has passed since it failed, so a
 failing fetch is not retried on every render. `handle.validity.state` reads `Current` or `Stale`

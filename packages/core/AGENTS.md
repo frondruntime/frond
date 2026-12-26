@@ -46,7 +46,8 @@ devtools or the hub; there is no other entry. Pages are under
 | --- | --- | --- |
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
 | `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
-| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update`, `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
+| `Frond.Journal`, in an operation body | `Frond.Journal.stage`, `Frond.Journal.update`, `Frond.Journal.invalidate`, `Frond.Journal.confirm` | `work/operations`, `work/optimistic`, `work/validity` |
+| `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update` (refresh and live), `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
 | `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `failureOf`, `usePublish` | `react/react` |
 | `@frondruntime/core/testing` | `Testing.start`, `Testing.replace`, `Testing.ready`, `Testing.settle` | `tools/testing` |
 | `@frondruntime/devtools`, `@frondruntime/hub` | the attach and tap functions, `encode`, `Protocol`; the hub's `start`, `follow`, and its tools | `tools/devtools` |
@@ -57,7 +58,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Declare a node class, its key, and its acquire | `Frond.Node`, `Frond.Key.structure` | `frond-nodes` |
 | Read another node inside a body | `dependencies`, `Frond.Dependency.on` | `frond-nodes` |
 | Load a node again with other params | `params`, `refresh`, `handle.refresh` | `frond-nodes` |
-| Change a node's state | `operations`, `context.update` | `frond-operations-and-workflows` |
+| Change a node's state | `operations`, `Frond.Journal.stage` | `frond-operations-and-workflows` |
 | Poll, stream, or publish while a node is ready | `live`, `Frond.Channel.define` | `frond-operations-and-workflows` |
 | Mark a value stale and refresh it | `resultValidity`, `context.validity` | `frond-operations-and-workflows` |
 | Load server data, then change it from another node | `acquire`, `refresh`, `Effect.ensuring` of a dependency view's `validity.invalidate` | `frond-operations-and-workflows` |
@@ -79,11 +80,11 @@ own, and lands its writes one by one with nothing to take them back.
 | --- | --- | --- |
 | Load a node's value | its `acquire` | an operation called after the first read |
 | Change server data another node loads | an acting node's `operations` entry, its request piped through `Effect.ensuring` of the dependency view's `validity.invalidate` | an invalidate on the call's own `context.validity`, which marks nothing when the call fails, or a workflow |
-| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing with `context.update` | a workflow, or a `Realm.update` after an Effect |
+| Change one node's state, writing back the answer of its call | an entry of its `operations`, writing in a `Frond.Journal.stage` | a workflow, or a `Realm.update` after an Effect |
 | Load the held value again, or with other params | its `refresh`, run by `handle.refresh` or a stale read | an operation that loads again |
 | Say the held value is out of date | `resultValidity`, then `invalidate` on `handle.validity` or `context.validity` | an evict |
 | Poll, stream, or take host input while ready | its `live` body, and a channel for host input | an operation that loops |
-| Show a change before the server confirms it | `optimistic: true` on the operation, the guess written before the request | a `Realm.update` guess undone by hand |
+| Show a change before the server confirms it | `{ optimistic: true }` on the operation's `Frond.Journal.stage`, the guess written before the request | a `Realm.update` guess undone by hand |
 | Keep UI state no server sees, such as a draft | `Realm.update` in a method of the node class | an operation |
 | Ordered steps over several nodes, putting right the ones that landed | `Frond.Workflow.define`, each step a call on a handle | one node's operation reaching into others |
 
@@ -130,11 +131,11 @@ Habits from other state libraries, and what Frond does in their place.
    `Effect.timeout`, which fails with no `TimedOut`. The runtime names a
    `closeTimeout` the same way, and an acquire's options may name its own
    in its place.
-3. **Write a result's boxes with `context.update`.** Its writes land
-   together once the body succeeds, before the caller is answered; a body
-   that fails, times out, or is interrupted lands none of them. The recipe
-   runs when called and again as the writes land, so keep it a function of
-   its `read`.
+3. **An operation writes in `Frond.Journal.stage((stage) => section)`,
+   through `Frond.Journal.update(stage, recipe)`.** The stage lands as its
+   section succeeds and stays; a section that fails or is interrupted
+   lands none of it. One stage per server change. A refresh writes with
+   `context.update`. Keep a recipe a function of its `read`: it runs again.
 4. **A key names one instance; a handle addresses it.**
    - Equal keys name one instance, whatever the order of their fields. A
      key is plain data: the instance keeps a frozen copy, and
@@ -191,15 +192,11 @@ Habits from other state libraries, and what Frond does in their place.
      call whose body then fails has already superseded the others.
    - Admission compares only calls of one operation name, so `send` never
      supersedes `join`.
-   - A call ends and writes nothing once its last caller leaves, such as
-     by an aborted `signal`: a save that must finish takes no signal tied
-     to a closing screen.
-   - `optimistic: true` shows the body's `context.update` writes while it
-     runs and takes them back, with no event, if the call does not land.
-     Write the guess before the first request; a queued call shows nothing
-     until its body runs. Leave it off an operation whose recipe guards on
-     another node's value.
-   - A write through `Realm.update` outside `context.update` shows at once
+   - A call's body is interrupted once its last caller leaves, such as by
+     an aborted `signal`: an open stage is dropped, ended stages stay. A
+     save that must finish takes no signal tied to a closing screen.
+   - `{ optimistic: true }` on a stage shows its writes while it runs.
+   - A write through `Realm.update` outside a journal stage shows at once
      and stays after a failed call. Use it for progress a reader should
      see, and for UI state such as a draft, from a method of the node
      class. A body reaches the instance as `context.self<Room>()`.

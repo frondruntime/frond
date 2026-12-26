@@ -45,9 +45,10 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | call | One run of an operation. | [Operations](../work/operations.md) |
 | lane | A node's queue: it runs one call or refresh at a time and holds the others. | [Operations](../work/operations.md) |
 | admission, `Admission` | What a second call of the same operation does while one runs or waits: `queue`, `reject`, `join`, or `latest`. | [Operations](../work/operations.md) |
-| optimistic operation, `optimistic` | An operation whose `context.update` writes show while its body runs, landing or taken back as the call ends: an optimistic change. | [Optimistic operations](../work/optimistic.md) |
+| journal, `Frond.Journal.stage`, `Frond.Journal.update`, `Stage`, `StageOptions` | How an operation body writes its node's result: a stage, opened around a section, lands its writes as the section succeeds and drops them as it fails. | [Operations](../work/operations.md) |
+| optimistic stage, `optimistic` | A journal stage whose writes show while its section runs, landing or taken back as the section ends: an optimistic change. | [Optimistic operations](../work/optimistic.md) |
 | `context.self` | What an operation, refresh, or live body calls, with its class as the type argument, to reach its own instance's members. | [Operations](../work/operations.md) |
-| `context.update` | Writes the result's boxes from an operation, refresh, or live body. In a call or a refresh the writes land together when it succeeds; in a live body they land at once. | [Operations](../work/operations.md) |
+| `context.update` | Writes the result's boxes from a refresh or live body. In a refresh the writes land together when it succeeds; in a live body they land at once. An operation writes through `Frond.Journal`. | [Operations](../work/operations.md) |
 | `handle.operations`, `handle.busy` | The functions that call a node's operations, and a Sorus computed that is true while work is in flight on the node. | [Operations](../work/operations.md) |
 | `Frond.runEffect` | Runs an Effect of a handle to a promise of its `Outcome`. The promise never rejects. | [Operations](../work/operations.md) |
 | live body, `live`, `LiveContext` | A generator that runs after the acquire lands `Ready`, for a poll or a socket, and ends with the incarnation. | [Live work and channels](../work/live.md) |
@@ -55,7 +56,7 @@ update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://so
 | `context.publish`, `context.subscribe`, `runtime.publish`, `runtime.subscribe`, `SubscribeOptions` | Hand a value to a channel's current subscribers, and read a channel as a `Stream`. `capacity` bounds a subscription's queue. | [Live work and channels](../work/live.md) |
 | validity, `resultValidity`, `ValidityPolicy`, `ResultValidity` | Whether a held result is `Current` or `Stale`. The policy is `static`, `manual`, or `timeBound` with a `staleAfter` duration. | [Validity](../work/validity.md) |
 | `handle.validity`, `ValidityState`, `ValidityCause`, `Validity` | The validity state of a handle, `Current` or `Stale`, and, when the policy is not `static`, the `invalidate` that marks a value stale. | [Validity](../work/validity.md) |
-| `OperationValidity`, `confirm` | An operation's `context.validity`. `confirm` marks the value current as the call lands. | [Validity](../work/validity.md) |
+| `Frond.Journal.invalidate`, `Frond.Journal.confirm` | An operation body's validity word: it marks the value stale or current as its stage lands, or at once outside any stage. | [Validity](../work/validity.md) |
 | `handle.landedAt` | When the held value last landed, in epoch milliseconds, as a Sorus computed. | [Validity](../work/validity.md) |
 | workflow, `Frond.Workflow.define`, `WorkflowSpec`, `runtime.workflow` | Work over several nodes in steps: a `name`, a `program`, and a `recover`, each handed the run's input. A runtime runs one at a time. | [Workflows](../work/workflows.md) |
 | run | One execution of a workflow, which belongs to the runtime, not to its caller. | [Workflows](../work/workflows.md) |

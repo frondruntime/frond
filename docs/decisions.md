@@ -166,7 +166,7 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   interrupts and awaits the body before it closes the incarnation's scope. A body is interrupted when an
   evict or `stop` ends its incarnation, when a `latest` call supersedes it, and, for an operation,
   when its last caller stops waiting. A `stop` awaited from inside the shutdown is outside normal use.
-- A running call has one record, which holds its fiber, its stage and its validity word, and ends in
+- A running call has one record, which holds its fiber and its open journal stages, and ends in
   one place, whether its body settled or its close gave up on it.
 - A call is placed when its job runs. A caller that left before then starts nothing, unless its
   call would only join the one already running, of its name and input: that call hears the late
@@ -272,29 +272,41 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - Admission reads the lane's inbox for each call it places, so a call costs time in the calls
   already queued on its node. An indexed inbox is deferred: it adds kernel state, and only a node
   with many calls queued at once would feel it.
-- An operation body writes the result's boxes with `ctx.update(recipe)` into a hidden Sorus stage
-  of the call's own, as a refresh body does. The stage lands inside the job's update that settles
-  the call, with the validity the body marked, so a call that succeeds shows its writes whole; a
-  call that fails, times out, is interrupted or superseded, that every caller left before it settled,
-  or whose incarnation ends drops it, so it leaves no half-written value. One check, whether the call may
-  still commit, decides both the stage and the `confirm`, so the two never disagree; a
-  surviving joiner keeps the right to commit. A refresh needs no caller to commit, since the node
-  owns it. A recipe that throws as it lands ends the call in that defect
-  with nothing landed. The stage is opened at the body's first `ctx.update`, so a body that writes
-  none costs none. A method on the result stays a plain `Realm.update` and is not staged, since
-  staging it would need an ambient stage in Sorus; a body that wants its progress seen uses one.
-  An operation declared `optimistic: true` opens its stage visible instead, an optimistic change:
-  its writes show to every read at rest while its body runs, and still land or drop as above.
-  Visible stages compose in the order they open in the realm, so a dependent can show a
-  change based on a dependency's pending write. Keep an operation hidden if its recipe must
-  check confirmed values. A hidden stage, a refresh, a `Realm.update` and a stage replayed
-  at commit read confirmed values with their own earlier writes.
-  Bodies are mostly waiting on I/O, so a guess written before the first request is the whole feature,
-  with no `guess` option beside the body. Defaults kept until a use asks otherwise: a call waiting
-  for the lane shows nothing until its body runs; a guess is dropped when every caller leaves, as
-  any stage is, and at the latest at the close limit, before `stop` answers; a computed or a
-  watcher reads a guess at rest and follows it back as it drops; no event tells a guess shown or dropped; a refresh takes no `optimistic` option. The option is named for
-  what the app means, `optimistic`, not for Sorus's `visible` stage it opens.
+- An operation body writes the result's boxes through its journal, not its context:
+  `Frond.Journal.stage((stage) => section, { optimistic? })` opens a plain Sorus stage and hands the
+  section its handle, and `Frond.Journal.update(stage, (read, write) => ...)` writes into it, in
+  Sorus's own `update(stage, recipe)` shape. Why: a write names its stage, so a write outside any
+  stage fails to compile on its own line ("Cannot find name 'stage'"), and the body, not the
+  runtime, says which writes record one fact. The context's `update` and the `optimistic` option
+  were removed from operations; acquire, refresh and live keep `ctx.update`.
+- A stage lands, in one job and update with the word said in it, as its section succeeds, and stays
+  landed whatever the call does after, since it records a fact such as a server write that went
+  through; a section that fails, dies or is interrupted drops its stage as it ends. A stage whose
+  section ended lands though every caller left, the call timed out, or a newer `latest` call
+  superseded it, as long as the body still runs on its incarnation: a finalizer's stage, recording
+  that the outcome is unknown, lands too. Once the incarnation ends, `stop` answers, or the close
+  limit gives up on the call, an open stage is dropped and nothing more lands. Why: whether a
+  write happened is a fact of the section, not of who still waits for the answer. This replaces
+  the ruling that a call's whole stage landed or dropped at its settle.
+- A stage opened inside another is a Sorus savepoint and takes no `optimistic` option; it lands
+  into its parent and hands its word up. A recipe runs again as its stage lands, so it is a
+  function of its `read`; one that throws ends the section in that defect with nothing landed. A
+  write or word into a stage whose section has ended, from a fiber the section forked and did not
+  join, is a defect of that fiber and is reported. There is no `Journal.land` shorthand and no
+  exported `Block`: a single write is `Journal.stage((stage) => Journal.update(stage, recipe))`.
+- `{ optimistic: true }` opens the stage visible, an optimistic change: its writes show to every
+  read at rest from the first `Journal.update`. A failed section takes them back as it fails; a call
+  that ends early takes back a stage still open with its answer, at the latest at the close limit,
+  before `stop` answers. A stopped optimistic stage, whose recipe threw as it replayed over a newer
+  value, is the section's answer, a defect. Visible stages compose in the order they open in the
+  realm, so a dependent can show a change based on a dependency's pending write; keep a stage
+  hidden if its recipe must check confirmed values. A hidden stage, a refresh, a `Realm.update` and
+  a stage replayed at commit read confirmed values with their own earlier writes. Defaults kept
+  until a use asks otherwise: a call waiting for the lane shows nothing until its body runs; a
+  computed or a watcher reads a guess at rest and follows it back as it drops; no event tells a
+  guess shown or dropped; a refresh takes no `optimistic` option.
+- A method on the result stays a plain `Realm.update` and is not staged, since staging it would
+  need an ambient stage in Sorus.
 - When a recipe throws as the realm changes under a visible stage, the call answers with that
   defect and its one matching report, even if the body also fails before the call settles.
 - A consumer calls `handle.operations.name(input)`, an `Effect<Output, ReadError<E>>` whose `E` is
@@ -549,14 +561,16 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   devtools show why a value went stale; each incarnation's value lands `Current`, with no event,
   and a mark that moves nothing has none.
 - An operation's body decides its node's validity itself, since some operations answer the new
-  shape and some do not: `ctx.validity.confirm` makes the value current as the call lands,
-  restarting `staleAfter`, and `ctx.validity.invalidate` marks it stale as the call lands.
-  Operations take no validity option; the body's last call wins, and a mark from elsewhere after
-  `confirm` keeps the value stale.
-- An operation body's `confirm` and `invalidate` land with its call or not at all, in the settle's
-  one job and update with its staged writes, the last word winning: a body that fails, is
-  interrupted or superseded, or loses its callers marks nothing, and the caller invalidates through
-  `handle.validity.invalidate`, since everything a call changes lands at its settle or not at all.
+  shape and some do not: `Frond.Journal.confirm` makes the value current as its stage lands,
+  restarting `staleAfter`, and `Frond.Journal.invalidate` marks it stale as its stage lands.
+  Operations take no validity option; the last word in a stage wins, and a mark from elsewhere
+  after `confirm` keeps the value stale. `ctx.validity` holds only `state`; the
+  `OperationValidity` type was removed.
+- A word said in a stage goes into the innermost one and lands with it or not at all: a section
+  that fails, dies or is interrupted marks nothing, and the caller invalidates through
+  `handle.validity.invalidate`. A word said outside any stage applies at once. A refresh a landed
+  `invalidate` starts on a watched node waits for the lane, so it runs once the body ends, and may
+  run before the caller's fiber hears the answer.
 - Two demands on one instance with conflicting params are an authoring error: the part of the params
   they differ on belongs in the key, so they name two instances. The runtime does not detect it;
   the later refresh wins. Of two refreshes that meet a node still closing with nothing before
@@ -629,10 +643,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   close ends as `Defect` when a finalizer it ran died or it ran past its time limit, and
   as `Success` otherwise; a live
   run's finalizer that dies when a refresh replaces the run is reported and marks no end. An end is
-  emitted for a settle the kernel refuses too. A call body that succeeded holding staged writes or
-  a validity word ends at its landing, once what it held landed or dropped, so the
-  `ValidityChanged` its word makes always comes before its `CallEnded`. Why: a call with only a
-  word ended before its landing and one with a write after it, so the order told which it was.
+  emitted for a settle the kernel refuses too. An operation's stages land as their sections end,
+  inside the body, so the `ValidityChanged` a landed word makes always comes before its call's
+  `CallEnded`.
 - Events are plain objects, with no Schema until a transport needs one.
 - `runtime.inspect` lists the nodes that are not at rest, in the order each left rest: one at rest
   has nothing but its key to show.

@@ -38,5 +38,5 @@ A channel carries values from the host to a live body. `Unread` counts each valu
 
 - [Lifetime and cleanup](../failures/lifetime.md): the scope a live run closes in
 - [Params and refresh](../nodes/refresh.md): params a live body restarts on
-- [Operations](./operations.md): `context.update` in a call
+- [Operations](./operations.md): journal stages in a call
 - [React](../react/react.md): `usePublish`

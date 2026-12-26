@@ -39,12 +39,10 @@ class Likes extends Frond.Node(
           return yield* Frond.Journal.stage(
             (stage) =>
               Effect.gen(function* () {
-                // The guess, written before the request: every reader sees it at once.
                 yield* Frond.Journal.update(stage, (read, write) =>
                   write(context.result.$count, read(context.result.$count) + 1)
                 );
                 const count = yield* (yield* SendLike)(context.key.messageId);
-                // The server's count replaces the guess as the stage lands.
                 yield* Frond.Journal.update(stage, (_read, write) =>
                   write(context.result.$count, count)
                 );
