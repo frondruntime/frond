@@ -41,9 +41,11 @@ The rows render only after the entry's eviction answers, so a visit starts no re
 
 ## A state machine held by a node
 
-A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies.
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies. A delivery that stalls needs its own deadline, since a crash event fires only when the runner dies.
 
-`InviteFlow` here is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale ([Sorus Machines](https://sorus.frondruntime.dev/docs/machines/machines) declares one).
+`InviteFlow` is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale. Its table, with the spec and handlers beside it in the sample file:
+
+<!-- region machine.ts#table -->
 
 An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
 

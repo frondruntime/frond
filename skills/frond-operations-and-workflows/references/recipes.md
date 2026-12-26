@@ -307,9 +307,31 @@ const FeedRoute = () => {
 
 ## A state machine held by a node
 
-A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies.
+A flow with steps, such as an invite that is idle, sending, then sent, is a [Sorus Machine](https://sorus.frondruntime.dev/docs/machines/machines) (`@frondruntime/sorus-machine@next`) the node's acquire makes on `context.realm`. `Machine.attachScoped` holds its runner in the acquire's scope, so an evict or `stop` detaches the runner and interrupts a delivery in flight. The runner gets what it needs from a `Context.Reference`, and its `onCrash` names the event that ends the wait when a delivery dies. A delivery that stalls needs its own deadline, since a crash event fires only when the runner dies.
 
-`InviteFlow` here is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale ([Sorus Machines](https://sorus.frondruntime.dev/docs/machines/machines) declares one).
+`InviteFlow` is a machine of three states, `Idle`, `Sending { attempt }`, and `Sent { code }`: `Send` moves `Idle` to `Sending` and asks for a `Deliver` command, whose reply `Delivered` or `Failed` moves it on, and a reply for another attempt is ignored as stale. Its table, with the spec and handlers beside it in the sample file:
+
+```ts
+import { Machine } from "@frondruntime/sorus-machine";
+
+export const definition = Machine.definition(spec, {
+  Idle: {
+    Send: Machine.handle({ to: ["Sending"], commands: ["Deliver"] }),
+    Delivered: Machine.ignore("late"),
+    Failed: Machine.ignore("late"),
+  },
+  Sending: {
+    Send: Machine.reject("busy"),
+    Delivered: Machine.handle({ to: ["Sent"], ignore: ["stale"] }),
+    Failed: Machine.handle({ to: ["Idle"], ignore: ["stale"] }),
+  },
+  Sent: {
+    Send: Machine.reject("sent"),
+    Delivered: Machine.ignore("late"),
+    Failed: Machine.ignore("late"),
+  },
+});
+```
 
 An operation sends the event outside any journal stage, since a send inside a stage recipe throws, and answers the state the send left. The table decides what a second tap does: here `Sending` refuses `Send` as `busy`, which `$last` shows, so the operation needs no flag of its own.
 
@@ -338,8 +360,13 @@ export class Invite extends Frond.Node(
         const flow = InviteFlow.make(context.realm, { _tag: "Idle" });
         const deliver = yield* DeliverInvite;
         yield* Machine.attachScoped(flow, {
+          // A delivery that stalls fails after 30 seconds, so a wait always ends.
           run: (command) =>
             deliver(context.key.roomId).pipe(
+              Effect.timeoutOrElse({
+                duration: "30 seconds",
+                orElse: () => Effect.fail(new Error("timed out")),
+              }),
               Effect.matchEffect({
                 onSuccess: (code) =>
                   Effect.sync(() =>
@@ -351,7 +378,7 @@ export class Invite extends Frond.Node(
                   ),
               })
             ),
-          // A delivery that dies sends Failed, so the machine never waits for a reply forever.
+          // A delivery that dies sends Failed too.
           onCrash: (command) => ({ _tag: "Failed", attempt: command.attempt, error: "crashed" }),
         });
         return flow;

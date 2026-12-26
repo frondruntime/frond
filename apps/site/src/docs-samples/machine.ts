@@ -19,6 +19,7 @@ const spec = Machine.spec({
   ignore: ["late", "stale"],
 });
 
+// #region table
 export const definition = Machine.definition(spec, {
   Idle: {
     Send: Machine.handle({ to: ["Sending"], commands: ["Deliver"] }),
@@ -36,6 +37,7 @@ export const definition = Machine.definition(spec, {
     Failed: Machine.ignore("late"),
   },
 });
+// #endregion
 
 export class InviteFlow extends Machine(definition, {
   Idle: {
@@ -78,8 +80,13 @@ export class Invite extends Frond.Node(
         const flow = InviteFlow.make(context.realm, { _tag: "Idle" });
         const deliver = yield* DeliverInvite;
         yield* Machine.attachScoped(flow, {
+          // A delivery that stalls fails after 30 seconds, so a wait always ends.
           run: (command) =>
             deliver(context.key.roomId).pipe(
+              Effect.timeoutOrElse({
+                duration: "30 seconds",
+                orElse: () => Effect.fail(new Error("timed out")),
+              }),
               Effect.matchEffect({
                 onSuccess: (code) =>
                   Effect.sync(() =>
@@ -91,7 +98,7 @@ export class Invite extends Frond.Node(
                   ),
               })
             ),
-          // A delivery that dies sends Failed, so the machine never waits for a reply forever.
+          // A delivery that dies sends Failed too.
           onCrash: (command) => ({ _tag: "Failed", attempt: command.attempt, error: "crashed" }),
         });
         return flow;

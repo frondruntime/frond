@@ -1,10 +1,11 @@
-// Backs the `machine` region of machine.ts, printed by docs/public/work/machines.md.
+// Backs the `machine` region of machine.ts, printed by docs/public/work/recipes.md.
 import { expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
 import { Realm } from "@frondruntime/sorus";
 import { Machine } from "@frondruntime/sorus-machine";
 import { Deferred, Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { DeliverInvite, definition, Invite } from "./machine";
 
 // #region check
@@ -38,17 +39,21 @@ test("a send moves the node's machine, the runner replies, and a second send is 
 
 test("evicting the node detaches the runner and interrupts the delivery in flight", async () => {
   let interrupted = false;
+  const started = Effect.runSync(Deferred.make<void>());
   await using runtime = await Effect.runPromise(
     Testing.start().pipe(
       Effect.provideService(DeliverInvite, () =>
-        Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))))
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Effect.sync(() => (interrupted = true)))
+        )
       )
     )
   );
   const invite = runtime.handle(Invite, { roomId: "general" });
   const { result: flow } = await Effect.runPromise(invite.read);
   await Effect.runPromise(invite.operations.send());
-  await Effect.runPromise(Testing.settle(runtime));
+  await Effect.runPromise(Deferred.await(started));
   expect(Machine.attached(flow)).toBe(true);
 
   await Frond.runEffect(invite.evict);
@@ -56,3 +61,22 @@ test("evicting the node detaches the runner and interrupts the delivery in fligh
   expect(Machine.attached(flow)).toBe(false);
   expect(flow.peek()._tag).toBe("Sending");
 });
+
+test("a delivery that stalls fails after its deadline, and the next send tries again", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const runtime = yield* Testing.start();
+      const invite = runtime.handle(Invite, { roomId: "general" });
+      const { result: flow } = yield* invite.read;
+      expect(yield* invite.operations.send()).toBe("Sending");
+
+      yield* TestClock.adjust("30 seconds");
+      yield* Testing.settle(runtime);
+      expect(flow.peek()).toEqual({ _tag: "Idle", error: "timed out" });
+      expect(yield* invite.operations.send()).toBe("Sending");
+      yield* runtime.stop;
+    }).pipe(
+      Effect.provideService(DeliverInvite, () => Effect.never),
+      Effect.provide(TestClock.layer())
+    )
+  ));
