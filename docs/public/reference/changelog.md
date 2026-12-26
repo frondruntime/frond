@@ -8,6 +8,9 @@ pages it links show the current API, with no migration guide.
 
 ## 1.0.0-beta.2
 
+- Sorus moves to `1.0.0-beta.2`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are
+  peers at exactly `1.0.0-beta.2`, installed with `@next`. The state machine recipe uses
+  `@frondruntime/sorus-machine` at the same version. [Recipes](../work/recipes.md)
 - An operation body writes its node's result through `Frond.Journal`:
   `Frond.Journal.stage((stage) => section, { optimistic })` opens a Sorus stage around a section,
   and `Frond.Journal.update(stage, (read, write) => …)` writes into it. A stage lands, with the
@@ -49,7 +52,8 @@ pages it links show the current API, with no migration guide.
 - `Frond.Acquire`, `Frond.Refresh`, and `Frond.Live`'s new second argument, `LiveOptions`, take
   `defects: "opaque"`: a defect that ends the body reaches reports, spans, logs, devtools, and the
   caller as one error naming the node and the body, such as `Vault.acquire crashed`, with no text
-  from the original. [Observability](../tools/observability.md)
+  from the original. A defect the body forwards from a call it made keeps the called node's own
+  report and text. [Observability](../tools/observability.md)
 - `failureOf(error)` in `@frondruntime/react` answers the `Failure`, `Defect`, or `Interrupted`
   outcome a hook threw, for an error boundary's fallback. [React](../react/react.md)
 - A runtime from `Frond.Runtime.start` is `AsyncDisposable`: `await using` runs `stop`.
