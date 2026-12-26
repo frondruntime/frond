@@ -161,6 +161,38 @@ const ledgerOf = (
           },
           { timeout, admission }
         ),
+        // The withdrawal shape: "sending", then the outcome on the way out, then a later stage
+        // that reads what the earlier ones landed and records it.
+        withdraw: Frond.Operation(
+          function* (ctx, plan: Plan) {
+            const { $status, $log } = ctx.result;
+            yield* Frond.Journal.stage(set(ctx.result, "sending"));
+            yield* Frond.Journal.stage(
+              Frond.Journal.write((read, write) => {
+                write($log, [...read($log), `main read ${read($status)}`]);
+              })
+            );
+            return yield* Effect.gen(function* () {
+              if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
+              if (plan.fail === true) return yield* Effect.fail("unreachable" as const);
+            }).pipe(
+              Effect.onExit((exit) =>
+                exit._tag === "Success"
+                  ? Frond.Journal.stage(set(ctx.result, "sent"))
+                  : Frond.Journal.stage(set(ctx.result, "unknown"))
+              ),
+              Effect.onError(() =>
+                Frond.Journal.stage(
+                  Frond.Journal.write((read, write) => {
+                    write($log, [...read($log), `exit read ${read($status)}`]);
+                    if (read($status) === "sending") write($status, "editing");
+                  })
+                )
+              )
+            );
+          },
+          { timeout, admission }
+        ),
       },
     }
   ) {};
@@ -323,4 +355,47 @@ describe("a stage opened on the way out", () => {
       expect(failures).toEqual([]);
     });
   }
+});
+
+describe("a later stage", () => {
+  test("reads what an earlier stage of the same call landed", async () => {
+    const { realm, runtime, failures } = host();
+    const ledger = runtime.handle(ledgerOf(realm));
+    const { $status, $log } = (await run(ledger.read)).result;
+    await run(Effect.flip(ledger.operations.withdraw({ fail: true })));
+    expect(peek(realm, $log)).toEqual(["main read sending", "exit read unknown"]);
+    expect(peek(realm, $status)).toBe("unknown");
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("reads it on the way out after a timeout", async () => {
+    const { realm, runtime, failures } = host();
+    const gate = open();
+    const ledger = runtime.handle(ledgerOf(realm, "queue", "50 millis"));
+    const { $status, $log } = (await run(ledger.read)).result;
+    const call = Effect.runFork(Effect.exit(ledger.operations.withdraw({ gate })));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await run(Fiber.join(call));
+    await run(turns);
+    expect(peek(realm, $log)).toEqual(["main read sending", "exit read unknown"]);
+    expect(peek(realm, $status)).toBe("unknown");
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("reads it on the way out after the caller left", async () => {
+    const { realm, runtime, failures } = host();
+    const gate = open();
+    const ledger = runtime.handle(ledgerOf(realm));
+    const { $status, $log } = (await run(ledger.read)).result;
+    const call = Effect.runFork(Effect.exit(ledger.operations.withdraw({ gate })));
+    await run(turns);
+    await run(Fiber.interrupt(call));
+    await run(turns);
+    expect(peek(realm, $log)).toEqual(["main read sending", "exit read unknown"]);
+    expect(peek(realm, $status)).toBe("unknown");
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
 });
