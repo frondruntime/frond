@@ -12,9 +12,8 @@ import type { InstanceState } from "../../src/runtime/instanceState";
  * is what the instance was made from, its views, its validity, its params, the resume tables of
  * its waiters and callers, `calls`, the one record of each running call, and `unheard`, the answer
  * an acquire's defect was given by, which owes a log until a reader or caller hears it, since no
- * other record outlives the separate jobs those answers are delivered in. Two fields track jobs
- * the cell has yet to see. `pendingAborts` counts departures so a settle need only look for
- * missing callers while one is pending. `postedRefresh` lets readers of one incarnation share
+ * other record outlives the separate jobs those answers are delivered in. One field tracks a job
+ * the cell has yet to see: `postedRefresh` lets readers of one incarnation share
  * an automatic refresh until its job places it in the lane. Left out on purpose:
  * `held`, `evicted`, `gone` and `closes`, which an instance that is the one record of its key has
  * no use for; and `staleAt`, `heldAt` and `currentFrom`, which are one validity value,
@@ -51,7 +50,6 @@ type InstanceField =
   | "lastRefresh"
   | "landed"
   | "nextId"
-  | "pendingAborts"
   | "unheard"
   | "waiting"
   | "calling"

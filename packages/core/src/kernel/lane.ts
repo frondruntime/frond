@@ -98,35 +98,63 @@ const joinedByLeft = (cell: Cell, call: Call): Cell => {
   return joins ? { ...cell, phase: { ...phase, call: admitted.running } } : cell;
 };
 
-/** `call` without its caller `id`. */
-const without = (call: Call, id: number): Call => ({
-  ...call,
-  callers: withoutWaiter(call.callers, id),
-});
+/** `call` without the callers `ids`, or `call` itself when none of them is on it. */
+const without = (call: Call, ids: ReadonlyArray<number>): Call =>
+  ids.some((id) => hasWaiter(call.callers, id))
+    ? { ...call, callers: ids.reduce(withoutWaiter, call.callers) }
+    : call;
 
 /**
- * A caller leaves its call, placer or joiner, running or queued. The call ends only when its last
- * owner has left, so one caller's abort never cancels work another still waits on.
+ * `phase` once the callers `ids` have left every call it holds: the running call, the queued ones,
+ * of which one no caller waits on goes, and a releasing call. A call ends only when its last owner
+ * has left, so one caller's leave never cancels work another still waits on.
+ */
+const hear = (phase: Phase, ids: ReadonlyArray<number>): Phase => {
+  const releasing =
+    "releasing" in phase && phase.releasing !== undefined
+      ? { ...phase.releasing, callers: ids.reduce(withoutWaiter, phase.releasing.callers) }
+      : undefined;
+  const queued = (inbox: ReadonlyArray<Call>): ReadonlyArray<Call> =>
+    inbox.flatMap((call) => {
+      const kept = without(call, ids);
+      return kept !== call && deserted(kept) ? [] : [kept];
+    });
+  switch (phase._tag) {
+    case "Running":
+      return { ...phase, call: without(phase.call, ids), inbox: queued(phase.inbox) };
+    case "Acquiring":
+      return { ...phase, inbox: queued(phase.inbox) };
+    case "Closing":
+      return releasing === undefined
+        ? { ...phase, inbox: queued(phase.inbox) }
+        : { ...phase, inbox: queued(phase.inbox), releasing };
+    case "Disposed":
+      return releasing === undefined ? phase : { ...phase, releasing };
+    default:
+      return phase;
+  }
+};
+
+/**
+ * A caller leaves its call, placer or joiner, running, queued or releasing. R46 Running + its last
+ * caller aborts → its job is interrupted, and R36 settles it; R48 a caller leaves a queued call
+ * another still waits on: the call stays; R49 the last one leaves: it goes, and an acquire under
+ * way goes on; R47 a caller on none: nothing. A releasing call's caller only leaves it: its body
+ * is already being interrupted, and its settle answers the callers still on it (R53).
  */
 export const onAbort: Handler<"Abort"> = (cell, { caller: id }, orders) => {
   const { phase } = cell;
-  if (phase._tag === "Running" && hasWaiter(phase.call.callers, id)) {
-    const call = without(phase.call, id);
-    if (deserted(call) && !call.superseded) {
-      // R46 Running + its last caller aborts → its job is interrupted; R36 settles it
-      orders.push({ _tag: "Interrupt", job: phase.job });
-    }
-    return { ...cell, phase: { ...phase, call } };
+  const next = hear(phase, [id]);
+  if (
+    phase._tag === "Running" &&
+    next._tag === "Running" &&
+    next.call !== phase.call &&
+    deserted(next.call) &&
+    !next.call.superseded
+  ) {
+    orders.push({ _tag: "Interrupt", job: phase.job });
   }
-  if (!("inbox" in phase)) {
-    return cell; // R47 a phase with no queued call
-  }
-  // R48 a caller leaves a queued call another still waits on: the call stays; R49 the last one
-  // leaves: it goes, and an acquire under way goes on; R47 a caller on none: nothing
-  const inbox = phase.inbox
-    .map((call) => (hasWaiter(call.callers, id) ? without(call, id) : call))
-    .filter((call) => !deserted(call));
-  return { ...cell, phase: { ...phase, inbox } };
+  return { ...cell, phase: next };
 };
 
 /** The lane released with the value the call found; P1 takes the next queued call. */
@@ -178,7 +206,23 @@ const acquired = (
   }
 };
 
-export const onSettled: Handler<"Settled"> = (cell, { job, exit }, orders, mint) => {
+/**
+ * The settle of `job` hears its callers `left` leave first, when it is the settle of the phase's
+ * own job: their `Abort`, still behind it, could not reach it in time, and whether the call lands
+ * turns on who is still on it. Any other settle is stale or releases a call that lands nothing, so
+ * it hears nothing; the caller's own `Abort` prunes it later, and an answer to a caller already gone
+ * goes nowhere.
+ */
+const heardBefore = (cell: Cell, job: number, left: ReadonlyArray<number> | undefined): Cell => {
+  const { phase } = cell;
+  const own = (phase._tag === "Running" || phase._tag === "Acquiring") && phase.job === job;
+  return left === undefined || left.length === 0 || !own
+    ? cell
+    : { ...cell, phase: hear(phase, left) };
+};
+
+export const onSettled: Handler<"Settled"> = (start, { job, exit, left }, orders, mint) => {
+  const cell = heardBefore(start, job, left);
   const { phase } = cell;
   switch (phase._tag) {
     case "Acquiring": {
@@ -210,8 +254,12 @@ export const onSettled: Handler<"Settled"> = (cell, { job, exit }, orders, mint)
 
 /**
  * Whether the settle of `job` lands what its body did, its staged writes and, for a refresh, its
- * params: the call is still the lane's running one, `latest` did not supersede it, and its owners
- * have not left it. Any other settle drops what its body did, a releasing call's included.
+ * params: the call is still the lane's running one, `latest` did not supersede it, and its owners,
+ * `left` among them, have not all left it. Any other settle drops what its body did, a releasing call's included.
  */
-export const lands = ({ phase }: Cell, job: number): boolean =>
-  phase._tag === "Running" && phase.job === job && !phase.call.superseded && !deserted(phase.call);
+export const lands = (cell: Cell, job: number, left?: ReadonlyArray<number>): boolean => {
+  const { phase } = heardBefore(cell, job, left);
+  return (
+    phase._tag === "Running" && phase.job === job && !phase.call.superseded && !deserted(phase.call)
+  );
+};

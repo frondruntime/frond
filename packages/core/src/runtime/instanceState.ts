@@ -164,8 +164,6 @@ export interface InstanceState<A> {
   landed: number | undefined;
   /** The last id a waiter or caller took: one counter, so no two of either share an id. */
   nextId: number;
-  /** Callers that left the bridge whose Abort jobs have yet to finish. */
-  pendingAborts: number;
   /**
    * The answer by failure an acquire's settle gave its readers and queued callers with the defect
    * it died of, until one of them hears it, or the job posted behind those answers logs it.
@@ -409,7 +407,6 @@ export const makeInstanceState = <A, E>(
     lastRefresh: settled,
     landed: undefined,
     nextId: 0,
-    pendingAborts: 0,
     unheard: undefined,
     waiting: undefined,
     calling: undefined,
@@ -491,10 +488,7 @@ export const leaveCall = <A>(
   caller: number
 ): void => {
   shared.calling?.delete(caller);
-  shared.pendingAborts++;
-  jobs.post({ _tag: "Abort", caller }, () => {
-    shared.pendingAborts--;
-  });
+  jobs.post({ _tag: "Abort", caller });
 };
 
 // The step that takes a fork off the job's stack: a microtask, so starting work waits for no turn of

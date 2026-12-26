@@ -112,14 +112,14 @@ export class InstanceJobs<A> implements Jobs {
   // body's defect it reaches none of, and an acquire's defect, answered to each reader and queued
   // caller in a job of its own, is logged by a job posted behind those answers when none heard it.
   // A caller that left before the settle has left its call, though its own `Abort` is queued behind
-  // it: the step hears every such leave first, so the settle neither answers a running call for
+  // it: the settle carries every such leave, so it neither answers nor lands a running call for
   // nobody nor starts a queued call none of whose callers still waits.
   settle(job: number, exit: JobExit, incarnation: number, commits: Commits): void {
     const shared = this.#shared;
-    for (const caller of leftCallers(shared, job)) {
-      this.#step({ _tag: "Abort", caller }, commits);
-    }
-    const [landed, orders] = this.#step({ _tag: "Settled", job, exit }, commits);
+    const left = leftCallers(shared, job);
+    const settled: Intent =
+      left.length === 0 ? { _tag: "Settled", job, exit } : { _tag: "Settled", job, exit, left };
+    const [landed, orders] = this.#step(settled, commits);
     if (landed._tag !== "Settled") {
       return;
     }
@@ -290,11 +290,6 @@ export class InstanceJobs<A> implements Jobs {
 const leftCallers = <A>(shared: InstanceState<A>, job: number): ReadonlyArray<number> => {
   const { phase } = shared.cell;
   if ((phase._tag !== "Running" && phase._tag !== "Acquiring") || phase.job !== job) {
-    return [];
-  }
-  // Only leaveCall removes a live caller before the cell hears about it. Once every
-  // posted Abort has run, settling needs no walk of the inbox.
-  if (shared.pendingAborts === 0) {
     return [];
   }
   const calls = phase._tag === "Running" ? [phase.call, ...phase.inbox] : phase.inbox;

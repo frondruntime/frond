@@ -269,13 +269,13 @@ const rows: ReadonlyArray<Row> = [
     [{ _tag: "Released", job: 2 }, callInterrupted(7, "Stopped")],
   ],
   [
-    "R47 a releasing call's caller leaves → nothing: its body is already being interrupted",
+    "R47 a releasing call's caller leaves → it leaves the call, nothing ordered: its body is already being interrupted",
     at({
       ...releasingClosing,
       phase: { ...releasingClosing.phase, releasing: releasingAt(2, [7, 8], "Evicted", 2) },
     }),
     { _tag: "Abort", caller: 7 },
-    { phase: { ...releasingClosing.phase, releasing: releasingAt(2, [7, 8], "Evicted", 2) } },
+    { phase: { ...releasingClosing.phase, releasing: releasingAt(2, [8], "Evicted", 2) } },
     [],
   ],
   [

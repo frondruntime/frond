@@ -140,7 +140,17 @@ export type Intent =
       readonly waiter: number;
     }
   | { readonly _tag: "Dispose" }
-  | { readonly _tag: "Settled"; readonly job: number; readonly exit: Exit }
+  | {
+      readonly _tag: "Settled";
+      readonly job: number;
+      readonly exit: Exit;
+      /**
+       * Callers of the settling call, or of a queued call it may start, that left before it, whose
+       * own `Abort` is still behind it. The settle hears them leave first, so it neither answers
+       * nor lands for them, and their `Abort` then finds no call (R47).
+       */
+      readonly left?: ReadonlyArray<number>;
+    }
   | { readonly _tag: "Closed"; readonly job: number };
 
 export type Order =

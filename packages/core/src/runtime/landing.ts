@@ -77,7 +77,7 @@ export const land = <A>(shared: InstanceState<A>, intent: Intent): Intent => {
 
 const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRecord): Settled => {
   const { phase } = shared.cell;
-  const current = lands(shared.cell, intent.job) && phase._tag === "Running";
+  const current = lands(shared.cell, intent.job, intent.left) && phase._tag === "Running";
   const refreshes = current && phase.call.kind === "refresh";
   if (!current || intent.exit._tag !== "Success") {
     if (record.stage !== undefined) {
