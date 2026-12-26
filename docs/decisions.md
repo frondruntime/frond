@@ -308,12 +308,13 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - A method on the result stays a plain `Realm.update` and is not staged, since staging it would
   need an ambient stage in Sorus.
 - When a recipe throws as the realm changes under a visible stage, or as any stage lands, the call
-  answers with that defect and its one matching report, even if the body also fails, times out or
-  is interrupted before the call settles, and even from a stage a finalizer opened. One function
-  ends every root stage, landed or dropped, and keeps the throw on the call's record; the answer
-  reads it after the call's scope closes and before an opaque body's defects are replaced, so the
-  throw is sealed like any other defect. A stage forked past its call is not covered: its throw
-  reaches only the realm's `onError`.
+  answers with that defect and its one matching report, however the body ended: success, failure,
+  a timeout or an interruption, and from a stage a finalizer opened or a forked fiber holds. One
+  function ends every root stage, landed or dropped, and keeps the throw on the call's record; the
+  answer reads it, or a stopped stage still open, after the call's scope closes and before an
+  opaque body's defects are replaced, so the throw is sealed like any other defect. A replay
+  throw reaches the realm's `onError` too, since Sorus reports it; a landing throw reaches only
+  the call, since Sorus rethrows it to the code landing the stage.
 - A stage opened from a finalizer goes into the nearest stage still open around it, whose section
   has not ended, so a failing outer stage drops it; with none it is a root. A stage that cannot
   land or apply, such as one with a forked inner stage still open, is dropped and its section ends

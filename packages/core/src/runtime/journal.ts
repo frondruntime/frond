@@ -44,20 +44,25 @@ export const replayDefect = <A, E>(defect: unknown, cause: Cause.Cause<E>): Exit
   );
 
 /**
- * `effect`, a call's body with its scope, answered with the throw of a stage's recipe the record
- * kept when the body failed, beside the body's other defects: the throw owns the answer even when
- * a timeout or an interruption ended the body.
+ * `effect`, a call's body with its scope, answered with the throw of a stage's recipe: the one the
+ * record kept, or else one a stage still open stopped on, such as a stage a fiber the body forked
+ * holds until the call's fiber ends. The throw owns the answer beside the body's other defects,
+ * however the body ended, a timeout or an interruption included.
  */
 export const stageAnswer = <A, E>(
   record: CallRecord,
   effect: Effect.Effect<A, E>
 ): Effect.Effect<A, E> =>
   Effect.uninterruptibleMask((restore) =>
-    Effect.flatMap(Effect.exit(restore(effect)), (ended) =>
-      record.replayed !== undefined && Exit.isFailure(ended)
-        ? replayDefect<A, E>(record.replayed.failure, ended.cause)
-        : ended
-    )
+    Effect.flatMap(Effect.exit(restore(effect)), (ended) => {
+      let thrown = record.replayed;
+      for (const stage of record.blocks) {
+        thrown ??= stoppedStage(stage);
+      }
+      return thrown === undefined
+        ? ended
+        : replayDefect<A, E>(thrown.failure, Exit.isFailure(ended) ? ended.cause : Cause.empty);
+    })
   );
 
 /** The journal of the call `record` holds, running as `job` on `shared`. */
@@ -72,13 +77,13 @@ export const callJournal = <A>(
   // the instance keeps for it, which a close that gave up on it has removed.
   const running = () => live(shared.cell, job) && shared.calls?.get(job) === record;
 
-  // The one way a root stage ends: it lands when `land` says so and the call still runs, and is
-  // dropped otherwise, or when its landing throws. Either way it leaves the record's blocks only
+  // The one way a root stage ends: it lands when `land` says so, the call still runs and no
+  // replay stopped it, and is dropped otherwise, or when its landing throws. Either way it leaves the record's blocks only
   // then, so the close that gives up on the call drops whatever is still open. A recipe's throw,
   // as the stage lands or as it replayed while shown, is kept on the record, where it owns the
   // call's answer however the body ended, and is handed back.
   const endRoot = (held: Held, land: boolean): { readonly failure: unknown } | undefined => {
-    let thrown = land ? undefined : stoppedStage(held.stage);
+    let thrown = stoppedStage(held.stage);
     if (land && thrown === undefined) {
       try {
         landStage(held.stage);
@@ -160,7 +165,8 @@ export const callJournal = <A>(
         return ended;
       } catch (failure) {
         dropStage(held.stage);
-        return answer({ failure });
+        record.replayed = { failure };
+        return answer(record.replayed);
       }
     }
     dropStage(held.stage);

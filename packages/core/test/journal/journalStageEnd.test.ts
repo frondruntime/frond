@@ -330,7 +330,7 @@ describe("a recipe's throw as shown writes replay", () => {
   // A stage forked into the acquire's scope outlives its call, past the golden path: the call
   // ends before the stage is asked how it ended, so its answer is the body's own, and the throw
   // reaches only the realm's `onError`.
-  test("of a stage forked past its call reaches only onError", async () => {
+  test("of a stage forked past its call owns the answer when it stops before it", async () => {
     const errors: unknown[] = [];
     const full = new Error("full");
     const ready = Deferred.makeUnsafe<void>();
@@ -383,6 +383,227 @@ describe("a recipe's throw as shown writes replay", () => {
     const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
     await Effect.runPromiseExit(runtime.stop);
     expect(errors).toEqual([full]);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
+  });
+
+  test("of a stage forked past its call cannot come after the answer: the call dropped it", async () => {
+    const errors: unknown[] = [];
+    const full = new Error("full");
+    const ready = Deferred.makeUnsafe<void>();
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    class Desk extends Frond.Node(
+      {
+        name: "Desk",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<{ box: Box<number>; scope: Scope.Scope }>(),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return { box: Box.make(ctx.realm, 0), scope: yield* Effect.scope };
+          },
+          { timeout: "unbounded" }
+        ),
+        operations: {
+          save: Frond.Operation(
+            function* (ctx) {
+              yield* Effect.forkIn(
+                Frond.Journal.stage(
+                  (stage) =>
+                    Effect.gen(function* () {
+                      yield* Frond.Journal.update(stage, (read, write) => {
+                        if (read(ctx.result.box) > 0) throw full;
+                        write(ctx.result.box, 1);
+                      });
+                      yield* Deferred.succeed(ready, undefined);
+                      return yield* Effect.never;
+                    }),
+                  { optimistic: true }
+                ),
+                ctx.result.scope
+              );
+              yield* Deferred.await(ready);
+              return yield* Effect.fail("offline");
+            },
+            { admission: "queue", timeout: "unbounded" }
+          ),
+        },
+      }
+    ) {}
+    const desk = runtime.handle(Desk);
+    const answer = await Frond.runEffect(desk.operations.save());
+    const { box } = (await run(desk.read)).result;
+    Realm.update(realm, (_, write) => write(box, 2));
+    await Effect.runPromiseExit(runtime.stop);
+    expect(errors).toEqual([]);
     expect(answer).toEqual({ _tag: "Failure", error: "offline" });
+    expect(Source.peek(box)).toBe(2);
+  });
+});
+
+describe("a recipe's throw, in the shapes a third review found", () => {
+  test("of a stage a scoped fiber holds owns the answer though the body succeeded", async () => {
+    const errors: Array<unknown> = [];
+    const full = new Error("full");
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    const Desk = deskOf(function* (ctx) {
+      const ready = Deferred.makeUnsafe<void>();
+      yield* Effect.forkScoped(
+        Frond.Journal.stage(
+          (stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (read, write) => {
+                if (read(ctx.result) > 0) throw full;
+                write(ctx.result, 1);
+              });
+              yield* Deferred.succeed(ready, undefined);
+              return yield* Effect.never;
+            }),
+          { optimistic: true }
+        )
+      );
+      yield* Deferred.await(ready);
+      Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(errors).toEqual([full]);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
+  });
+
+  test("of a hidden stage as it lands reaches the caller, not onError", async () => {
+    const errors: Array<unknown> = [];
+    const full = new Error("full");
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    const Desk = deskOf(function* (ctx) {
+      yield* Frond.Journal.stage((stage) =>
+        Effect.gen(function* () {
+          yield* Frond.Journal.update(stage, (read, write) => {
+            if (read(ctx.result) > 0) throw full;
+            write(ctx.result, 1);
+          });
+          Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+        })
+      );
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
+    expect(errors).toEqual([]);
+  });
+
+  test("of a nested stage a finalizer lands owns the answer", async () => {
+    const errors: Array<unknown> = [];
+    const full = new Error("full");
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    const Desk = deskOf(function* (ctx) {
+      yield* Effect.addFinalizer(() =>
+        Frond.Journal.stage(() =>
+          Frond.Journal.stage((stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (read, write) => {
+                if (read(ctx.result) > 0) throw full;
+                write(ctx.result, 1);
+              });
+              Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+            })
+          )
+        )
+      );
+      return yield* Effect.fail("offline");
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
+  });
+
+  test("of a stage a child fiber holds owns the answer as the body fails", async () => {
+    const errors: Array<unknown> = [];
+    const full = new Error("full");
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    const Desk = deskOf(function* (ctx) {
+      const ready = Deferred.makeUnsafe<void>();
+      yield* Effect.forkChild(
+        Frond.Journal.stage(
+          (stage) =>
+            Effect.gen(function* () {
+              yield* Frond.Journal.update(stage, (read, write) => {
+                if (read(ctx.result) > 0) throw full;
+                write(ctx.result, 1);
+              });
+              yield* Deferred.succeed(ready, undefined);
+              return yield* Effect.never;
+            }),
+          { optimistic: true }
+        )
+      );
+      yield* Deferred.await(ready);
+      Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+      return yield* Effect.fail("offline");
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(errors).toEqual([full]);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
+  });
+
+  test("owns the answer before a refused landing over a forked stage", async () => {
+    const errors: Array<unknown> = [];
+    const full = new Error("full");
+    const realm = Realm.make({
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    const runtime = await run(Frond.Runtime.start({ realm, closeTimeout: "unbounded" }));
+    const Desk = deskOf(function* (ctx) {
+      const ready = Deferred.makeUnsafe<void>();
+      yield* Frond.Journal.stage(
+        (stage) =>
+          Effect.gen(function* () {
+            yield* Frond.Journal.update(stage, (read, write) => {
+              if (read(ctx.result) > 0) throw full;
+              write(ctx.result, 1);
+            });
+            yield* Effect.forkScoped(
+              Frond.Journal.stage(() =>
+                Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)
+              )
+            );
+            yield* Deferred.await(ready);
+            Realm.update(ctx.realm, (_, write) => write(ctx.result, 2));
+          }),
+        { optimistic: true }
+      );
+    });
+    const answer = await Frond.runEffect(runtime.handle(Desk).operations.save());
+    await Effect.runPromiseExit(runtime.stop);
+    expect(errors).toEqual([full]);
+    expect(answer).toEqual({ _tag: "Defect", defect: full });
   });
 });

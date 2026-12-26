@@ -108,11 +108,13 @@ Each node has its own lane. When two nodes run optimistic operations in the same
 later stage can read writes that the earlier stage still shows. A guard in the later recipe can
 throw on a dependency's pending value even if the dependency later rolls back. Hidden stages
 and commit replays read confirmed values. In every case the recipe also sees its own stage's
-earlier writes. If a recipe throws as the realm changes under shown writes, or as its stage
-lands, the stage stops showing them at once, the error reaches the realm's `onError`, and the call
-ends in that defect, even when a timeout or an interruption ended the body; a body declared with
-`defects: "opaque"` answers its sealed defect instead. A stage forked to outlive its call, such as
-into the acquire's scope, ends after the call answered, so its throw reaches only `onError`.
+earlier writes. If a recipe throws as the realm changes under shown writes, the stage stops
+showing them at once and the error reaches the realm's `onError`. A recipe that throws as its
+stage lands drops the stage and reaches the call, not `onError`. Either way the call ends in that
+defect, however the body ended, success, a timeout and an interruption included, and from a stage
+a forked fiber holds as well; a body declared with `defects: "opaque"` answers its sealed defect
+instead. A stage forked to outlive its call is dropped as the call ends, so it throws nothing
+after the answer.
 
 ## A handle shows work in flight and when its value landed
 
