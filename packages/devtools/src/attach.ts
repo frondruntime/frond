@@ -32,9 +32,10 @@ import { Duration, Effect, Fiber, Option, Queue, type Scope, Stream } from "effe
 import { Socket } from "effect/socket";
 import { type AnyNodeClass, makeActions } from "./actions";
 import { defaultDepthLimit, type Encoded, type EncodeOptions, encode } from "./encoder";
-import { encodeAt, resolvePolicy } from "./policy";
+import { encodeAt, encodeSourcesAt, resolvePolicy } from "./policy";
 import * as Protocol from "./protocol";
 import { connect, markSentThrough, sentThrough, type Tap, type Tapped } from "./tap";
+import { makeWriteLog, observeWrites } from "./writes";
 
 /** What an attachment is made with. */
 export interface AttachOptions {
@@ -64,12 +65,21 @@ export interface AttachOptions {
   readonly values?: Protocol.ValuePolicy;
   /** How deep a snapshot's values are walked: a whole number, at least 0. The default is 32. */
   readonly depthLimit?: number;
-  /**
-   * The app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and
-   * `Model.Schema` instances in plain objects and arrays. It is read untracked in `realm`, so it
-   * needs `realm` too; without either, a hub's read answers that the app declared none.
-   */
-  readonly sorus?: { readonly shape: object };
+  /** What a hub sees of the app's Sorus state beyond the nodes' values. It needs `realm` too. */
+  readonly sorus?: {
+    /**
+     * The app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections
+     * and `Model.Schema` instances in plain objects and arrays, read untracked in `realm`. Without
+     * it, or without `realm`, a hub's read answers that the app declared none.
+     */
+    readonly shape?: object;
+    /**
+     * Whether each landed Sorus update of `realm` is sent to the hub's log, with what it changed,
+     * before and after. Off by default: it looks through the nodes' values after every update,
+     * and its records take room in the same backlog and hub log as events.
+     */
+    readonly writes?: boolean;
+  };
   /**
    * The node classes a hub may act on: evict, retry, mark stale, refresh, and call operations with
    * input it chooses. Without it, or with no classes, every action is refused.
@@ -102,10 +112,14 @@ interface Settings {
   readonly nodes: ReadonlyArray<AnyNodeClass>;
   readonly realm: Realm | undefined;
   readonly shape: object | undefined;
+  readonly writes: boolean;
 }
 
-/** What waits in the backlog: an event, or a report or log line of the tap. */
-type Outgoing = { readonly _tag: "Event"; readonly event: Frond.RuntimeEvent } | Tapped;
+/** What waits in the backlog: an event, a report or log line of the tap, or a Sorus update. */
+type Outgoing =
+  | { readonly _tag: "Event"; readonly event: Frond.RuntimeEvent }
+  | { readonly _tag: "Written"; readonly write: Protocol.WriteLine; readonly number: number }
+  | Tapped;
 
 const defaultBacklogCapacity = 1024;
 const defaultReconnectDelay: Duration.Input = "2 seconds";
@@ -136,8 +150,12 @@ const settingsOf = (options: AttachOptions): Settings => {
     nodes: options.actions?.nodes ?? [],
     realm,
     shape: options.sorus?.shape,
+    writes: realm !== undefined && options.sorus?.writes === true,
   };
 };
+
+const isObject = (encoded: Encoded): encoded is { readonly [key: string]: Encoded } =>
+  typeof encoded === "object" && encoded !== null && !Array.isArray(encoded);
 
 // Whether the app declared Sorus state, and that state now, encoded, as `SorusAnswer` carries
 // them; a read that throws, as for a shape Sorus cannot read, crosses as what it threw.
@@ -163,11 +181,33 @@ const attachedWith = (
     const backlog = yield* Queue.sliding<Outgoing>(settings.capacity);
     // The `seq` of the event sent last; before the first is sent, the one before the first read.
     let sent: number | undefined;
+    const { realm, shape, values, encoding } = settings;
+    const writeLog =
+      realm !== undefined && settings.writes
+        ? { realm, log: makeWriteLog({ runtime, realm, shape, values, encoding }) }
+        : undefined;
+    // How many updates were taken, and the number of the one sent last.
+    let written = 0;
+    let writtenSent = 0;
+    if (writeLog !== undefined) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          observeWrites(writeLog.log, writeLog.realm, (write) => {
+            written += 1;
+            Queue.offerUnsafe(backlog, { _tag: "Written", write, number: written });
+          })
+        ),
+        (stop) => Effect.sync(stop)
+      );
+    }
     // Started at once, so the events are read from the moment the attachment is made.
     yield* Effect.forkScoped(
       Stream.runForEach(runtime.events, (event) =>
         Effect.suspend(() => {
           sent ??= event.seq - 1;
+          if (event._tag === "AcquireEnded") {
+            writeLog?.log.landed(event.node, event.keyText);
+          }
           return Queue.offer(backlog, { _tag: "Event", event });
         })
       ),
@@ -186,6 +226,10 @@ const attachedWith = (
         const { event } = outgoing;
         return { _tag: "Event", event, dropped: event.seq - (sent ?? event.seq - 1) - 1 };
       }
+      if (outgoing._tag === "Written") {
+        const { write, number } = outgoing;
+        return { _tag: "Written", write, dropped: number - writtenSent - 1 };
+      }
       // The tap keeps the count across attachments, as it numbers across them.
       const dropped = tap === undefined ? 0 : outgoing.number - sentThrough(tap) - 1;
       return outgoing._tag === "Reported"
@@ -196,13 +240,27 @@ const attachedWith = (
     const markSent = (outgoing: Outgoing): void => {
       if (outgoing._tag === "Event") {
         sent = outgoing.event.seq;
+      } else if (outgoing._tag === "Written") {
+        writtenSent = outgoing.number;
       } else if (tap !== undefined) {
         markSentThrough(tap, outgoing.number);
       }
     };
-    const snapshot = (requested: Protocol.ValuePolicy | undefined): ReadonlyArray<Encoded> => {
-      const policy = resolvePolicy(requested ?? settings.values, settings.values);
-      return runtime.inspect().map((entry) => encodeAt(policy, entry, settings.encoding));
+    const snapshot = (request: Protocol.SnapshotRequest): ReadonlyArray<Encoded> => {
+      const policy = resolvePolicy(request.values ?? values, values);
+      if (request.sources !== true) {
+        return runtime.inspect().map((entry) => encodeAt(policy, entry, encoding));
+      }
+      return runtime.inspect().map((entry) => {
+        const encoded = encodeAt(policy, entry, encoding);
+        // The value is written again with its sources, whose paths start at the value itself.
+        return entry.state === "Ready" && isObject(encoded)
+          ? {
+              ...encoded,
+              value: encodeSourcesAt(policy, entry.value, encoding),
+            }
+          : encoded;
+      });
     };
     const actions = makeActions(runtime, settings.nodes, settings.values, settings.encoding);
     const attachment = yield* Effect.scope;
@@ -225,6 +283,7 @@ const attachedWith = (
           runtimeId: runtime.id,
           values: settings.values,
           actions: actions.offered,
+          writes: settings.writes,
         });
         const forward = Effect.forever(
           Effect.gen(function* () {
@@ -239,8 +298,8 @@ const attachedWith = (
               // A frame that does not decode is ignored, so a newer hub's message costs nothing.
               const request = Protocol.decodeHubFrame(frame);
               if (request?._tag === "SnapshotRequest") {
-                const { requestId, values } = request;
-                yield* send({ _tag: "SnapshotAnswer", requestId, entries: snapshot(values) });
+                const { requestId } = request;
+                yield* send({ _tag: "SnapshotAnswer", requestId, entries: snapshot(request) });
               } else if (request?._tag === "SorusRequest") {
                 const { requestId } = request;
                 yield* send({ _tag: "SorusAnswer", requestId, ...sorusOf(settings) });

@@ -47,9 +47,27 @@ describe("the protocol", () => {
         runtimeId: "runtime_1_000000",
         values: "full",
         actions: [],
+        writes: false,
       },
       { _tag: "Event", event: started, dropped: 0 },
       { _tag: "Reported", report, dropped: 1 },
+      {
+        _tag: "Written",
+        write: {
+          at: 1_700_000_000_000,
+          stages: ["book", null],
+          boxes: [
+            {
+              places: [{ node: "Desk", keyText: "", incarnation: 1, path: "$seats" }],
+              before: 4,
+              after: 5,
+            },
+          ],
+          collections: [],
+          atoms: [],
+        },
+        dropped: 2,
+      },
       { _tag: "ActionAnswer", requestId: "a1", outcome: { _tag: "Done" } },
       {
         _tag: "ActionAnswer",
@@ -76,6 +94,7 @@ describe("the protocol", () => {
     const requests: ReadonlyArray<Protocol.HubMessage> = [
       { _tag: "SnapshotRequest", requestId: "r2" },
       { _tag: "SnapshotRequest", requestId: "r3", values: "full" },
+      { _tag: "SnapshotRequest", requestId: "r4", sources: true },
       {
         _tag: "ActionRequest",
         requestId: "a1",
@@ -168,6 +187,7 @@ describe("the protocol", () => {
       runtimeId: "runtime_1_000000",
       values: "full",
       actions: [],
+      writes: false,
     });
     expect(Protocol.decodeHubFrame(hello)).toBeUndefined();
   });
@@ -178,6 +198,7 @@ describe("the protocol", () => {
       _tag: "Hello",
       values: "full",
       actions: [],
+      writes: false,
     });
   });
 });

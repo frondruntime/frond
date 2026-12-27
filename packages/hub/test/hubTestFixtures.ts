@@ -70,6 +70,7 @@ export const readsClient = (reads: HubReads): TestClient => ({
             runtime,
             node: String(input["node"]),
             keyText: String(input["keyText"]),
+            sorus: input["sorus"] === "deep" ? "deep" : "values",
           })
         );
       case "read_events":

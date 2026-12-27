@@ -49,6 +49,8 @@ export interface Hello {
    * attach; none when the app offered none, which turns every action off.
    */
   readonly actions: ReadonlyArray<string>;
+  /** Whether the app turned its write log on at attach, so each Sorus update crosses. */
+  readonly writes: boolean;
 }
 
 /**
@@ -173,6 +175,64 @@ export interface Logged {
   readonly dropped: number;
 }
 
+/**
+ * One place a Sorus source stands: its path in the value of the instance that `node`, `keyText`
+ * and `incarnation` name, or in the app's declared shape, which carries none of the three.
+ */
+export interface Place {
+  readonly node?: string;
+  readonly keyText?: string;
+  readonly incarnation?: number;
+  readonly path: string;
+}
+
+/**
+ * One Sorus source an update changed: each instance whose value holds it, and the declared shape
+ * when that does, as it stood once the update landed; and the name the app gave it in Sorus.
+ */
+export interface WrittenSource {
+  readonly places: ReadonlyArray<Place>;
+  readonly name?: string;
+}
+
+/** One box an update changed, encoded as it was and as it is. */
+export interface WrittenBox extends WrittenSource {
+  readonly before: Encoded;
+  readonly after: Encoded;
+}
+
+/**
+ * One collection an update changed: each changed row as `{ key, before, after }`, without `before`
+ * for a row it added and without `after` for one it removed; and whether the order of its keys
+ * changed.
+ */
+export interface WrittenCollection extends WrittenSource {
+  readonly rows: Encoded;
+  readonly reordered: boolean;
+}
+
+/**
+ * One landed Sorus update of the runtime's realm: when it was seen, in epoch milliseconds, the
+ * name the app gave it, if any, the stages it landed, `null` for an unnamed one, and what it
+ * changed.
+ */
+export interface WriteLine {
+  readonly at: number;
+  readonly name?: string;
+  readonly stages: ReadonlyArray<string | null>;
+  readonly boxes: ReadonlyArray<WrittenBox>;
+  readonly collections: ReadonlyArray<WrittenCollection>;
+  /** The atoms it said changed, whose state Sorus does not hold. */
+  readonly atoms: ReadonlyArray<WrittenSource>;
+}
+
+/** One landed Sorus update, and how many were lost since the one sent before it. */
+export interface Written {
+  readonly _tag: "Written";
+  readonly write: WriteLine;
+  readonly dropped: number;
+}
+
 /** The answer to a `SnapshotRequest`: the runtime's inspection, one encoded entry per instance. */
 export interface SnapshotAnswer {
   readonly _tag: "SnapshotAnswer";
@@ -182,12 +242,14 @@ export interface SnapshotAnswer {
 
 /**
  * A hub's request for the runtime's inspection, answered once with the same `requestId`, its
- * values at `values` or the app's ceiling, whichever says less; at the ceiling when left out.
+ * values at `values` or the app's ceiling, whichever says less; at the ceiling when left out. With `sources`, each Sorus source in
+ * a value is answered as an `EncodedSource`: its value and what Sorus knows of it.
  */
 export interface SnapshotRequest {
   readonly _tag: "SnapshotRequest";
   readonly requestId: string;
   readonly values?: ValuePolicy;
+  readonly sources?: boolean;
 }
 
 /** What the attachment sends the hub. */
@@ -196,6 +258,7 @@ export type AttachMessage =
   | Event
   | Reported
   | Logged
+  | Written
   | SnapshotAnswer
   | ActionAnswer
   | SorusAnswer;
@@ -242,6 +305,17 @@ const isLogLine = (value: unknown): value is LogLine =>
   typeof value["at"] === "number" &&
   isFields(value["annotations"]);
 
+const isWrittenList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((each) => isFields(each) && Array.isArray(each["places"]));
+
+const isWriteLine = (value: unknown): value is WriteLine =>
+  isFields(value) &&
+  typeof value["at"] === "number" &&
+  Array.isArray(value["stages"]) &&
+  isWrittenList(value["boxes"]) &&
+  isWrittenList(value["collections"]) &&
+  isWrittenList(value["atoms"]);
+
 /** Reads a frame the attachment sent; `undefined` when it is not such a message. */
 export const decodeAttachFrame = (frame: string): AttachMessage | undefined => {
   const fields = parse(frame);
@@ -249,17 +323,19 @@ export const decodeAttachFrame = (frame: string): AttachMessage | undefined => {
     case "Hello": {
       const sent = fields["version"];
       const { name, runtimeId } = fields;
-      // A Hello from before these fields carries neither: it sent every value in full and offered
-      // no actions.
+      // A Hello from before these fields carries none: it sent every value in full, offered no
+      // actions and logged no writes.
       const values = fields["values"] ?? "full";
       const actions = fields["actions"] ?? [];
+      const writes = fields["writes"] ?? false;
       return typeof sent === "number" &&
         typeof name === "string" &&
         typeof runtimeId === "string" &&
         isValuePolicy(values) &&
+        typeof writes === "boolean" &&
         Array.isArray(actions) &&
         actions.every((each) => typeof each === "string")
-        ? { _tag: "Hello", version: sent, name, runtimeId, values, actions }
+        ? { _tag: "Hello", version: sent, name, runtimeId, values, actions, writes }
         : undefined;
     }
     case "Event": {
@@ -275,6 +351,12 @@ export const decodeAttachFrame = (frame: string): AttachMessage | undefined => {
     case "Logged": {
       const { log, dropped } = fields;
       return isLogLine(log) && isCount(dropped) ? { _tag: "Logged", log, dropped } : undefined;
+    }
+    case "Written": {
+      const { write, dropped } = fields;
+      return isWriteLine(write) && isCount(dropped)
+        ? { _tag: "Written", write, dropped }
+        : undefined;
     }
     case "SnapshotAnswer": {
       const { requestId, entries } = fields;
@@ -374,11 +456,12 @@ export const decodeHubFrame = (frame: string): HubMessage | undefined => {
     return undefined;
   }
   const { requestId, values } = fields;
-  if (typeof requestId !== "string") {
+  if (typeof requestId !== "string" || (values !== undefined && !isValuePolicy(values))) {
     return undefined;
   }
-  if (values === undefined) {
-    return { _tag: "SnapshotRequest", requestId };
-  }
-  return isValuePolicy(values) ? { _tag: "SnapshotRequest", requestId, values } : undefined;
+  const request: SnapshotRequest =
+    values === undefined
+      ? { _tag: "SnapshotRequest", requestId }
+      : { _tag: "SnapshotRequest", requestId, values };
+  return fields["sources"] === true ? { ...request, sources: true } : request;
 };

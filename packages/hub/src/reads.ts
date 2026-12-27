@@ -33,7 +33,10 @@ export class HubAnswerUnreadable extends Schema.TaggedError<HubAnswerUnreadable>
 export const defaultEventLimit = 200;
 
 /** The kinds of record a runtime's log holds. */
-export const LogKind = Schema.Literals(["event", "report", "log"]);
+export const LogKind = Schema.Literals(["event", "report", "log", "write"]);
+
+/** How `read_node` answers the Sorus sources in a value. */
+export const SorusDetail = Schema.Literals(["values", "deep"]);
 
 /** What `list_runtimes` answers. */
 export const RuntimesAnswer = Schema.Struct({
@@ -42,11 +45,13 @@ export const RuntimesAnswer = Schema.Struct({
     Schema.Struct({
       runtime: Schema.String,
       runtimeId: Schema.String,
-      // An owner hub from before these fields sent every value in full and offered no actions.
+      // An owner hub from before these fields sent every value in full, offered no actions and
+      // logged no writes.
       values: Schema.Literals(Protocol.valuePolicies).pipe(
         Schema.withDecodingDefaultKey(Effect.succeed("full" as const))
       ),
       actions: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+      writes: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
       attached: Schema.Boolean,
       fill: Schema.Int,
       dropped: Schema.Int,
@@ -154,8 +159,8 @@ const matches = (query: EventsQuery, event: ArrivedEvent): boolean =>
 /**
  * What `search_log` takes. Each filter that is given keeps only the records that carry it, so a
  * record of a kind without that field is left out: `code` keeps reports only, and `level` log
- * lines only. `node` and `incarnation` read an event's own fields, a report's `node`, and a log
- * line's `frond.node` and `frond.incarnation` annotations. `text` keeps the records whose JSON holds
+ * lines only. `node` and `incarnation` read an event's own fields, a report's `node`, a log
+ * line's `frond.node` and `frond.incarnation` annotations, and each source a write changed. `text` keeps the records whose JSON holds
  * it, ignoring case. `afterIndex` and `limit` then apply to what the filters kept.
  */
 export interface LogQuery {
@@ -170,21 +175,35 @@ export interface LogQuery {
   readonly limit?: number;
 }
 
-// The node name and incarnation a record names, read from wherever its kind keeps them.
-const placeOf = (record: LogRecord): { readonly node: unknown; readonly incarnation: unknown } => {
+interface RecordPlace {
+  readonly node?: unknown;
+  readonly incarnation?: unknown;
+}
+
+// The node names and incarnations a record names, read from wherever its kind keeps them: one
+// for every kind but a write, which may change the sources of several instances.
+const placesOf = (record: LogRecord): ReadonlyArray<RecordPlace> => {
   switch (record.kind) {
     case "event":
-      return {
-        node: Reflect.get(record.event, "node"),
-        incarnation: Reflect.get(record.event, "incarnation"),
-      };
+      return [
+        {
+          node: Reflect.get(record.event, "node"),
+          incarnation: Reflect.get(record.event, "incarnation"),
+        },
+      ];
     case "report":
-      return { node: record.report.node?.name, incarnation: record.report.node?.incarnation };
+      return [{ node: record.report.node?.name, incarnation: record.report.node?.incarnation }];
     case "log":
-      return {
-        node: record.log.annotations["frond.node"],
-        incarnation: record.log.annotations["frond.incarnation"],
-      };
+      return [
+        {
+          node: record.log.annotations["frond.node"],
+          incarnation: record.log.annotations["frond.incarnation"],
+        },
+      ];
+    case "write":
+      return [record.write.boxes, record.write.collections, record.write.atoms].flatMap((sources) =>
+        sources.flatMap(({ places }) => places)
+      );
   }
 };
 
@@ -193,11 +212,11 @@ const logMatches = (query: LogQuery, record: LogRecord): boolean => {
   if (kind !== undefined && record.kind !== kind) {
     return false;
   }
-  const place = placeOf(record);
-  if (
-    (node !== undefined && place.node !== node) ||
-    (incarnation !== undefined && place.incarnation !== incarnation)
-  ) {
+  const isPlaced = (place: RecordPlace) =>
+    (node === undefined || place.node === node) &&
+    (incarnation === undefined || place.incarnation === incarnation);
+  const isPlaceAsked = node !== undefined || incarnation !== undefined;
+  if (isPlaceAsked && !placesOf(record).some(isPlaced)) {
     return false;
   }
   if (code !== undefined && (record.kind !== "report" || record.report.code !== code)) {
@@ -222,6 +241,7 @@ export interface HubReads {
     readonly runtime: string;
     readonly node: string;
     readonly keyText: string;
+    readonly sorus?: typeof SorusDetail.Type;
   }) => Effect.Effect<typeof NodeAnswer.Type, typeof NodeFailure.Type | FollowFailure>;
   readonly readEvents: (
     input: EventsQuery
@@ -279,8 +299,8 @@ export const localReads = (hub: Hub): HubReads => ({
     Effect.map(hub.snapshot(runtime), (entries) => ({
       instances: entries.filter(isEntry).map(withoutValues),
     })),
-  readNode: ({ runtime, node, keyText }) =>
-    Effect.flatMap(hub.snapshot(runtime), (entries) => {
+  readNode: ({ runtime, node, keyText, sorus }) =>
+    Effect.flatMap(hub.snapshot(runtime, sorus === "deep"), (entries) => {
       const found = entries
         .filter(isEntry)
         .find((entry) => entry["node"] === node && entry["keyText"] === keyText);

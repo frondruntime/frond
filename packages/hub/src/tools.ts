@@ -23,6 +23,7 @@ import {
   NodeFailure,
   RuntimesAnswer,
   SorusAnswer,
+  SorusDetail,
   SorusFailure,
   StateAnswer,
   StateFailure,
@@ -68,7 +69,7 @@ const ListRuntimes = readOnly(
       "For each: its attachment name, which every other tool takes as `runtime`; its " +
       "`runtimeId`, the id on its spans and the prefix of its failure report ids; whether it " +
       "is attached; the most of its values it answers with (`values`: full, the only policy so " +
-      "far, carries every value); " +
+      "far, carries every value); whether its Sorus writes are in its log (`writes`); " +
       "how many records of its log the hub keeps (`fill`, at most `ringSize`); and how many " +
       "were lost (`dropped`). Call read_state next to see a runtime's instances, or read_events " +
       "for what it did.",
@@ -103,8 +104,21 @@ const ReadNode = readOnly(
       "Reads one node instance of an attached runtime in full, as the app encoded it: its " +
       "state with its value, failure or defect, its params and refresh state, and everything " +
       "read_state shows. A Sorus box reads as its current value and a sensitive value as " +
-      '"<redacted>". `node` and `keyText` are as read_state lists them.',
-    parameters: Schema.Struct({ runtime: Runtime, node: NodeName, keyText: KeyText }),
+      '"<redacted>". `node` and `keyText` are as read_state lists them. With `sorus` "deep", each ' +
+      "box, computed value, atom and collection in the value reads instead as an EncodedSource: " +
+      "its `kind`, its `path` in the value, its `value`, how many `observers` read it, the names " +
+      "of the `dependencies` a computed value last read, the visible `stages` covering a box, " +
+      "and the `name` and `lastReason` of a named one.",
+    parameters: Schema.Struct({
+      runtime: Runtime,
+      node: NodeName,
+      keyText: KeyText,
+      sorus: Schema.optionalKey(
+        SorusDetail.annotate({
+          description: "How Sorus sources read: values, the default, or deep.",
+        })
+      ),
+    }),
     success: NodeAnswer,
     failure: Schema.Union([...NodeFailure.members, HubUnreachable, HubAnswerUnreadable]),
     failureMode: "return",
@@ -202,16 +216,21 @@ const SearchLog = readOnly(
   Tool.make("search_log", {
     description:
       "Searches one runtime's whole log as the hub kept it, oldest first, attached or not: its " +
-      "events, the failure reports it delivered, and the lines its context logged, such as the " +
+      "events, the failure reports it delivered, its Sorus writes, and the lines its context logged, such as the " +
       "line for a defect no call answers. Reports and log lines reach the hub only when the app " +
-      "attached with a devtools tap. Each record has the hub's `index`, which grows by one per " +
-      "record of the runtime, its `kind` (event, report or log), and the record under that " +
+      "attached with a devtools tap, and writes only when it turned them on, as `writes` in " +
+      "list_runtimes shows. Each record has the hub's `index`, which grows by one per " +
+      "record of the runtime, its `kind` (event, report, log or write), and the record under that " +
       "kind's name. A report has an `id`, a `code` (the failure's tag, frond/failure or " +
       "frond/defect), its `report` class (report, a failure the app did not expect, or " +
       "expected, one the app answers itself, such as a sign-in it asks for on screen), its " +
       "`node` with `name` and `incarnation`, its `work` with the " +
-      "`job` its events carry, and its `cause` chain. Filters: `kind`; `node` and " +
-      "`incarnation`, read from an event, a report's node, or a log line's frond.node and " +
+      "`job` its events carry, and its `cause` chain. A write is one landed Sorus update: `at`, " +
+      "the `stages` it landed, an operation's being named after the operation, and the `boxes`, " +
+      "`collections` and `atoms` it changed, with values before and after, each with its `places`: " +
+      "the `node`, `keyText` and `path` of every instance that holds it. An unnamed box found in " +
+      "no node's value and not in the declared shape is left out. Filters: `kind`; `node` and " +
+      "`incarnation`, read from an event, a report's node, a write's places, or a log line's frond.node and " +
       "frond.incarnation annotations; `code`, which keeps reports only; `level`, which keeps log lines only; and " +
       "`text`, which keeps records whose JSON holds it, ignoring case. Passing the last `index` " +
       `read as \`afterIndex\` polls for what came since; \`limit\` (${defaultEventLimit} unless ` +

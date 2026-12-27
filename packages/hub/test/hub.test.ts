@@ -77,6 +77,7 @@ type Summary = {
   readonly runtimeId: string;
   readonly values: string;
   readonly actions: ReadonlyArray<string>;
+  readonly writes: boolean;
   readonly attached: boolean;
   readonly fill: number;
   readonly dropped: number;
@@ -156,6 +157,7 @@ describe("the hub's reads, through a follower of it", () => {
           runtimeId: runtime.id,
           values: "full",
           actions: [],
+          writes: false,
           attached: true,
           fill: 2,
           dropped: 0,
@@ -467,6 +469,7 @@ describe("the hub's reads, through a follower of it", () => {
       runtimeId: "runtime_1_000000",
       values: "full",
       actions: [],
+      writes: false,
       attached: true,
       fill: 3,
       dropped: 5,

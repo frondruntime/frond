@@ -814,6 +814,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   reporter that does not ask, as a production tracker does not, still receives `report`-class
   ones only. Why: an expected failure, such as a sign-in the app asks for on screen, is what an
   agent needs to explain an error it sees.
+- An agent reads Sorus state in depth through the hub: `read_node` with `sorus: "deep"` shows each
+  source in a node's value as Sorus's `inspect` does, and an app that attaches with
+  `sorus: { writes: true }` has its landed updates in the hub's log, before and after, each source by
+  every instance that holds it. The log is off by default. Why: a snapshot cannot say what changed
+  a value, and the app pays for looking through its nodes' values after each update. Both use what Sorus already exports, with no change in core.
 - An attachment redials `reconnectDelay` after a connection that opened ends, and after each dial
   in a row that never opened it doubles the wait, up to 16 times `reconnectDelay`, with no option
   of its own. Why: the browser prints a line for every refused dial and no script can silence it,

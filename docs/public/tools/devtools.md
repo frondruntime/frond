@@ -23,6 +23,8 @@ A tap collects failure reports and log lines made before the attachment connects
 - Actions run only on node classes passed in `actions.nodes`. Without it every action is refused, so a read-only hub needs no list.
 - Create the tap before the runtime. A runtime takes its reporters and loggers at start, so an attachment made later cannot read them.
 - Take `runtimeId` from `list_runtimes`, and `node` and `keyText` from `read_state`. An action aimed at a runtime that replaced the attachment's name is refused.
+- `sorus: { writes: true }` logs each Sorus update, off by default because the app looks through its nodes' values after every one. It needs `realm`.
+- Name a box that stands in no node's value and not in `sorus.shape`, or only inside a computed value: an unnamed one is left out of the write log, since the runtime's own boxes look the same.
 - The first `frond-hub` on a port owns it and later ones follow it, so agent sessions share one hub. Restart a follower once its owner exits; its reads say so. `--port <n>` picks a port, 0 any free one.
 
 ## Answers
@@ -33,10 +35,13 @@ A tap collects failure reports and log lines made before the attachment connects
 | `ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, options)` | The Effect form: runs until interrupted or its scope closes, and needs a `WebSocketConstructor`. |
 | `AttachOptions` | `url` (required), `name`, `realm`, `backlogCapacity`, `reconnectDelay`, `values`, `depthLimit`, `sorus`, `actions`, `tap`. |
 | `DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(options)` | A `Tap` with a `reporter` and a `logger`. `TapOptions.capacity` defaults to 1024. |
+| `AttachOptions.sorus` | `shape`: the Sorus state `read_sorus_snapshot` reads. `writes`: whether updates go to the log. |
 | `encode(value, options)` | JSON-safe `Encoded` data; never throws. |
 | `Protocol` | `defaultPort` (17391), `defaultAttachUrl`, and the wire types. |
 | `AnyNodeClass` | A node class the app may offer in `actions.nodes`. |
 | `list_runtimes`, `read_state`, `read_node`, `read_events`, `read_timeline`, `read_sorus_snapshot`, `search_log` | Read tools: attachments, instances, one instance in full, retained events, and the log. |
+| `read_node` with `sorus: "deep"` | Each box, computed value, atom, and collection in the value with its `path`, `observers`, `dependencies`, and `stages`. |
+| `search_log` with `kind: "write"` | Sorus updates, each with its `stages` and each box, collection, and atom it changed: its `places` by `node` and `path`, and its value before and after. |
 | `evict`, `retry`, `invalidate`, `refresh`, `call_operation` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. |
 | `start(options?)` | From `@frondruntime/hub`: an Effect that starts a hub on 127.0.0.1 and answers a `Started` (`port`, `attachUrl`, `readUrl`) once it listens. Closing its scope stops it. Fails with `PortTaken`. |
 | `StartOptions` | `port` (default `Protocol.defaultPort`, 0 for any free port), `ringSize` (events kept per runtime, default 10,000), `answerTimeout` (default 5 seconds), `observe` (sees every frame and connection close, in order). |
