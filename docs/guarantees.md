@@ -32,8 +32,9 @@ React adapter's `FrondProvider`, `useNode`, `useNodes`, `useNodeRead`, `useHandl
 fallback can retry it (`packages/react/`); and the app's side of headless devtools,
 `ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED`, which streams a runtime's events to a
 hub and answers its snapshot requests (`packages/devtools/`); and the devtools hub, one process that takes attachments and serves them
-to agents through seven read-only MCP tools and five write tools that act through a handle, only
-on the node classes the app offered at attach, and which records the owner's session to a file with
+to agents through eight read-only MCP tools and seven write tools that act through the app's own
+handles and workflows, only on the node classes and workflows the app offered at attach, and which
+records the owner's session to a file with
 `--record` and serves its log again with `--replay` (`packages/hub/`); and the test harness,
 `Testing.start`, `Testing.replace` and `Testing.ready` from `@frondruntime/core/testing`
 (`packages/core/src/testing.ts`, `packages/core/src/testing/`), whose replacements

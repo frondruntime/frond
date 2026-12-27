@@ -519,7 +519,7 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `TypeError` when it is defined.
 - Every call site passes whole params, as 0.x passed args: there is no patch, no merge onto the
   first params, and no field reset by `undefined`. A refresh handed params aims at them; one handed
-  none aims at the params of the newest refresh in flight, or else at the landed params. The first
+  none aims at the params of the refresh in flight that it joins, or else at the landed params. The first
   params serve only an acquire nobody handed params to: a dependent reading the node, or a plain
   `handle.read`. Optional fields inside the params are the author's to reconcile, and so is a host
   value such as a search param that means the same as a field left out; the runtime compares
@@ -532,13 +532,15 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 - A refresh may be handed a function of the landed params instead of whole params, such as
   `handle.refresh((landed) => ({ ...landed, page: landed.page + 1 }))`, on a handle and on a
   dependency's view alike. With no refresh in flight it is called at once on the node's params.
-  Otherwise it queues behind every refresh in flight, joined by a refresh handed none, and is called
-  as its turn comes on the params that landed by then, or on the params before them when the
-  refresh ahead of it failed; two such refreshes both run, in order. A later refresh handed whole
-  params supersedes it, as it would any refresh, and one handed the params it computed restarts
-  rather than joins it. A function that throws or answers no plain data ends that refresh with its
-  defect and leaves the params as they were. Why: a next-page refresh built from the params read
-  before the refresh in flight lands asks for the page that refresh already fetched.
+  Otherwise it queues behind every refresh in flight and is called as its turn comes on the params
+  that landed by then, or on the params before them when the refresh ahead of it failed; two such
+  refreshes both run, in order. A refresh handed none joins the running refresh when one runs, else
+  the newest queued, one handed a function included. A later refresh handed whole params supersedes
+  it, as it would any refresh, except that once its turn has computed its params, one handed those
+  same params joins it. A function that throws or answers no plain data ends that refresh in the
+  typed `Defect`, whether it was called at once or in its turn, and leaves the params as they were.
+  Why: a next-page refresh built from the params read before the refresh in flight lands asks for
+  the page that refresh already fetched.
 - `handle.aimedParams` is a read-only Sorus computed of the params the newest refresh in flight aims
   at, skipping one handed a function whose turn has not come, or else of `handle.params`.
 - On a node with a value, the params a refresh aims at land when it succeeds and was not

@@ -46,12 +46,12 @@ and answers each snapshot request with no entries, until closed.
 | `url` | required | The hub's url; `Protocol.defaultAttachUrl` is `ws://127.0.0.1:17391/attach`. |
 | `name` | `"frond"` | The name sent in `Hello`, so the hub can tell runtimes apart. |
 | `realm` | none | The runtime's realm, which a Sorus box in a value is read in; without it a box crosses as `{ _tag: "EncodedBox" }`. |
-| `backlogCapacity` | `1024` | How many events wait for a connection before the oldest is dropped. |
+| `backlogCapacity` | `1024` | How many events, tap reports, log lines and Sorus writes wait, together, for a connection before the oldest is dropped. |
 | `reconnectDelay` | `"2 seconds"` | How long to wait after a connection ends before dialing again; doubled after each refused dial, up to 16 times. |
 | `depthLimit` | `32` | How deep a snapshot's values are walked. |
 | `values` | `"full"` | The most of the app's values a snapshot answers with, whatever the hub asks; see below. |
-| `sorus` | none | `{ shape }`, the app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and models in plain objects and arrays, read in `realm`. |
-| `actions` | none | `{ nodes, workflows }`, the node classes and workflows a hub may act on through its write tools; without it every action is refused. |
+| `sorus` | none | `{ shape, writes }`, both optional and both needing `realm`. `shape` is the app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and models in plain objects and arrays, read in `realm`. `writes: true` sends each Sorus update that lands in `realm` to the hub's log, with what it changed, before and after; it looks through the nodes' values after every update, so it is off by default. |
+| `actions` | none | `{ nodes, workflows }`, both optional: the node classes whose instances a hub may act on and open at a key, and the workflows it may run, through its write tools; without it every action is refused. |
 | `tap` | none | The tap the runtime was started with, whose reports and log lines are sent beside the events. |
 
 ## Values cross bare
@@ -72,22 +72,27 @@ the shapes 0.7 sent, joins it there later.
 
 JSON text frames, one message each, told apart by `_tag`, exported as the `Protocol` namespace:
 
-- `Hello { version: 2, name, runtimeId, values, actions, catalog? }`: the attachment's first
+- `Hello { version: 2, name, runtimeId, values, actions, writes, catalog? }`: the attachment's first
   message on each connection, with the runtime's id, the app's value ceiling, the names of the
-  node classes it offered to act on, and `catalog`, each offered class's operations and each
-  offered workflow, with each input's JSON Schema.
+  node classes it offered to act on, whether it sends Sorus writes, and `catalog`, each offered
+  class's operations and each offered workflow, with each input's JSON Schema.
 - `Event { event, dropped }`: one runtime event as the runtime emitted it, and how many events
   were lost since the one sent before it.
 - `Reported { report, dropped }` and `Logged { log, dropped }`: one failure report or log line of
   the tap, and how many of the tap's were lost since the one sent before it.
+- `Written { write, dropped }`: one Sorus update, with the time, the name it was made under, its
+  stages, and the boxes, collections and atoms it changed, each with the places in nodes' values
+  that hold it; and how many updates were lost since the one sent before it.
 - `SnapshotAnswer { requestId, entries }`: the encoded inspection, one entry per instance.
 - `SorusRequest { requestId }` and `SorusAnswer { requestId, declared, snapshot }`: whether the
   app declared a Sorus shape, and its snapshot now, encoded; `null` when the app declared none.
 - `ActionRequest { requestId, action }` and `ActionAnswer { requestId, outcome }`: an evict,
   retry, mark, refresh or call on one instance, an open of an instance at a key, or a workflow
   run, and how it ended.
-- `SnapshotRequest { requestId, values? }`: sent by the hub; answered once with the same
-  `requestId`, at `values` or the ceiling, whichever says less.
+- `SnapshotRequest { requestId, values?, sources? }`: sent by the hub; answered once with the same
+  `requestId`, at `values` or the ceiling, whichever says less. With `sources`, each Sorus source in
+  a value is answered as an `EncodedSource`: its value, what Sorus knows of it, and where it and
+  its dependencies stand in the value.
 
 A frame that does not decode is ignored. `Protocol.defaultPort` is `17391` and
 `Protocol.attachPath` is `/attach`.
