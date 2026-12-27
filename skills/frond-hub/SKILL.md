@@ -78,6 +78,11 @@ while writing code.
 - Act as a user would, with the tool, not by editing code to see what
   happens, then read on from the answer's `afterIndex` with `read_events`
   or `read_timeline`.
+- The hub shows what the runtime did; a browser or an end-to-end run
+  shows what the user sees. Use both where both work. Where a browser
+  cannot start, the hub alone still checks the state: say that the
+  screen was not checked. When `list_runtimes` lists nothing, ask for
+  the page to be opened or reloaded.
 - In an end-to-end run, the hub tells a screen problem from a state
   problem: a `Ready` instance holding the right value under a wrong screen
   is the component's fault; a failed one has its report in the log.
@@ -110,9 +115,11 @@ claude mcp add --scope project frond -- bunx --no-install frond-hub
 ```
 
 For Codex, the same server goes in the project's `.codex/config.toml`. The hub's tools that change
-the app, such as running an operation or a workflow, ask for approval on each call, and
-under `approval_policy = "never"` Codex refuses them. `default_tools_approval_mode = "approve"` runs them
-without asking:
+the app, such as running an operation or a workflow, ask for approval on each call, and under
+`approval_policy = "never"` Codex refuses them. `default_tools_approval_mode = "approve"` lets the
+agent act on the attached app without asking: it runs operations and workflows, and refreshes,
+retries, and evicts nodes. It applies to this one server only, and is meant for an app running
+locally in development:
 
 ```toml
 [mcp_servers.frond]

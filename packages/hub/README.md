@@ -25,9 +25,11 @@ claude mcp add --scope project frond -- bunx --no-install frond-hub
 ```
 
 For Codex, the same server goes in the project's `.codex/config.toml`. The hub's tools that change
-the app, such as running an operation or a workflow, ask for approval on each call, and
-under `approval_policy = "never"` Codex refuses them. `default_tools_approval_mode = "approve"` runs them
-without asking:
+the app, such as running an operation or a workflow, ask for approval on each call, and under
+`approval_policy = "never"` Codex refuses them. `default_tools_approval_mode = "approve"` lets the
+agent act on the attached app without asking: it runs operations and workflows, and refreshes,
+retries, and evicts nodes. It applies to this one server only, and is meant for an app running
+locally in development:
 
 ```toml
 [mcp_servers.frond]
