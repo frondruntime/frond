@@ -61,8 +61,8 @@ export const takingParams = <A, E>(
 
 /**
  * The params a refresh call aims at, in their canonical form. A refresh handed a function aims, until
- * its turn computes them, at a text no params have, so a refresh handed none joins it and one handed
- * whole params supersedes it.
+ * its turn computes them, at a text no params have, so one handed whole params supersedes it; once
+ * they are computed, `place` lets a refresh aimed at them join it.
  */
 export const paramsOf = <A>(shared: InstanceState<A>, call: Call): Canonical =>
   callParams(shared, call) ?? { text: call.text, value: undefined };
@@ -185,12 +185,22 @@ const refreshFrom =
           return asDemand();
         }
       }
+      // A refresh handed a function stays in the lane under a text no params have, so one aimed
+      // at the params its turn computed takes that text, and joins it as it would any refresh
+      // aimed at the params in flight.
+      const newest = newestRefresh(phase);
+      const joined =
+        newest !== undefined &&
+        shared.resolved?.has(newest.id) === true &&
+        paramsOf(shared, newest).text === target.text
+          ? { text: newest.text, value: target.value }
+          : target;
       const placed = addCall(
         shared,
         { resume, parent },
         "refresh",
         refreshName,
-        target,
+        joined,
         "latest",
         incarnation
       );

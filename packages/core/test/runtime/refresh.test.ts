@@ -1927,6 +1927,73 @@ describe("a refresh handed a function of the landed params", () => {
     expect(failures).toEqual([]);
   });
 
+  test("once its turn computed its params, one aimed at them, or handed none, joins it", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const gates: Array<Deferred.Deferred<void>> = [];
+    const orders = runtime.handle(ordersOf(log, gates), { shopId: "a" });
+    await run(orders.read);
+    const first = open();
+    const second = open();
+    gates.push(first, second);
+    const filtering = Effect.runFork(orders.refresh({ page: 1, filter: "b" }));
+    await run(turns);
+    const more = Effect.runFork(orders.refresh((landed) => ({ ...landed, page: landed.page + 1 })));
+    await run(turns);
+    release(first);
+    await run(Fiber.join(filtering));
+    await run(turns);
+    expect(log).toEqual(["acquire all:1", "refresh b:1", "refresh b:2"]);
+    const handedNone = Effect.runFork(orders.refresh());
+    const same = Effect.runFork(orders.refresh({ page: 2, filter: "b" }));
+    await run(turns);
+    release(second);
+    await run(Fiber.join(more));
+    await run(Fiber.join(handedNone));
+    await run(Fiber.join(same));
+    expect(log).toEqual(["acquire all:1", "refresh b:1", "refresh b:2"]);
+    expect(peek(realm, orders.params)).toEqual({ page: 2, filter: "b" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
+  test("once its turn computed its params, one handed none joins it ahead of a function queued behind", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const gates: Array<Deferred.Deferred<void>> = [];
+    const orders = runtime.handle(ordersOf(log, gates), { shopId: "a" });
+    await run(orders.read);
+    const first = open();
+    const second = open();
+    const third = open();
+    gates.push(first, second, third);
+    const filtering = Effect.runFork(orders.refresh({ page: 1, filter: "b" }));
+    await run(turns);
+    const next = (landed: { readonly page: number; readonly filter: string }) => ({
+      ...landed,
+      page: landed.page + 1,
+    });
+    const more = Effect.runFork(orders.refresh(next));
+    const evenMore = Effect.runFork(orders.refresh(next));
+    await run(turns);
+    release(first);
+    await run(Fiber.join(filtering));
+    await run(turns);
+    const handedNone = Effect.runFork(orders.refresh());
+    await run(turns);
+    release(second);
+    await run(Fiber.join(more));
+    await run(Fiber.join(handedNone));
+    expect(log).toEqual(["acquire all:1", "refresh b:1", "refresh b:2", "refresh b:3"]);
+    expect(evenMore.pollUnsafe()).toBeUndefined();
+    release(third);
+    await run(Fiber.join(evenMore));
+    expect(log).toEqual(["acquire all:1", "refresh b:1", "refresh b:2", "refresh b:3"]);
+    expect(peek(realm, orders.params)).toEqual({ page: 3, filter: "b" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
   test("with nothing in flight, builds on the node's own params at once", async () => {
     const { realm, runtime, failures } = host();
     const log: Array<string> = [];
