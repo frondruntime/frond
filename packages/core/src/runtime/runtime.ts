@@ -13,7 +13,8 @@
 // acquire, in one synchronous act: from then on a read or an evict answers before it reaches the
 // kernel, and a read already posted meets its instance's dispose and answers `Stopped`.
 // An operation called after `stop` began answers `Stopped` the same way, unless its input is not
-// plain data: that dies with its `TypeError`, as it would before `stop`.
+// plain data: that dies with its `TypeError`, as it would before `stop`. An input its schema
+// refuses answers `Stopped` all the same, as a workflow run's does.
 // `stop` then waits for each dispose and for every close in the runtime's one set of close fibers.
 // Each close runs in a fiber of its own, so the closes of different nodes run concurrently, in no
 // promised order, but a dependency's close waits for its dependents'.

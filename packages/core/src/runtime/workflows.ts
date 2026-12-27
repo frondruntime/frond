@@ -247,15 +247,15 @@ export const makeWorkflows = ({
             )
           );
         }
+        if (stopping()) {
+          return yield* stoppedRun;
+        }
         // Checked before the run is joined or queued, so a refused input runs no program and no
         // recover, and takes no turn of the gate.
         if (workflow.input !== undefined && !Schema.is(workflow.input)(taken?.value)) {
           return yield* Effect.die(
             new Error(`frond: workflow ${workflow.name} was run with an input its schema refuses`)
           );
-        }
-        if (stopping()) {
-          return yield* stoppedRun;
         }
         const text = taken?.text ?? "";
         const fiber = runs.get(workflow)?.get(text) ?? start(workflow, runtime, taken?.value, text);

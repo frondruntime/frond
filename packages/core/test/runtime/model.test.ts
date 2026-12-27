@@ -59,14 +59,26 @@
 // so runs join and queue, and sometimes its caller leaves: the run checks that no two programs run
 // at once, none starts once `stop` began, `recover` runs only after a failure or a death and never
 // once `stop` began, no program outlives `stop`, every workflow caller is answered, `Stopped` after
-// `stop` began, and each one answered with a failure or a defect has its occurrence's report: its
+// `stop` began (a run handed an input its definition's schema refuses included, which otherwise
+// dies and starts no program), and each one answered with a failure or a defect has its occurrence's report: its
 // call's when the program died with that call's answer, the run's own otherwise, a
 // self-interruption included. Some steps
 // take a handle of a second class under a model class's name, which throws its `TypeError` and
 // changes nothing. A failure names its seed, so it replays.
 import { describe, expect, test } from "bun:test";
 import { Box, Realm, Source } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Scope, Stream, Tracer } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Schema,
+  Scope,
+  Stream,
+  Tracer,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
@@ -102,6 +114,8 @@ const endingOf = (roll: number): WorkflowEnding =>
 /** A workflow's caller, with how the program of the run it called ends. */
 interface WorkflowCaller extends Reader {
   readonly ending: WorkflowEnding;
+  /** Whether its input is one the definition's schema refuses. */
+  readonly refused: boolean;
 }
 type A = number;
 interface Shard {
@@ -1834,11 +1848,22 @@ const runModel = async (seed: number): Promise<void> => {
     readonly ending: WorkflowEnding;
   };
   let lastInput: WorkflowInput | undefined;
-  const workflowNamed = (name: string) =>
+  // One definition declares a schema that refuses an instance index below zero, which no run
+  // of the model's own names.
+  const WorkflowInputSchema = Schema.Struct({
+    index: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+    shard: Schema.Number,
+    ending: Schema.Literals(["returns", "fails", "interrupts", "dies"]),
+  });
+  const workflowNamed = (name: string, schema?: typeof WorkflowInputSchema) =>
     Frond.Workflow.define({
       name,
+      ...(schema === undefined ? {} : { input: schema }),
       program: (current, input: WorkflowInput) =>
         Effect.gen(function* () {
+          if (input.index < 0) {
+            failures.push(new Error(`workflow ${name} started its program on a refused input`));
+          }
           if (stopBegun) {
             failures.push(new Error(`workflow ${name} started its program after stop began`));
           }
@@ -1880,7 +1905,7 @@ const runModel = async (seed: number): Promise<void> => {
           }
         }),
     });
-  const SignOut = workflowNamed("SignOut");
+  const SignOut = workflowNamed("SignOut", WorkflowInputSchema);
   const Switch = workflowNamed("Switch");
   for (let stepIndex = 0; stepIndex < stepCount; stepIndex += 1) {
     const choice = next();
@@ -2064,20 +2089,26 @@ const runModel = async (seed: number): Promise<void> => {
     // what its call failed with, as `Effect.orDie` makes one. Two definitions, each run with an
     // input that names its instance and how its program ends: half the time the input of the run
     // before, so a run of one definition joins one with equal input and queues behind one with
-    // another. Its choices come from a stream of their own, though its call's body draws from the
-    // main one.
+    // another. Now and then a run of the definition with a schema is handed an input it refuses,
+    // which runs no program and joins no run. Its choices come from a stream of their own, though
+    // its call's body draws from the main one.
     if (nextWorkflow() < 0.1) {
       const workflow = nextWorkflow() < 0.5 ? SignOut : Switch;
-      const input: WorkflowInput =
-        lastInput !== undefined && nextWorkflow() < 0.5
+      const refused = workflow === SignOut && nextWorkflow() < 0.1;
+      const input: WorkflowInput = refused
+        ? { index: -1, shard, ending: "returns" }
+        : lastInput !== undefined && nextWorkflow() < 0.5
           ? { ...lastInput }
           : { index, shard, ending: endingOf(nextWorkflow()) };
-      lastInput = input;
+      if (!refused) {
+        lastInput = input;
+      }
       workflowCallers.push({
         afterStop: stopBegun,
         fiber: Effect.runFork(runtime.workflow(workflow, input)),
         interrupted: false,
         ending: input.ending,
+        refused,
       });
       // Sometimes a caller stops waiting on a run; the run goes on.
       const waiting = workflowCallers.filter((each) => each.fiber.pollUnsafe() === undefined);
@@ -2439,6 +2470,14 @@ const runModel = async (seed: number): Promise<void> => {
     }
     if (Cause.hasInterruptsOnly(exit.cause)) {
       expect({ seed, leftByTheModel: caller.interrupted }).toEqual({ seed, leftByTheModel: true });
+      continue;
+    }
+    // A refused input dies where it was made, before stop began, as a misuse does.
+    if (caller.refused && !caller.afterStop) {
+      expect({ seed, refused: String(Cause.squash(exit.cause)) }).toEqual({
+        seed,
+        refused: "Error: frond: workflow SignOut was run with an input its schema refuses",
+      });
       continue;
     }
     const error = Cause.findErrorOption(exit.cause);

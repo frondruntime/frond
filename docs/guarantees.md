@@ -283,7 +283,9 @@ When the program fails or dies, its `recover` is handed the cause and the input 
 starts; what `recover` answers reaches only the events. A workflow holds no write: each step lands
 as it would outside one, so `recover` is how a run puts right a step that wrote before a later one
 failed. `stop` interrupts every run, queued ones included, with no `recover`, and returns once each
-has ended; its callers, and a run started after `stop` began, answer `Stopped`. A run started from
+has ended; its callers, and a run started after `stop` began, answer `Stopped`, even with an input
+its definition's `input` schema refuses. Before then, such a run dies before it joins or queues, as
+a call with such an input does before admission. A run started from
 inside a run of the same runtime dies with a defect that names the mistake, since it would wait on
 its own caller for good. There is no timeout: a program that never ends holds every later run of
 its runtime, and an author bounds it in the program: a step with `Frond.timeout`, or the whole
@@ -331,8 +333,8 @@ without waiting on it, and a sink still in a `receive` loses the events it had n
 at once, as `Realm.scoped()` does: what still reaches a node after that, such as a call on a node
 the host kept or the end of a close that ran past its limit, is answered without touching the
 realm. A read, a call or a refresh begun through a handle once `stop` began answers `Stopped`
-without reaching its node; a refresh's params that are not plain data die with their `TypeError`
-first. An evict
+without reaching its node, a call whose input its schema refuses included; a refresh's params
+that are not plain data die with their `TypeError` first. An evict
 cleans up the same way for one
 node and its dependents. A resource kept outside a node's scope is the author's to release. What
 an operation's or a refresh's body adds to its scope is released as the body ends, however it

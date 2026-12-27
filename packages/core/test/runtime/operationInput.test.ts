@@ -73,6 +73,17 @@ describe("an operation's input schema", () => {
     await run(runtime.stop);
   });
 
+  test("a call made after stop began answers Stopped, even with an input its schema refuses", async () => {
+    const Till = makeTill([]);
+    const { runtime } = host();
+    const till = runtime.handle(Till);
+    await run(runtime.stop);
+    const exit = await Effect.runPromise(
+      Effect.exit(till.operations.pay({ amount: -1, currency: "EUR" }))
+    );
+    expect(exit).toEqual(Exit.fail({ _tag: "Interrupted", reason: "Stopped" }));
+  });
+
   test("an operation keeps its schema, and one declared without has none", () => {
     const inputs = operationInputs(makeTill([]));
     expect([...inputs.keys()]).toEqual(["pay", "close"]);
@@ -112,6 +123,15 @@ describe("a workflow's input schema", () => {
     expect(String(defect)).toContain("workflow Counted");
     expect(recovered).toBe(0);
     await run(runtime.stop);
+  });
+
+  test("a run started after stop began answers Stopped, even with an input its schema refuses", async () => {
+    const { runtime } = host();
+    await run(runtime.stop);
+    const exit = await Effect.runPromise(
+      Effect.exit(runtime.workflow(Charge, { amount: 0, currency: "USD" }))
+    );
+    expect(exit).toEqual(Exit.fail({ _tag: "Interrupted", reason: "Stopped" }));
   });
 });
 
