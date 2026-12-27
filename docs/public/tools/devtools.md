@@ -41,7 +41,7 @@ A tap collects failure reports and log lines made before the attachment connects
 | `Protocol` | `defaultPort` (17391), `defaultAttachUrl`, and the wire types. |
 | `AnyNodeClass`, `AnyWorkflow` | A node class the app may offer in `actions.nodes`, and a workflow it may offer in `actions.workflows`. |
 | `list_runtimes`, `read_state`, `read_node`, `read_events`, `read_timeline`, `read_sorus_snapshot`, `search_log`, `list_actions` | Read tools: attachments, instances, one instance in full, retained events, the log, and what the app offered with each input's JSON Schema, or `"unknown"` where it declared none. |
-| `read_node` with `sorus: "deep"` | Each box, computed value, atom, and collection in the value with its `path`, `observers`, `dependencies`, and `stages`. |
+| `read_node` with `sorus: "deep"` | Each box, computed value, atom, and collection in the value with its `path`, `observers`, `dependencies`, and `stages`, and for a computed value the `dependencyPaths` where each source it read stands in the value, or `null` for one the value does not hold. |
 | `search_log` with `kind: "write"` | Sorus updates, each with its `stages` and each box, collection, and atom it changed: its `places` by `node` and `path`, and its value before and after. |
 | `evict`, `retry`, `invalidate`, `refresh`, `call_operation`, `open_node`, `run_workflow` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. `open_node` takes a `key` as JSON and answers the instance's `keyText` and `result`. |
 | `start(options?)` | From `@frondruntime/hub`: an Effect that starts a hub on 127.0.0.1 and answers a `Started` (`port`, `attachUrl`, `readUrl`) once it listens. Closing its scope stops it. Fails with `PortTaken`. |

@@ -74,6 +74,50 @@ describe("encode", () => {
     });
   });
 
+  test("shows where in the value each source a computed value read stands", () => {
+    const realm = Realm.make();
+    // Two unnamed boxes and two that share a name, which names alone cannot tell apart.
+    const $first = Box.make(realm, 1);
+    const $second = Box.make(realm, 2);
+    const $left = Box.make(realm, 3, { name: "seats" });
+    const $right = Box.make(realm, 4, { name: "seats" });
+    const $outside = Box.make(realm, 5);
+    const rows = Collection.make(realm, { keyOf: (row: { readonly id: string }) => row.id });
+    Realm.update(realm, (_read, write) => {
+      write.upsert(rows, { id: "a" });
+    });
+    // Each computed value comes before what it reads, so it is written before them.
+    const value = {
+      $sum: Computed.make(realm, (read) => read($second) + read($first)),
+      $seats: Computed.make(realm, (read) => read($right) - read($left)),
+      $hidden: Computed.make(realm, (read) => read($outside) + read($first)),
+      $count: Computed.make(realm, (read) => read(rows.rows).length),
+      nested: { $first, $second, list: [$left, $right] },
+      rows,
+    };
+    expect(encodeSources(value, { realm })).toMatchObject({
+      $sum: {
+        dependencies: ["<anonymous>", "<anonymous>"],
+        dependencyPaths: ["nested.$second", "nested.$first"],
+      },
+      $seats: {
+        dependencies: ["seats", "seats"],
+        dependencyPaths: ["nested.list[1]", "nested.list[0]"],
+      },
+      $hidden: { dependencyPaths: [null, "nested.$first"] },
+      $count: { dependencyPaths: ["rows"] },
+      nested: { $first: { dependencyPaths: [] } },
+    });
+  });
+
+  test("leaves the plain read without dependency paths", () => {
+    const realm = Realm.make();
+    const $count = Box.make(realm, 1);
+    expect(
+      encode({ $count, $double: Computed.make(realm, (read) => read($count) * 2) }, { realm })
+    ).toStrictEqual({ $count: 1, $double: 2 });
+  });
+
   test("writes the realm a model holds as a marker", () => {
     const realm = Realm.make();
     class Cart extends Model.Class {

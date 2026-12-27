@@ -109,7 +109,9 @@ const ReadNode = readOnly(
       '"<redacted>". `node` and `keyText` are as read_state lists them. With `sorus` "deep", each ' +
       "box, computed value, atom and collection in the value reads instead as an EncodedSource: " +
       "its `kind`, its `path` in the value, its `value`, how many `observers` read it, the names " +
-      "of the `dependencies` a computed value last read, the visible `stages` covering a box, " +
+      "of the `dependencies` a computed value last read and, in the same order, the " +
+      "`dependencyPaths` where each stands in the value (null for one the value does not hold), " +
+      "the visible `stages` covering a box, " +
       "and the `name` and `lastReason` of a named one. When the app offered the node's class, " +
       "`operations` lists each operation with its input, as list_actions shows it.",
     parameters: Schema.Struct({

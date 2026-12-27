@@ -209,6 +209,7 @@ describe("read_node", () => {
         value: 4,
         observers: 1,
         dependencies: [],
+        dependencyPaths: [],
         stages: [],
       },
       $double: expect.objectContaining({
@@ -217,6 +218,7 @@ describe("read_node", () => {
         value: 8,
         observers: 1,
         dependencies: ["seats"],
+        dependencyPaths: ["$seats"],
       }),
       $token: expect.objectContaining({ kind: "box", path: "$token", value: "<redacted>" }),
       rows: expect.objectContaining({ kind: "collection", path: "rows", value: [] }),

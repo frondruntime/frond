@@ -270,7 +270,8 @@ export interface SnapshotAnswer {
 /**
  * A hub's request for the runtime's inspection, answered once with the same `requestId`, its
  * values at `values` or the app's ceiling, whichever says less; at the ceiling when left out. With `sources`, each Sorus source in
- * a value is answered as an `EncodedSource`: its value and what Sorus knows of it.
+ * a value is answered as an `EncodedSource`: its value, what Sorus knows of it, and the paths in
+ * the value of the sources it read.
  */
 export interface SnapshotRequest {
   readonly _tag: "SnapshotRequest";
