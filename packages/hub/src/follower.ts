@@ -76,6 +76,10 @@ export const follow = (readUrl: string): Effect.Effect<HubReads> =>
             ),
           catch: () => unreachable,
         });
+        // A stopping owner ends the reads it was still answering with an empty 503.
+        if (response.status === 503) {
+          return yield* Effect.fail(unreachable);
+        }
         const body = yield* Effect.tryPromise({
           try: () => response.json(),
           catch: () => unreadable,

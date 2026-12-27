@@ -604,6 +604,29 @@ describe("following a hub", () => {
     expect(answer.ok ? "" : answer.failure.message).toContain("frond-hub");
   });
 
+  test("answers HubUnreachable for a read the hub was still answering when it stopped", async () => {
+    const { hub, client } = await hubWith();
+    // A runtime that never answers a snapshot, so the read waits in the hub until it stops.
+    const fake = await openFake(hub.attachUrl);
+    cleanups.push(fake.close);
+    fake.send({
+      _tag: "Hello",
+      version: 2,
+      name: "raw",
+      runtimeId: "runtime_1_000000",
+      values: "full",
+      actions: [],
+    });
+    await untilAttached(client, "raw");
+    const pending = client.call("read_state", { runtime: "raw" });
+    await eventually(
+      async () => fake.received.length,
+      (count) => count > 0
+    );
+    await hub.stop();
+    expect(failureOf(await pending)).toBe("HubUnreachable");
+  });
+
   test("stops at once while an app is attached", async () => {
     const { hub, client } = await hubWith();
     const runtime: TestRuntime = await run(Testing.start());

@@ -204,7 +204,7 @@ says what to do next:
 | `NodeNotFound` | The runtime's snapshot has no instance of that node and key text; `read_state` lists them. |
 | `SorusNotDeclared` | The app declared no Sorus shape, or no realm, at attach; `read_node` still reads the boxes in a node's value. |
 | `ActionRefused` | The app did not act, with a `reason`: `ActionsOff`, `NodeNotOffered`, `InstanceNotFound`, `OperationNotFound`, `NoRefresh` or `StaticValidity`. |
-| `HubUnreachable` | A follower's owner did not answer: it exited. Restart this MCP server, or start another `frond-hub`. |
+| `HubUnreachable` | A follower's owner did not answer: it exited, or was stopping while it answered. Restart this MCP server, or start another `frond-hub`. |
 | `HubAnswerUnreadable` | A follower found a program on the port that is not a hub of this version. Use `--port` for a free port. |
 
 ## Read routes
