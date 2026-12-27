@@ -10,6 +10,8 @@ pages it links show the current API, with no migration guide.
 
 ## Since 1.0.0-beta.2
 
+- Frond skips `1.0.0-beta.3`: this release is `1.0.0-beta.4`, so Frond and Sorus share a version
+  number.
 - The hub's `read_node` takes `sorus: "deep"`, which shows each Sorus box, computed value, atom, and
   collection in a node's value with its path, readers, dependencies, the paths of those
   dependencies, and stages.

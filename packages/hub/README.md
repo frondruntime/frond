@@ -24,6 +24,18 @@ for the next `claude` there to approve:
 claude mcp add --scope project frond -- bunx --no-install frond-hub
 ```
 
+For Codex, the same server goes in the project's `.codex/config.toml`. The hub's tools that change
+the app, such as running an operation or a workflow, ask for approval on each call, and
+under `approval_policy = "never"` Codex refuses them. `default_tools_approval_mode = "approve"` runs them
+without asking:
+
+```toml
+[mcp_servers.frond]
+command = "bunx"
+args = ["--no-install", "frond-hub"]
+default_tools_approval_mode = "approve"
+```
+
 For any other MCP client, a stdio server entry:
 
 ```json
