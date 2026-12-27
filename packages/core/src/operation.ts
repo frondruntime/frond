@@ -161,6 +161,7 @@ export const generated = <
 
 declare const bodyKey: unique symbol;
 declare const timeoutKey: unique symbol;
+declare const inputKey: unique symbol;
 
 /** An operation as a node's `operations` record expects it: only the context it is handed. */
 export interface OperationFor<
@@ -188,9 +189,12 @@ export interface OperationOf<
   K = undefined,
   P = undefined,
   V extends ValidityPolicy = ValidityPolicy,
+  I = never,
 > extends OperationFor<A, Views, K, P, V> {
   readonly [bodyKey]?: F;
   readonly [timeoutKey]?: T;
+  // Boxed, so an operation without a schema reads `never` here and not a missing member.
+  readonly [inputKey]?: readonly [I];
 }
 
 /** What a body kept whole yields. */
@@ -215,16 +219,21 @@ export interface BodyRefused {
   readonly "frond: an operation body is a generator that yields Effects needing only Scope and Journal": never;
 }
 
+// The input a call takes: the schema's when the operation declares one, even when the body leaves
+// the parameter out, else the body's own.
+type InputOfDeclared<F, I> = [I] extends [never] ? InputOfBody<F> : I;
+
 /** A declared operation read as its input, output and failure: resolved where a consumer uses it. */
 export type Shaped<O> = O extends {
   readonly [bodyKey]?: infer F;
   readonly [timeoutKey]?: infer T extends Timeout;
+  readonly [inputKey]?: readonly [infer I];
 }
   ? [YieldedOf<F>] extends [Effect.Effect<unknown, unknown, Scope.Scope | Journal>]
     ? F extends (...input: never) => Generator<unknown, unknown, never>
       ? Operation<
           unknown,
-          InputOfBody<F>,
+          InputOfDeclared<F, I>,
           OutputOfBody<F>,
           FailureYielded<YieldedOf<F>> | TimedOutOf<T>
         >
@@ -258,7 +267,8 @@ export type OperationChecked<O> = O extends { readonly [bodyKey]?: infer F }
 /**
  * Declares an operation: `Frond.Operation(body, { admission, timeout })`, placed in a node's
  * `operations` record, which types its `ctx` by the node's result, dependencies, key, params and
- * validity policy. The body is kept whole: its input (its second parameter, `void` for a body
+ * validity policy. The body is kept whole: its input (the `input` schema's when it declares one,
+ * whether or not the body takes the parameter; else its second parameter, `void` for a body
  * without one), output and failure are read only where a consumer uses the operation, so a body
  * may answer members of its own class, read with `ctx.self<Room>()`.
  */
@@ -281,7 +291,7 @@ export const Operation = <
   // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
   body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: I) => any),
   options: OperationOptions<T, I>
-): OperationOf<F, T, A, Views, K, P, V> => {
+): OperationOf<F, T, A, Views, K, P, V, I> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an operation");
   // The body's shape is checked where the node class is first used, so it is run as it is.
@@ -299,5 +309,5 @@ export const Operation = <
     admission: options.admission,
     opaque: options.defects === "opaque",
     input: options.input,
-  }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
+  }) as unknown as OperationOf<F, T, A, Views, K, P, V, I>;
 };
