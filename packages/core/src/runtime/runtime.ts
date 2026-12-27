@@ -89,15 +89,7 @@ import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
 import { type Request, requestOn } from "./request";
 import { retryTargets } from "./retry";
-import {
-  mintRuntimeId,
-  noSpans,
-  noWorkflowSpans,
-  spansOf,
-  whereOf,
-  withCallerSpan,
-  workflowSpansOf,
-} from "./spans";
+import { mintRuntimeId, spansOf, whereOf, withCallerSpan, workflowSpansOf } from "./spans";
 import { takingInput } from "./takingPlain";
 import { makeWorkflows } from "./workflows";
 
@@ -556,7 +548,7 @@ export const makeRuntime = ({
       context,
       stopping: () => phase._tag !== "Running",
       trace: events.workflows,
-      spans: traced ? workflowSpansOf(id) : noWorkflowSpans,
+      spans: workflowSpansOf(id, traced),
       reports: reports.workflows,
     });
 
@@ -653,7 +645,7 @@ export const makeRuntime = ({
             resultValidity,
             channels,
             trace: events.traceOf(name, named.text),
-            spans: traced ? spansOf(where) : noSpans,
+            spans: spansOf(where, traced),
             where,
             reports: reports.instanceOf(name),
             retryTargets: () => retryFrom(this),

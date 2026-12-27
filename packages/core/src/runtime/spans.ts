@@ -13,6 +13,10 @@
 // A runtime started in a context that holds only Effect's default tracer opens no span at all,
 // since nothing reads one there and each still costs its making.
 //
+// Either way, a log line the work writes carries the same ids as log annotations, so a line an
+// author's body logs can be told apart by node, incarnation and work with no tracer present. Like
+// a span, it never carries the instance's key, which may hold an app's data.
+//
 // A tracer is trusted as Effect trusts it: one whose span methods throw fails the work its span
 // wraps as a defect, as it fails any `Effect.withSpan` of the app's own, and a throw while a
 // close's span ends leaves that node closing. An acquire's span covers its wait for dependencies
@@ -22,8 +26,10 @@
 // building one costs more than the span itself.
 import { Context, Effect, Tracer } from "effect";
 
-/** Wraps one piece of an instance's work in its span. */
+/** Wraps one piece of an instance's work in its span, and annotates its log lines. */
 export interface Spans {
+  /** Whether a span is opened: false when the runtime has no tracer or no runtime made it. */
+  readonly opens: boolean;
   readonly acquire: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     incarnation: number,
@@ -51,6 +57,7 @@ export interface Spans {
 
 /** The spans of an instance no runtime made, or of a runtime with no tracer: it opens none. */
 export const noSpans: Spans = {
+  opens: false,
   acquire: (effect) => effect,
   call: (effect) => effect,
   live: (effect) => effect,
@@ -90,38 +97,50 @@ const withSpanWithoutValue = <A, E, R>(
     return Effect.map(Effect.withSpan(work, name, options), () => value);
   });
 
-/** The spans of the instance that `at` places. */
-export const spansOf = (at: Where): Spans => {
-  return {
-    acquire: (effect, incarnation, job) =>
-      withSpanWithoutValue(effect, "Frond.acquire", {
-        root: true,
-        captureStackTrace: false,
-        attributes: { ...at(incarnation), "frond.job": job },
-      }),
-    call: (effect, incarnation, job, call, parent) =>
-      withSpanWithoutValue(effect, "Frond.call", {
+/**
+ * Runs `effect` with `attributes` on its log lines, and inside the span `name` when `opens`. The
+ * annotations go inside the span, so a span's own attributes are never read from them.
+ */
+const spanned = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  opens: boolean,
+  name: string,
+  attributes: Readonly<Record<string, unknown>>,
+  parent?: Tracer.AnySpan | undefined
+): Effect.Effect<A, E, R> => {
+  const annotated = Effect.annotateLogs(effect, attributes);
+  return opens
+    ? withSpanWithoutValue(annotated, name, {
         ...(parent === undefined ? { root: true } : { parent }),
         captureStackTrace: false,
-        attributes: { ...at(incarnation), "frond.job": job, "frond.call": call },
-      }),
-    live: (effect, incarnation, run) =>
-      withSpanWithoutValue(effect, "Frond.live", {
-        root: true,
-        captureStackTrace: false,
-        attributes: { ...at(incarnation), "frond.live.run": run },
-      }),
-    close: (effect, incarnation, job) =>
-      withSpanWithoutValue(effect, "Frond.close", {
-        root: true,
-        captureStackTrace: false,
-        attributes: { ...at(incarnation), "frond.job": job },
-      }),
-  };
+        attributes,
+      })
+    : annotated;
 };
 
-/** Wraps a workflow run's program and its recover in their spans. */
+/** The spans of the instance that `at` places: its log annotations always, its spans when `opens`. */
+export const spansOf = (at: Where, opens: boolean): Spans => ({
+  opens,
+  acquire: (effect, incarnation, job) =>
+    spanned(effect, opens, "Frond.acquire", { ...at(incarnation), "frond.job": job }),
+  call: (effect, incarnation, job, call, parent) =>
+    spanned(
+      effect,
+      opens,
+      "Frond.call",
+      { ...at(incarnation), "frond.job": job, "frond.call": call },
+      parent
+    ),
+  live: (effect, incarnation, run) =>
+    spanned(effect, opens, "Frond.live", { ...at(incarnation), "frond.live.run": run }),
+  close: (effect, incarnation, job) =>
+    spanned(effect, opens, "Frond.close", { ...at(incarnation), "frond.job": job }),
+});
+
+/** Wraps a workflow run's program and its recover in their spans, and annotates their logs. */
 export interface WorkflowSpans {
+  /** Whether a span is opened: false when the runtime has no tracer. */
+  readonly opens: boolean;
   readonly program: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     workflow: string,
@@ -136,6 +155,7 @@ export interface WorkflowSpans {
 
 /** The workflow spans of a runtime with no tracer: it opens none. */
 export const noWorkflowSpans: WorkflowSpans = {
+  opens: false,
   program: (effect) => effect,
   recover: (effect) => effect,
 };
@@ -146,20 +166,16 @@ export const noWorkflowSpans: WorkflowSpans = {
  * the run's ordinal, as its events do. A call whose body the program starts hangs off the program's
  * span; one that joins a body in flight hangs off the span of the caller that started it.
  */
-export const workflowSpansOf = (runtimeId: string): WorkflowSpans => {
+export const workflowSpansOf = (runtimeId: string, opens: boolean): WorkflowSpans => {
   const span =
     (name: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>, workflow: string, run: number) =>
-      withSpanWithoutValue(effect, name, {
-        root: true,
-        captureStackTrace: false,
-        attributes: {
-          "frond.runtime.id": runtimeId,
-          "frond.workflow": workflow,
-          "frond.workflow.run": run,
-        },
+      spanned(effect, opens, name, {
+        "frond.runtime.id": runtimeId,
+        "frond.workflow": workflow,
+        "frond.workflow.run": run,
       });
-  return { program: span("Frond.workflow"), recover: span("Frond.recover") };
+  return { opens, program: span("Frond.workflow"), recover: span("Frond.recover") };
 };
 
 /**
@@ -171,7 +187,7 @@ export const noteSpan = <A, E, R>(
   note: (span: Tracer.AnySpan | undefined) => void,
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
-  spans === noSpans
+  !spans.opens
     ? effect
     : Effect.withFiber((fiber) => {
         note(Context.getOrUndefined(fiber.context, Tracer.ParentSpan));

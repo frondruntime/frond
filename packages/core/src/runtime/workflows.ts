@@ -28,7 +28,7 @@ import { defectOf, occurrenceOf, type ReadError, toJobExit, workEndOf } from "./
 import type { WorkflowTrace } from "./events";
 import type { WorkflowReports } from "./reports";
 import type { Runtime } from "./runtime";
-import { noWorkflowSpans, type WorkflowSpans } from "./spans";
+import type { WorkflowSpans } from "./spans";
 import { takingInput } from "./takingPlain";
 
 /** The run a fiber belongs to: the gate of its runtime and the workflow's name. */
@@ -95,11 +95,7 @@ export const makeWorkflows = ({
     effect: () => Effect.Effect<A, E>
   ): Effect.Effect<A, E> =>
     Effect.withFiber((fiber) => {
-      note(
-        spans === noWorkflowSpans
-          ? undefined
-          : Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
-      );
+      note(!spans.opens ? undefined : Context.getOrUndefined(fiber.context, Tracer.ParentSpan));
       return Effect.suspend(effect);
     });
   const gate = {};

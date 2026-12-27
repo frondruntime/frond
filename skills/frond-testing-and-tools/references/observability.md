@@ -87,7 +87,7 @@ export async function explainProfile(runtime: Frond.Runtime, userId: string) {
 
 ## With Effect
 
-`receive` answers an Effect, and `runtime.events` is an Effect `Stream`. Spans use the `Tracer` of the context the runtime starts in. A defect no call answers, such as a live body's, a finalizer's, or a throwing Sorus watcher's, is also logged with `Effect.logError` through that context's loggers, annotated with `frond.runtime.id` and the node.
+`receive` answers an Effect, and `runtime.events` is an Effect `Stream`. Spans use the `Tracer` of the context the runtime starts in. A defect no call answers, such as a live body's, a finalizer's, or a throwing Sorus watcher's, is also logged with `Effect.logError` through that context's loggers, annotated with `frond.runtime.id` and the node. A line that a body logs, in an acquire, a call, a live run, a close, or a workflow's program or recover, carries the ids of its work as log annotations, with or without a tracer: `frond.runtime.id`, `frond.node`, `frond.incarnation`, and `frond.job`, `frond.call` or `frond.live.run` for a node's work, and `frond.workflow` and `frond.workflow.run` for a workflow's. The key is never one of them.
 
 ## See also
 
