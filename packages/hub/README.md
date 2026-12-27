@@ -207,7 +207,7 @@ schema.
 | `invalidate` | `runtime`, `runtimeId`, `node`, `keyText` | `handle.validity.invalidate`; refused for a node whose validity is static. |
 | `refresh` | `runtime`, `runtimeId`, `node`, `keyText`, `params?` | `handle.refresh(params)`, waiting for it to settle; refused for a node with no refresh. |
 | `call_operation` | `runtime`, `runtimeId`, `node`, `keyText`, `operation`, `input?` | `handle.operations[operation](input)` with the agent's input, waiting for it to settle. |
-| `open_node` | `runtime`, `runtimeId`, `node`, `key?` | `runtime.handle(Node, key).read`, making the instance if none is open: `Success` with its `keyText`, for the other tools, and its `result`. The key is JSON, checked as any key is; a key that is not plain data answers `Failure`. Refused with `AmbiguousName` when the app offered two classes of that name. |
+| `open_node` | `runtime`, `runtimeId`, `node`, `key?` | `runtime.handle(Node, key).read`, making the instance if none is open: `Success` with its `keyText`, for the other tools, and its `result`. The key is JSON, checked as any key is; a key that is not plain data answers `Failure`. Refused with `AmbiguousName` when the app offered two classes of that name and its own code has opened neither; once it has, the name means the class it opened. |
 | `run_workflow` | `runtime`, `runtimeId`, `workflow`, `input?` | `runtime.workflow(workflow, input)`, waiting for it to settle. Refused with `AmbiguousName` when the app offered two workflows of that name. |
 
 Each also takes `runtimeId`, from `list_runtimes`: an action aimed at a runtime another has since

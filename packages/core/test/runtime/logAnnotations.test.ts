@@ -95,7 +95,11 @@ describe("a body's log lines", () => {
       "frond.job": expect.any(Number),
       "frond.call": "post",
     });
-    expect(byMessage.get("close")).toMatchObject({ ...at, "frond.job": expect.any(Number) });
+    // A finalizer keeps the context it was added in, so its line carries the acquire's ids.
+    expect(byMessage.get("close")).toMatchObject({
+      ...at,
+      "frond.job": byMessage.get("acquire")?.["frond.job"],
+    });
     expect(byMessage.get("program")).toMatchObject({
       "frond.runtime.id": runtime.id,
       "frond.workflow": "SignOut",
