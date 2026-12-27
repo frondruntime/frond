@@ -4,8 +4,13 @@ description: Read when deciding whether to use Frond, to see what each design ch
 ---
 
 Frond is a runtime for the async state of an app: nodes that load data, calls that change it, and the
-rules that keep readers from seeing a half-finished change. Each section below names a choice, the
-input that breaks the alternative, and the price Frond charges.
+rules that keep readers from seeing a half-finished change. It is built for code an agent writes
+and a person reviews, not for the fewest keystrokes. Every node takes the same two-part shape,
+`Frond.Node(declaration, behavior)`, every body names its timeout, and an operation writes its
+node's boxes only inside a journal stage, so a missing piece is a compile error instead of code
+that half works. Frond code is longer for it, and the repetition is deliberate: one node is the
+template for the next, and a type error is a mistake an agent reads and fixes. Each section below
+names a choice, the input that breaks the alternative, and the price Frond charges.
 
 ## Async work ends with the node that started it
 
@@ -82,3 +87,20 @@ a typed failure that stands until a retry.
 The cost is one line on every body, and a choice about what a number should be.
 Work declared `"unbounded"`, such as a sheet waiting on a person, never fails with `TimedOut`.
 [Failures](../failures/failures.md)
+
+## When to pick it
+
+Frond fits async state that outlives one component: data loaded by key, shared across screens,
+refreshed, evicted, and changed by server calls a reader must never see half done. Each piece
+has one home, so the choice is mechanical:
+
+| State | Home |
+| --- | --- |
+| A draft, a toggle, a selection: state the app makes and changes in memory | Sorus boxes, written in `Realm.update`, with no node |
+| One request a screen reads while it shows, dropped when nothing reads it | Sorus's `Computed.fromPromise`, with no node |
+| Data loaded by key and kept until evicted, with its dependencies declared | a node ([Nodes and handles](../nodes/nodes.md)) |
+| A change that calls a server or writes a node's boxes together | an operation of that node ([Choosing the body](../work/choosing.md)) |
+| Ordered steps over several nodes, repaired when one fails | a workflow ([Workflows](../work/workflows.md)) |
+
+The cost is a second set of rules over Sorus's, and Effect in every body. An app whose state is
+all made in memory takes Sorus alone ([Sorus](https://sorus.frondruntime.dev/docs/start/why)).

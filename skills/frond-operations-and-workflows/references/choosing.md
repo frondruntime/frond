@@ -76,6 +76,20 @@ class Nickname extends Frond.Node(
 - Load a held value again with a `refresh` ([Params and refresh](https://frondruntime.dev/docs/nodes/refresh)) and its validity ([Validity](validity.md)), never an operation that loads again, because only a refresh lands new params and a stale read starts only a refresh.
 - Keep a poll, a socket, or a feed in the live body ([Live work and channels](live.md)), never in an operation that loops, because a node runs one call at a time and the loop holds every other call.
 
+## Writes
+
+Five places write a node's boxes. A direct `Realm.update` is the author's own Sorus write, and
+Frond's ordering and rollback do not apply to it; the table says what each place does, and the
+author picks the one the logic needs.
+
+| Write | Runs in the lane | Shows | After a failure |
+| --- | --- | --- | --- |
+| `Frond.Journal.update` in an operation | yes, under its admission and timeout | as its section succeeds, with the others in the stage | dropped; a stage that already landed stays |
+| the same, in a stage opened `{ optimistic: true }` | yes | from its first write | taken back as the section fails |
+| `context.update` in a refresh | yes, as `latest` | as the refresh lands, with its params | dropped with the params |
+| `context.update` in a live body | no | at once | stays |
+| `Realm.update`, from any author code | no | at once | stays, and marks no validity |
+
 ## See also
 
 - [Workflows](workflows.md): steps over several nodes, and `recover`
