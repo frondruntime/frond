@@ -529,6 +529,18 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   new incarnation, whose input is the params it aims at: it joins a refresh in flight that aims at
   the same params and supersedes one that aims elsewhere.
   There is no option to force a fetch.
+- A refresh may be handed a function of the landed params instead of whole params, such as
+  `handle.refresh((landed) => ({ ...landed, page: landed.page + 1 }))`, on a handle and on a
+  dependency's view alike. With no refresh in flight it is called at once on the node's params.
+  Otherwise it queues behind every refresh in flight, joined by a refresh handed none, and is called
+  as its turn comes on the params that landed by then, or on the params before them when the
+  refresh ahead of it failed; two such refreshes both run, in order. A later refresh handed whole
+  params supersedes it, as it would any refresh, and one handed the params it computed restarts
+  rather than joins it. A function that throws or answers no plain data ends that refresh with its
+  defect and leaves the params as they were. Why: a next-page refresh built from the params read
+  before the refresh in flight lands asks for the page that refresh already fetched.
+- `handle.aimedParams` is a read-only Sorus computed of the params the newest refresh in flight aims
+  at, skipping one handed a function whose turn has not come, or else of `handle.params`.
 - On a node with a value, the params a refresh aims at land when it succeeds and was not
   superseded; a failed or interrupted refresh leaves them as they were. A refresh on an `Idle` node,
   on one whose close runs, or on one still acquiring, aimed at the params that acquire fetches

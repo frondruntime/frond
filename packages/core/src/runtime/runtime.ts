@@ -177,6 +177,12 @@ export interface HandleFields<A, E, Ops, P, RefreshFailure> {
    * acquire fetches with. `undefined` for a node that declares none.
    */
   readonly params: Computed<P>;
+  /**
+   * The params the node aims at, a Sorus computed: those of the newest refresh in flight, or else
+   * the node's own `params`. A refresh handed a function counts once its turn has computed them.
+   * Read it, not `params`, to build the next refresh's params while one is still on its way.
+   */
+  readonly aimedParams: Computed<P>;
   /** Where the node's refreshes stand, a Sorus computed, holding the last refresh's failure. */
   readonly refreshState: Computed<RefreshState<RefreshFailure>>;
   /**
@@ -569,6 +575,7 @@ export const makeRuntime = ({
       #instance: Instance<unknown> | undefined = undefined;
       #state: Computed<Projection<unknown>> | undefined = undefined;
       #params: Computed<unknown> | undefined = undefined;
+      #aimedParams: Computed<unknown> | undefined = undefined;
       #refreshState: Computed<RefreshState> | undefined = undefined;
       #busy: Computed<boolean> | undefined = undefined;
       #landedAt: Computed<number | undefined> | undefined = undefined;
@@ -702,6 +709,11 @@ export const makeRuntime = ({
       get params(): Computed<unknown> {
         this.#params ??= this.#through<unknown>((each) => each.params, this.#first.value);
         return this.#params;
+      }
+
+      get aimedParams(): Computed<unknown> {
+        this.#aimedParams ??= this.#through<unknown>((each) => each.aimedParams, this.#first.value);
+        return this.#aimedParams;
       }
 
       get refreshState(): Computed<RefreshState> {
@@ -846,6 +858,7 @@ export const makeRuntime = ({
       "retry",
       "operations",
       "params",
+      "aimedParams",
       "refreshState",
       "busy",
       "landedAt",

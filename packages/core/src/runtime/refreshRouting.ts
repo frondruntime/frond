@@ -15,12 +15,13 @@
 import { Effect, type Tracer } from "effect";
 import type { Call, Intent } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
-import type { Canonical } from "../key";
+import { type Canonical, canonicalOf } from "../key";
 import { refreshName } from "../node";
 import type { ReadError } from "./answer";
 import {
   addCall,
   addWaiter,
+  callParams,
   type InstanceState,
   leaveCall,
   newestRefresh,
@@ -32,27 +33,62 @@ import { withCallerSpan } from "./spans";
 import { takingPlain } from "./takingPlain";
 
 /**
- * Answers what `then` makes of a refresh's params in their canonical form, or of `undefined` when
- * it was handed none. Params that are not plain data, or any params handed to a node that declares
+ * What a refresh aims at: whole params in their canonical form, none for the params in flight, or
+ * a function of the params that land before its turn.
+ */
+export type Aim = Canonical | undefined | ((landed: unknown) => unknown);
+
+/**
+ * Answers what `then` makes of a refresh's params in their canonical form, of `undefined` when
+ * it was handed none, or of the function it was handed, taken as it is. Params that are not plain data, or any params handed to a node that declares
  * none, die with a `TypeError` before `then` runs, so the caller's bug answers the same whatever
  * state the node or the runtime is in.
  */
 export const takingParams = <A, E>(
   declared: boolean,
   params: unknown,
-  then: (taken: Canonical | undefined) => Effect.Effect<A, E>
-): Effect.Effect<A, E> =>
-  declared || params === undefined
-    ? takingPlain("params", params, then)
-    : Effect.die(new TypeError("frond: a refresh was handed params, but its node declares none"));
+  then: (taken: Aim) => Effect.Effect<A, E>
+): Effect.Effect<A, E> => {
+  if (!declared && params !== undefined) {
+    return Effect.die(
+      new TypeError("frond: a refresh was handed params, but its node declares none")
+    );
+  }
+  return typeof params === "function"
+    ? then(params as (landed: unknown) => unknown)
+    : takingPlain("params", params, then);
+};
 
-/** The params a refresh call aims at, in their canonical form. */
-export const paramsOf = (call: Call): Canonical => ({ text: call.text, value: call.input });
+/**
+ * The params a refresh call aims at, in their canonical form. A refresh handed a function aims, until
+ * its turn computes them, at a text no params have, so a refresh handed none joins it and one handed
+ * whole params supersedes it.
+ */
+export const paramsOf = <A>(shared: InstanceState<A>, call: Call): Canonical =>
+  callParams(shared, call) ?? { text: call.text, value: undefined };
 
 // The params the newest refresh in flight aims at, or the instance's own when none is.
 export const baseParams = <A>(shared: InstanceState<A>): Canonical => {
   const newest = newestRefresh(shared.cell.phase);
-  return newest === undefined ? shared.params : paramsOf(newest);
+  return newest === undefined ? shared.params : paramsOf(shared, newest);
+};
+
+/** The params a function a refresh was handed computes from `landed`, or why it computed none. */
+export const derivedParams = (
+  derive: (landed: unknown) => unknown,
+  landed: unknown
+):
+  | { readonly _tag: "Params"; readonly params: Canonical }
+  | { readonly _tag: "Defect"; readonly defect: unknown } => {
+  try {
+    const value = derive(landed);
+    if (value === undefined) {
+      throw new TypeError("frond: a refresh's function answered no params");
+    }
+    return { _tag: "Params", params: canonicalOf("params", value) };
+  } catch (defect) {
+    return { _tag: "Defect", defect };
+  }
 };
 
 // A refresh made where `parent` was the current span, which a refresh in the lane hangs off.
@@ -60,7 +96,7 @@ const refreshFrom =
   <A>(
     shared: InstanceState<A>,
     jobs: Jobs,
-    aimed: Canonical | undefined,
+    aimed: Aim,
     incarnation: number | undefined,
     parent: Tracer.AnySpan | undefined
   ): Request<void> =>
@@ -76,6 +112,36 @@ const refreshFrom =
       if (left) {
         return undefined;
       }
+      const { phase } = shared.cell;
+      // A function computes from the params that land before its turn: at once with none in
+      // flight, else as its turn comes, queued behind every refresh in flight.
+      if (typeof aimed === "function") {
+        if (newestRefresh(phase) !== undefined) {
+          const marker = { text: `\u0000refresh-from:${newId(shared)}`, value: undefined };
+          const placed = addCall(
+            shared,
+            { resume, parent },
+            "refresh",
+            refreshName,
+            marker,
+            "queue",
+            incarnation
+          );
+          caller = placed.call.id;
+          shared.deriving ??= new Map();
+          shared.deriving.set(placed.call.id, aimed);
+          return placed;
+        }
+        const derived = derivedParams(aimed, shared.params.value);
+        if (derived._tag === "Defect") {
+          resume(Effect.die(derived.defect));
+          return undefined;
+        }
+        return place(derived.params, commits);
+      }
+      return place(aimed, commits);
+    };
+    const place = (aimed: Canonical | undefined, commits: Commits): Intent | undefined => {
       const { phase } = shared.cell;
       const target = aimed ?? baseParams(shared);
       if (incarnation === undefined) {
@@ -156,7 +222,7 @@ export const refreshRequest =
   <A>(
     shared: InstanceState<A>,
     jobs: Jobs,
-    aimed: Canonical | undefined,
+    aimed: Aim,
     parent: Tracer.AnySpan | undefined,
     incarnation?: number
   ): Request<void> =>
@@ -174,7 +240,7 @@ export const refreshRequest =
 export const routeRefresh = <A>(
   shared: InstanceState<A>,
   jobs: Jobs,
-  aimed: Canonical | undefined,
+  aimed: Aim,
   incarnation?: number
 ): Effect.Effect<void, ReadError> =>
   withCallerSpan((parent) =>

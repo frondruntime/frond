@@ -114,8 +114,17 @@ interface Page {
 }
 /** The page the model writes to a refresh's params once it is called; no refresh may see it. */
 const writtenLater = 99;
-/** The params a refresh is called with: page 1, page 2, or none, which fetches again. */
-const refreshParams: ReadonlyArray<Page | undefined> = [{ page: 1 }, { page: 2 }, undefined];
+/**
+ * The params a refresh is called with: page 1, page 2, none, which fetches again, or the next page
+ * after the params that landed when its turn comes.
+ */
+const nextPage = (landed: Page): Page => ({ page: landed.page + 1 });
+const refreshParams: ReadonlyArray<Page | undefined | typeof nextPage> = [
+  { page: 1 },
+  { page: 2 },
+  undefined,
+  nextPage,
+];
 /** The inputs an operation that takes a page is called with. */
 const pages: ReadonlyArray<Page> = [{ page: 1 }, { page: 2 }];
 /**
@@ -1658,18 +1667,24 @@ const runModel = async (seed: number): Promise<void> => {
       });
     for (const [instance, handle] of handles) {
       const entry = at.get(instance);
-      const { state, params, refreshState, busy, landedAt, revision, validity } = Realm.untracked(
-        realm,
-        (read) => ({
+      const { state, params, aimedParams, refreshState, busy, landedAt, revision, validity } =
+        Realm.untracked(realm, (read) => ({
           state: read(handle.state),
           params: read(handle.params),
+          aimedParams: read(handle.aimedParams),
           refreshState: read(handle.refreshState),
           busy: read(handle.busy),
           landedAt: read(handle.landedAt),
           revision: read(handle.revision),
           validity: read(handle.validity.state),
-        })
-      );
+        }));
+      // With no refresh in flight, a refresh aims at the params that landed.
+      if (
+        refreshState._tag !== "Running" &&
+        JSON.stringify(aimedParams) !== JSON.stringify(params)
+      ) {
+        faults.push(`instance ${instance} aims at other params with no refresh in flight`);
+      }
       // The revision never goes back, and a new landing moves it on; the inspection reads it too.
       const lastRevision = shownRevision.get(instance);
       if (lastRevision !== undefined) {
@@ -1962,8 +1977,9 @@ const runModel = async (seed: number): Promise<void> => {
     } else if (choice < 0.8) {
       // Fresh params each call, written to once the call returns: the refresh took them already.
       const chosen = pick(refreshParams);
-      const params: { page: number } | undefined = chosen === undefined ? undefined : { ...chosen };
-      const refreshing = instance.refresh(params);
+      const params: { page: number } | undefined =
+        chosen === undefined || typeof chosen === "function" ? undefined : { ...chosen };
+      const refreshing = instance.refresh(typeof chosen === "function" ? chosen : params);
       if (params !== undefined) {
         params.page = writtenLater;
       }

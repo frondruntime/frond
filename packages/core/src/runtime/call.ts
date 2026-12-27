@@ -30,6 +30,7 @@ import type { Jobs } from "./job";
 import { callJournal, stageAnswer } from "./journal";
 import { opaqueDefects } from "./opaque";
 import { onLane } from "./ownLane";
+import { derivedParams } from "./refreshRouting";
 import { noteSpan } from "./spans";
 import { openStage, writeStage } from "./stage";
 
@@ -229,21 +230,33 @@ const bodyOf = <A>(
 ): Body<A> | undefined => {
   if (call.kind === "refresh") {
     const refresh = shared.options.refresh;
-    return refresh === undefined
-      ? undefined
-      : {
-          run: (ctx, record) =>
-            refresh.body(
+    if (refresh === undefined) {
+      return undefined;
+    }
+    // A refresh handed a function computes its params now, from the params that landed before
+    // its turn; a function that throws, or answers no plain data, ends that refresh with its defect.
+    const derive = shared.deriving?.get(call.id);
+    const derived = derive === undefined ? undefined : derivedParams(derive, shared.params.value);
+    if (derived?._tag === "Params") {
+      shared.resolved ??= new Map();
+      shared.resolved.set(call.id, derived.params);
+    }
+    const input = derived?._tag === "Params" ? derived.params.value : call.input;
+    return {
+      run: (ctx, record) =>
+        derived?._tag === "Defect"
+          ? Effect.die(derived.defect)
+          : refresh.body(
               new RefreshBodyContext(
                 shared,
                 ctx,
-                call.input,
+                input,
                 stagedUpdate(shared, heldOf(shared, job, record), call.name)
               )
             ),
-          opaque: refresh.opaque,
-          where: `${shared.options.name ?? "a node"}.refresh`,
-        };
+      opaque: refresh.opaque,
+      where: `${shared.options.name ?? "a node"}.refresh`,
+    };
   }
   const operation = shared.operations.get(call.name);
   if (operation === undefined) {

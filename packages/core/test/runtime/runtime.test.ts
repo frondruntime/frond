@@ -416,6 +416,7 @@ describe("a handle", () => {
 
     expect(Object.keys(copy).sort()).toEqual(
       [
+        "aimedParams",
         "busy",
         "evict",
         "landedAt",

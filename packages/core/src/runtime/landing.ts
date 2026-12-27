@@ -142,7 +142,7 @@ const landStaged = <A>(shared: InstanceState<A>, intent: Settled, record: CallRe
   if (refreshes) {
     // Whether the value it lands is current is the cell's: it stays stale when a mark came after
     // the refresh began.
-    shared.params = paramsOf(phase.call);
+    shared.params = paramsOf(shared, phase.call);
     shared.lastRefresh = settled;
     return { ...intent, at: stampLanding(shared) };
   }
