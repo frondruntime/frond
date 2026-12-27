@@ -88,7 +88,7 @@ author picks the one the logic needs.
 | the same, in a stage opened `{ optimistic: true }` | yes | from its first write | taken back as the section fails |
 | `context.update` in a refresh | yes, as `latest` | as the refresh lands, with its params | dropped with the params |
 | `context.update` in a live body | no | at once | stays |
-| `Realm.update`, from a class method or a handler | no | at once | stays, and marks no validity |
+| `Realm.update`, from any author code | no | at once | stays, and marks no validity |
 
 ## See also
 

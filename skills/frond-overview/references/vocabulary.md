@@ -17,7 +17,7 @@ own it.
 | box, `Box.make`, `$name` | One value, written only inside an update. | What a result holds for state that changes; named with a leading `$`. |
 | computed value, `Computed.make` | A cached value derived from what its function reads. | Also what `handle.state`, `handle.busy`, and `handle.validity.state` are. |
 | `read`, `write` | The functions a place hands out to read and write observables. | The same, inside `Frond.Journal.update`, `context.update`, and `Realm.update`. |
-| update, `Realm.update` | Writes that land together or not at all, synchronously. | A direct write: outside the node's lane, not taken back by a later failure ([Choosing the body](https://frondruntime.dev/docs/work/choosing)). |
+| update, `Realm.update` | Writes that land together or not at all, synchronously. | A direct write, the author's own and outside Frond's guarantees: it runs outside the node's lane and a later failure does not take it back ([Choosing the body](https://frondruntime.dev/docs/work/choosing)). |
 | stage, `Stage.make`, `Stage.apply` | Writes held until async work succeeds, then landed in one update or dropped. | A journal stage is a Sorus stage that Frond opens and lands for an operation ([Operations](https://frondruntime.dev/docs/work/operations)). |
 | visible stage, `{ visible: true }` | A stage whose writes show before it lands, and come off if it drops. | An optimistic stage, `{ optimistic: true }` ([Optimistic operations](https://frondruntime.dev/docs/work/optimistic)). |
 
