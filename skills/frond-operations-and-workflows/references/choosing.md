@@ -78,8 +78,9 @@ class Nickname extends Frond.Node(
 
 ## Writes
 
-Five places write a node's boxes, and only a journal stage keeps the node's ordering. A direct
-write is the fast path for UI state; what it gives up is the rest of this table.
+Five places write a node's boxes. A direct `Realm.update` is a plain Sorus write; the table says
+what each place does about the lane, landing, and failure, and the author picks the one the logic
+needs.
 
 | Write | Runs in the lane | Shows | After a failure |
 | --- | --- | --- | --- |

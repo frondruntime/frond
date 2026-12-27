@@ -13,7 +13,7 @@
     "Start one runtime per host with Frond.Runtime.start({ realm, closeTimeout }), passing the host's Sorus realm.",
     "Give every acquire, refresh and operation its own timeout, a duration or \"unbounded\"; bound steps in live bodies and workflows with Frond.timeout, not Effect.timeout.",
     "In an operation, write a node result's boxes inside Frond.Journal.stage((stage) => ...) with Frond.Journal.update(stage, (read, write) => ...); the stage lands as its section succeeds and drops as it fails. A refresh or live body writes with context.update.",
-    "A direct Realm.update on a result's box is for UI state only: it runs outside the node's lane, shows at once, and a later failed call does not take it back.",
+    "A direct Realm.update on a result's box is a plain Sorus write: it runs outside the node's lane, shows at once, and a later failed call does not take it back.",
     "Import the core namespace as import { Frond } from \"@frondruntime/core\"; test runtimes come from @frondruntime/core/testing and hooks from @frondruntime/react."
   ]
 }
