@@ -17,7 +17,7 @@ import type { Call, Intent } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import { type Canonical, canonicalOf } from "../key";
 import { refreshName } from "../node";
-import type { ReadError } from "./answer";
+import { defectOf, type ReadError } from "./answer";
 import {
   addCall,
   addWaiter,
@@ -133,8 +133,10 @@ const refreshFrom =
           return placed;
         }
         const derived = derivedParams(aimed, shared.params.value);
+        // The same `Defect` a queued function that throws ends in, so the answer does not
+        // depend on whether a refresh was in flight.
         if (derived._tag === "Defect") {
-          resume(Effect.die(derived.defect));
+          resume(Effect.fail(defectOf(derived.defect)));
           return undefined;
         }
         return place(derived.params, commits);

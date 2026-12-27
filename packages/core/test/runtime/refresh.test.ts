@@ -2012,19 +2012,47 @@ describe("a refresh handed a function of the landed params", () => {
     const log: Array<string> = [];
     const orders = runtime.handle(ordersOf(log), { shopId: "a" });
     await run(orders.read);
-    const thrown = await Effect.runPromiseExit(
+    const thrown = await errorOf(
       orders.refresh(() => {
         throw new Error("no page");
       })
     );
-    expect(Exit.isFailure(thrown) && Cause.hasDies(thrown.cause)).toBe(true);
-    const notPlain = await Effect.runPromiseExit(
+    expect(thrown._tag).toBe("Defect");
+    const notPlain = await errorOf(
       orders.refresh(() => ({ page: 2, filter: new Date() as unknown as string }))
     );
-    expect(Exit.isFailure(notPlain) && Cause.hasDies(notPlain.cause)).toBe(true);
+    expect(notPlain._tag).toBe("Defect");
     expect(peek(realm, orders.params)).toEqual({ page: 1, filter: "all" });
     await run(orders.refresh({ page: 5, filter: "all" }));
     expect(log).toEqual(["acquire all:1", "refresh all:5"]);
+    await run(runtime.stop);
+  });
+
+  test("a function that throws answers the same Defect whether it ran at once or queued", async () => {
+    const { runtime } = host();
+    const log: Array<string> = [];
+    const held: Array<Deferred.Deferred<void>> = [];
+    const orders = runtime.handle(ordersOf(log, held), { shopId: "a" });
+    await run(orders.read);
+    const gate = open();
+    held.push(gate);
+    const first = Effect.runFork(orders.refresh({ page: 2, filter: "all" }));
+    await run(turns);
+    const queued = Effect.runFork(
+      orders.refresh(() => {
+        throw new Error("no page");
+      })
+    );
+    await run(turns);
+    release(gate);
+    await run(Fiber.join(first));
+    expect((await errorOf(Fiber.join(queued)))._tag).toBe("Defect");
+    const immediate = await errorOf(
+      orders.refresh(() => {
+        throw new Error("no page");
+      })
+    );
+    expect(immediate._tag).toBe("Defect");
     await run(runtime.stop);
   });
 });
