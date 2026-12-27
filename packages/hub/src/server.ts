@@ -19,7 +19,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { ActionRefused, makeHub, type Observed } from "./hub";
-import { type HubReads, LogKind, localReads } from "./reads";
+import { type HubReads, LogKind, localReads, SorusDetail } from "./reads";
 
 /** What a hub is started with. */
 export interface StartOptions {
@@ -177,7 +177,12 @@ const readRoutes = (reads: HubReads) =>
     readRoute("/state", Schema.Struct({ runtime: Schema.String }), reads.readState),
     readRoute(
       "/node",
-      Schema.Struct({ runtime: Schema.String, node: Schema.String, keyText: Schema.String }),
+      Schema.Struct({
+        runtime: Schema.String,
+        node: Schema.String,
+        keyText: Schema.String,
+        sorus: Schema.optionalKey(SorusDetail),
+      }),
       reads.readNode
     ),
     readRoute(

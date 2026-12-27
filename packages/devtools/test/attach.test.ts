@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing, type TestRuntime } from "@frondruntime/core/testing";
-import { Box } from "@frondruntime/sorus";
+import { Box, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
 import {
   type AttachOptions,
@@ -106,6 +106,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      writes: false,
     });
 
     const desk = runtime.handle(Desk);
@@ -130,6 +131,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      writes: false,
     });
     await attachment.close();
   });
@@ -180,10 +182,45 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      writes: false,
     });
     expect(await nextEvents(second, 2)).toStrictEqual([
       { tag: "AcquireStarted", seq: 1, dropped: 0 },
       { tag: "AcquireEnded", seq: 2, dropped: 0 },
+    ]);
+    await attachment.close();
+  });
+
+  test("counts the writes its full backlog dropped while no hub was connected", async () => {
+    const { realm } = runtime;
+    const $count = Box.make(realm, 0, { name: "count" });
+    const write = (value: number) => Realm.update(realm, (_read, set) => set($count, value));
+    const attachment = attachDevtools(
+      runtime,
+      optionsFor({ backlogCapacity: 2, reconnectDelay: "200 millis", sorus: { writes: true } })
+    );
+    const first = await hub.connection();
+    expect(await first.next()).toMatchObject({ _tag: "Hello", writes: true });
+    first.close();
+    await first.closed;
+    // The attachment hears of the close after the hub does, and dials again after 200 ms.
+    await Bun.sleep(50);
+    for (const value of [1, 2, 3, 4, 5]) {
+      write(value);
+    }
+    const second = await hub.connection();
+    await second.next();
+    const sent = [await second.next(), await second.next()];
+    write(6);
+    sent.push(await second.next());
+    expect(
+      sent.map((message) =>
+        message._tag === "Written" ? [message.write.boxes[0]?.after, message.dropped] : message
+      )
+    ).toStrictEqual([
+      [4, 3],
+      [5, 0],
+      [6, 0],
     ]);
     await attachment.close();
   });

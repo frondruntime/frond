@@ -1,6 +1,6 @@
 // The hub's state: one entry per runtime that ever said `Hello`, each with its log and its
 // connection while it has one. The log is one ring of records in the order they arrived: the
-// runtime's events, and the failure reports and log lines its attachment's tap sent, each
+// runtime's events, and the failure reports and log lines its attachment's tap sent, and its Sorus writes, each
 // numbered by the hub with its `index`, 1 for the runtime's first record, so a reader can poll
 // every kind together. Every change is synchronous bookkeeping on a frame or a
 // close, so no lock is needed: the Effects here only wait, for a frame, an answer or a timeout.
@@ -54,7 +54,7 @@ export class NodeNotFound extends Schema.TaggedError<NodeNotFound>()("NodeNotFou
 /** One runtime event as it arrived: the hub reads its `seq` and nothing else of it. */
 export type ArrivedEvent = Protocol.Event["event"];
 
-/** One record of a runtime's log, numbered by the hub: an event, a report or a log line. */
+/** One record of a runtime's log, numbered by the hub: an event, a report, a log line or a Sorus write. */
 export type LogRecord =
   | { readonly index: number; readonly kind: "event"; readonly event: ArrivedEvent }
   | {
@@ -62,7 +62,8 @@ export type LogRecord =
       readonly kind: "report";
       readonly report: Protocol.Reported["report"];
     }
-  | { readonly index: number; readonly kind: "log"; readonly log: Protocol.LogLine };
+  | { readonly index: number; readonly kind: "log"; readonly log: Protocol.LogLine }
+  | { readonly index: number; readonly kind: "write"; readonly write: Protocol.WriteLine };
 
 /**
  * One runtime as `list_runtimes` shows it: the attachment name tools take as `runtime`, and the
@@ -75,6 +76,8 @@ export interface RuntimeSummary {
   readonly values: Protocol.ValuePolicy;
   /** The node classes the app lets the hub act on, from its latest `Hello`. */
   readonly actions: ReadonlyArray<string>;
+  /** Whether the app turned its write log on, from its latest `Hello`. */
+  readonly writes: boolean;
   readonly attached: boolean;
   readonly fill: number;
   readonly dropped: number;
@@ -132,9 +135,13 @@ export interface Hub {
   readonly runtimes: () => ReadonlyArray<RuntimeSummary>;
   /** The records the runtime's log holds. */
   readonly log: (runtime: string) => Effect.Effect<StoredLog, RuntimeNotFound>;
-  /** Asks the runtime for its inspection and waits for the answer. */
+  /**
+   * Asks the runtime for its inspection and waits for the answer; with `sources`, each Sorus
+   * source in it with what Sorus knows of it.
+   */
   readonly snapshot: (
-    runtime: string
+    runtime: string,
+    sources?: boolean
   ) => Effect.Effect<ReadonlyArray<Encoded>, RuntimeNotFound | RuntimeDetached | AnswerTimedOut>;
   /** Asks the runtime for its declared Sorus state now and waits for the answer. */
   readonly sorus: (
@@ -204,6 +211,7 @@ interface Entry {
   // A redial may come from another runtime, as after a hot reload, so the latest `Hello` wins.
   runtimeId: string;
   values: Protocol.ValuePolicy;
+  writes: boolean;
 }
 
 const notFound = (runtime: string) =>
@@ -292,12 +300,15 @@ export const makeHub = (options: HubOptions): Hub => {
       );
     });
 
-  const snapshot = (runtime: string) =>
+  const snapshot = (runtime: string, sources = false) =>
     Effect.map(
       request(
         runtime,
         "SnapshotAnswer",
-        (requestId) => ({ _tag: "SnapshotRequest", requestId }),
+        (requestId) =>
+          sources
+            ? { _tag: "SnapshotRequest", requestId, sources }
+            : { _tag: "SnapshotRequest", requestId },
         timedOut(runtime, options.answerTimeout)
       ),
       (answer) => answer.entries
@@ -360,12 +371,14 @@ export const makeHub = (options: HubOptions): Hub => {
             runtimeId: message.runtimeId,
             values: message.values,
             actions: message.actions,
+            writes: message.writes,
           });
         } else {
           entry.connection = link.connection;
           entry.runtimeId = message.runtimeId;
           entry.values = message.values;
           entry.actions = message.actions;
+          entry.writes = message.writes;
         }
       }
       return;
@@ -393,7 +406,9 @@ export const makeHub = (options: HubOptions): Hub => {
         ? { index, kind: "event", event: message.event }
         : message._tag === "Reported"
           ? { index, kind: "report", report: message.report }
-          : { index, kind: "log", log: message.log }
+          : message._tag === "Written"
+            ? { index, kind: "write", write: message.write }
+            : { index, kind: "log", log: message.log }
     );
     entry.ring.lose(message.dropped);
   };
@@ -488,6 +503,7 @@ export const makeHub = (options: HubOptions): Hub => {
         runtimeId: entry.runtimeId,
         values: entry.values,
         actions: entry.actions,
+        writes: entry.writes,
         attached: entry.connection !== undefined,
         fill: entry.ring.fill(),
         dropped: entry.ring.dropped(),

@@ -106,6 +106,7 @@ describe("a replay", () => {
             runtimeId: "runtime_1",
             values: "full",
             actions: ["Desk"],
+            writes: false,
             attached: false,
             fill: 2,
             dropped: 0,

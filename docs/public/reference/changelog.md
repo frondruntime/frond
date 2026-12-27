@@ -6,6 +6,19 @@ description: Read when moving to a newer 1.0 prerelease, to see what changed sin
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
 
+## Since 1.0.0-beta.2
+
+- The hub's `read_node` takes `sorus: "deep"`, which shows each Sorus box, computed value, atom, and
+  collection in a node's value with its path, readers, dependencies, and stages.
+  [Devtools](../tools/devtools.md)
+- An attachment made with `sorus: { writes: true }` sends each Sorus update to the hub's log, where
+  `search_log` with `kind: "write"` shows what it changed, before and after. `list_runtimes` shows
+  `writes`. `sorus.shape` is now optional. [Devtools](../tools/devtools.md)
+- The hub shows the realm a Sorus model holds as `{ "_tag": "EncodedRealm" }`, where it wrote out
+  Sorus's internals. [Devtools](../tools/devtools.md)
+- A follower's read answers `HubUnreachable` when the hub it follows stops while answering it, where
+  it answered `HubAnswerUnreadable`.
+
 ## 1.0.0-beta.2
 
 - Sorus moves to `1.0.0-beta.2`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are

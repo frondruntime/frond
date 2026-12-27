@@ -3,7 +3,7 @@
 // the app answers with the lesser of the request and its ceiling, never more. Only `full` exists
 // now: values cross as `encode` writes them. A later policy that says less, such as one that sends
 // only each value's shape, joins `ValuePolicy` and the rank below, and `encodeAt` gains its case.
-import { type Encoded, type EncodeOptions, encode } from "./encoder";
+import { type Encoded, type EncodeOptions, encode, encodeSources } from "./encoder";
 import type { ValuePolicy } from "./protocol";
 
 // Increasing disclosure: the clamp depends on this order alone.
@@ -18,5 +18,17 @@ export const encodeAt = (policy: ValuePolicy, value: unknown, options: EncodeOpt
   switch (policy) {
     case "full":
       return encode(value, options);
+  }
+};
+
+/** Encodes `value` at `policy`, each Sorus source in it with what Sorus knows of it. */
+export const encodeSourcesAt = (
+  policy: ValuePolicy,
+  value: unknown,
+  options: EncodeOptions
+): Encoded => {
+  switch (policy) {
+    case "full":
+      return encodeSources(value, options);
   }
 };

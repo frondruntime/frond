@@ -73,6 +73,9 @@ while writing code.
       for the `runtimeId`, `read_state` for each `node` and `keyText`, then
       `read_node`, `read_events`, or `search_log`; `call_operation`,
       `refresh`, `invalidate`, `retry`, and `evict` act on it.
+    - To learn what changed a value, attach with `sorus: { writes: true }`
+      and search the log with `kind: "write"`; `read_node` with
+      `sorus: "deep"` shows who reads each box.
 
 ### In a test
 

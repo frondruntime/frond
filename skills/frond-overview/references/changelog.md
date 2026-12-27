@@ -3,10 +3,23 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/changelog.md.
 
-Sections: 1.0.0-beta.2, 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
+Sections: Since 1.0.0-beta.2, 1.0.0-beta.2, 1.0.0-beta.1, 1.0.0-beta.0, 1.0.0-alpha.2, 1.0.0-alpha.1, 1.0.0-alpha.0.
 
 During the alpha and the beta, a release may break code. Each change below says what an app writes now; the
 pages it links show the current API, with no migration guide.
+
+## Since 1.0.0-beta.2
+
+- The hub's `read_node` takes `sorus: "deep"`, which shows each Sorus box, computed value, atom, and
+  collection in a node's value with its path, readers, dependencies, and stages.
+  [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- An attachment made with `sorus: { writes: true }` sends each Sorus update to the hub's log, where
+  `search_log` with `kind: "write"` shows what it changed, before and after. `list_runtimes` shows
+  `writes`. `sorus.shape` is now optional. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- The hub shows the realm a Sorus model holds as `{ "_tag": "EncodedRealm" }`, where it wrote out
+  Sorus's internals. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- A follower's read answers `HubUnreachable` when the hub it follows stops while answering it, where
+  it answered `HubAnswerUnreadable`.
 
 ## 1.0.0-beta.2
 

@@ -3,7 +3,8 @@
 The headless devtools hub for Frond: a Bun process that apps attach their runtimes to, and that a
 coding agent launches as an MCP server and reads over its stdin and stdout. It has no UI, no
 subcommands and no status command. It keeps each runtime's log, its newest events with the failure
-reports and log lines its attachment's tap sends, and asks an attached runtime for its state when
+reports and log lines its attachment's tap sends and, when the app turns them on, its Sorus
+writes, and asks an attached runtime for its state when
 an agent reads it.
 
 ## Connect an agent
@@ -143,19 +144,41 @@ ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
 });
 ```
 
+The app turns its write log on at attach, with `sorus: { writes: true }` and its `realm`. Each
+landed Sorus update then crosses as a `write` record of the log: what it changed, before and after,
+each box, collection and atom named by the node instances and the paths it stands at. It is off by
+default, since after every update the app looks through the values its nodes hold, which takes
+milliseconds once they hold thousands of boxes, and the records take room in the same backlog and
+ring as events.
+
 ## Tools
 
 Every read tool is marked read-only, non-destructive, idempotent, and closed-world.
 
 | Tool | Takes | Answers |
 | --- | --- | --- |
-| `list_runtimes` | nothing | `{ ringSize, runtimes: [{ runtime, runtimeId, values, attached, fill, dropped }] }`: every runtime the hub heard from, attached or not. |
+| `list_runtimes` | nothing | `{ ringSize, runtimes: [{ runtime, runtimeId, values, actions, writes, attached, fill, dropped }] }`: every runtime the hub heard from, attached or not; `writes` tells whether its Sorus writes are in its log. |
 | `read_state` | `runtime` | `{ instances }`: each instance not at rest, with its `node`, its `keyText`, empty for a singleton, its `key`, `incarnation`, `state`, `call` and `live` when present, `busy`, `landedAt` when its value has landed, and the `node` and `keyText` of each of its `dependencies`, without its value, failure, defect, params or refresh state. An instance at rest, never read or evicted, is not listed. |
-| `read_node` | `runtime`, `node`, `keyText` | The one instance in full, as the attachment encoded it: a Sorus box as its value, a `Frond.Sensitive` as `"<redacted>"`. |
+| `read_node` | `runtime`, `node`, `keyText`, `sorus?` | The one instance in full, as the attachment encoded it: a Sorus box as its value, a `Frond.Sensitive` as `"<redacted>"`. With `sorus: "deep"`, each box, computed value, atom and collection in its value reads instead as `{ _tag: "EncodedSource", kind, path, name?, value, observers, dependencies, lastReason?, stages }`: `path` is where it stands in the value, and the rest is what `Source.inspect` answers, so `dependencies` are names and an unnamed one is `"<anonymous>"`. |
 | `read_events` | `runtime`, `limit?`, `afterIndex?`, `tag?`, `node?` | `{ events, lastIndex, fill, dropped }`: the newest `limit` events (200), oldest first, only those of log records whose `index` is greater than `afterIndex` when given, each as the runtime emitted it; `lastIndex` is the index of the newest record the hub held, the cursor for the next poll. The index keeps counting when another runtime takes the name, whose events start again at `seq` 1. `tag` keeps only events of that `_tag`, and `node` only events of that node, which leaves workflow events out; `limit` and `afterIndex` apply to what they keep. |
 | `read_timeline` | `runtime`, `node`, `keyText`, `incarnation?`, `job?`, `limit?`, `afterIndex?` | What `read_events` answers, for one instance: with `incarnation`, only that incarnation's work; with `job`, only that job's start and end; with neither, all the hub kept of the instance. |
 | `read_sorus_snapshot` | `runtime` | `{ snapshot }`: `read.snapshot` of the Sorus shape the app declared at attach, `sorus: { shape }`, read untracked in its realm now and encoded; what Sorus threw, encoded, for a shape it cannot read. `SorusNotDeclared` when the app declared none. The moment only, no history. |
-| `search_log` | `runtime`, `kind?`, `text?`, `node?`, `incarnation?`, `code?`, `level?`, `afterIndex?`, `limit?` | `{ records, fill, dropped }`: the runtime's whole log, events, failure reports and log lines in the order they arrived, each as `{ index, kind, event \| report \| log }`. `index` is the hub's, one per record of the runtime. `node` and `incarnation` read an event's own fields, a report's `node`, or a log line's `frond.node` and `frond.incarnation` annotations; `code` keeps reports and `level` log lines only; `text` keeps the records whose JSON holds it, ignoring case. |
+| `search_log` | `runtime`, `kind?`, `text?`, `node?`, `incarnation?`, `code?`, `level?`, `afterIndex?`, `limit?` | `{ records, fill, dropped }`: the runtime's whole log, events, failure reports, log lines and Sorus writes in the order they arrived, each as `{ index, kind, event \| report \| log \| write }`. `index` is the hub's, one per record of the runtime. `node` and `incarnation` read an event's own fields, a report's `node`, a log line's `frond.node` and `frond.incarnation` annotations, or any source a write changed; `code` keeps reports and `level` log lines only; `text` keeps the records whose JSON holds it, ignoring case. |
+
+A write record is one landed update: `{ at, name?, stages, boxes, collections, atoms }`. `at` is when it
+landed, `name` the update's own name, and `stages` the names of the stages it landed, an
+operation's stage being named after the operation. Each of `boxes` is
+`{ places, name?, before, after }`; each of `collections` has `rows`, the changed rows as
+`{ key, before?, after? }`, and `reordered`, whether its keys changed, in place of `before` and
+`after`; and each of `atoms` has neither. `places` lists `{ node, keyText, incarnation, path }` for
+each instance whose value holds the source once the update has landed, and `{ path }` for the
+declared shape. A computed value is not looked into. A source found nowhere is listed by its Sorus
+`name` with no places, and left out when it has none, since the runtime's own boxes look the same:
+so is the box of a row the same update removed, and one found nowhere before that was since put in
+a plain array or map, until an update of another source has the app looked through. `places`, and a
+box nested in a `before` value, read as they are when the attachment hears of the update, after any
+update listener added before it. A value longer than 10,000 characters of JSON reads
+`{ _tag: "EncodedTooLong", characters }`.
 
 A node's event carries its `node`, `keyText` and `incarnation`, and a job's event its `job`; a
 workflow's event carries its `workflow` and `run` and no `node`. `node` and `keyText` join an
@@ -163,7 +186,8 @@ instance in `read_state` to its events, and incarnation and job numbers are the 
 never repeated in it. `read_state` and `read_node` ask the runtime itself, so they need it
 attached; `read_events`, `read_timeline` and `search_log` answer from what the hub kept. A
 report's `node` and `work.job` join it to the events of the work that met it. `fill` and `dropped`
-count the records of the whole log, events, reports and log lines together.
+count the records of the whole log together, whatever their kind; a loss before the hub is counted
+when the next event, record of the tap or write, whichever was lost, arrives.
 
 ### Write tools
 
@@ -204,7 +228,7 @@ says what to do next:
 | `NodeNotFound` | The runtime's snapshot has no instance of that node and key text; `read_state` lists them. |
 | `SorusNotDeclared` | The app declared no Sorus shape, or no realm, at attach; `read_node` still reads the boxes in a node's value. |
 | `ActionRefused` | The app did not act, with a `reason`: `ActionsOff`, `NodeNotOffered`, `InstanceNotFound`, `OperationNotFound`, `NoRefresh` or `StaticValidity`. |
-| `HubUnreachable` | A follower's owner did not answer: it exited. Restart this MCP server, or start another `frond-hub`. |
+| `HubUnreachable` | A follower's owner did not answer: it exited, or was stopping while it answered. Restart this MCP server, or start another `frond-hub`. |
 | `HubAnswerUnreadable` | A follower found a program on the port that is not a hub of this version. Use `--port` for a free port. |
 
 ## Read routes
@@ -218,7 +242,7 @@ value with status 200, or its failure's `{ _tag, message }` with a non-2xx statu
 | `/read/hub` | `{ hub: "frond-hub", version }`, `version` being `Protocol.version`, so a follower tells a hub from another program. |
 | `/read/runtimes` | What `list_runtimes` answers. |
 | `/read/state?runtime=` | What `read_state` answers. |
-| `/read/node?runtime=&instance=` | What `read_node` answers. |
+| `/read/node?runtime=&node=&keyText=&sorus=` | What `read_node` answers. |
 | `/read/events?runtime=&limit=&afterIndex=&tag=&node=&instance=&incarnation=&job=` | What `read_events` and `read_timeline` answer; every parameter but `runtime` may be left out. |
 | `/read/sorus?runtime=` | What `read_sorus_snapshot` answers. |
 | `/read/log?runtime=&kind=&text=&node=&instance=&code=&level=&afterIndex=&limit=` | What `search_log` answers; every parameter but `runtime` may be left out. |

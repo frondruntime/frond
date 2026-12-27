@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Frond } from "@frondruntime/core";
 import { Testing } from "@frondruntime/core/testing";
-import { Box, Collection, Computed, Realm } from "@frondruntime/sorus";
+import { Atom, Box, Collection, Computed, Model, Realm } from "@frondruntime/sorus";
 import { Effect } from "effect";
-import { encode } from "../src/encoder";
+import { encode, encodeSources } from "../src/encoder";
 
 /** What `JSON.stringify` then `JSON.parse` make of a value. */
 const throughJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
@@ -46,6 +46,42 @@ describe("encode", () => {
       name: "Client",
       dependencies: { _tag: "EncodedUnreadable" },
       result: "ready",
+    });
+  });
+
+  test("follows each source's path, and tells the kinds apart", () => {
+    const realm = Realm.make();
+    const $count = Box.make(realm, 1);
+    const rows = Collection.make<string, { id: string; $done: Box<boolean> }>(realm, {
+      keyOf: (row) => row.id,
+    });
+    Realm.update(realm, (_read, write) => {
+      write.upsert(rows, { id: "b", $done: Box.make(realm, false) });
+    });
+    const value = {
+      $count,
+      $double: Computed.make(realm, (read) => read($count) * 2),
+      atom: Atom.make(realm),
+      list: [$count],
+      rows,
+    };
+    expect(encodeSources(value, { realm })).toMatchObject({
+      $count: { kind: "box", path: "$count", value: 1 },
+      $double: { kind: "computed", value: 2 },
+      atom: { kind: "atom" },
+      list: [{ kind: "box", path: "list[0]" }],
+      rows: { kind: "collection", value: [{ id: "b", $done: { path: "rows[b].$done" } }] },
+    });
+  });
+
+  test("writes the realm a model holds as a marker", () => {
+    const realm = Realm.make();
+    class Cart extends Model.Class {
+      readonly $total = Box.make(this.realm, 3);
+    }
+    expect(encode(new Cart(realm), { realm })).toStrictEqual({
+      realm: { _tag: "EncodedRealm" },
+      $total: 3,
     });
   });
 
