@@ -120,3 +120,15 @@ export const contracts = (runtime: Frond.Runtime) => {
   const revision: Computed<number> = runtime.handle(Draft).revision;
   return revision;
 };
+
+// Only an operation is handed a revision: a refresh or live body has none to compare.
+export const bodiesWithoutRevision = (
+  refresh: Frond.RefreshContext<{ text: Box<string> }>,
+  live: Frond.LiveContext<{ text: Box<string> }>
+) => {
+  // @ts-expect-error a refresh body reads no revision
+  const fromRefresh: number = refresh.revision;
+  // @ts-expect-error a live body reads no revision
+  const fromLive: number = live.revision;
+  return [fromRefresh, fromLive];
+};

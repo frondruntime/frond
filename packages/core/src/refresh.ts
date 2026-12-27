@@ -33,7 +33,7 @@ export interface RefreshContext<
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
-> extends Omit<OperationContext<A, Views, K, P>, "validity"> {
+> extends Omit<OperationContext<A, Views, K, P>, "validity" | "revision"> {
   /** The node's live validity, including marks made while the refresh body runs. */
   readonly validity: { readonly state: Computed<ValidityState> };
   /**
