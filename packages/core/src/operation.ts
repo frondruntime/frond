@@ -15,7 +15,7 @@
 // The required `timeout` bounds the body's run and adds `TimedOut` to its failures, unless it is
 // `"unbounded"`.
 import type { Realm } from "@frondruntime/sorus-effect";
-import { Effect, type Scope } from "effect";
+import { Effect, type Schema, type Scope } from "effect";
 import type { Publish } from "./channel";
 import type { DependencyViews, NoDependencies } from "./dependency";
 import type { Journal } from "./journal";
@@ -78,8 +78,14 @@ export interface OperationContext<
   readonly validity: Pick<Validity<V>, "state">;
 }
 
+/**
+ * A schema of an operation's or a workflow's input: its decoded side is the input the body takes,
+ * from any encoded side, decoded with no service.
+ */
+export type InputSchema<I = unknown> = Schema.Codec<I, unknown, never, unknown>;
+
 /** What an operation takes beside its body. */
-export interface OperationOptions<T = Timeout> {
+export interface OperationOptions<T = Timeout, I = never> {
   /** What a call does when another call of the node runs or waits. Every operation names one. */
   readonly admission: Admission;
   /**
@@ -97,6 +103,13 @@ export interface OperationOptions<T = Timeout> {
    * failures are untouched.
    */
   readonly defects?: "opaque";
+  /**
+   * The input's schema, which types the body's input parameter. A call whose input fails the
+   * schema's type side, its checks included, dies before its body runs; the devtools hub decodes
+   * the JSON it is handed with it, and shows it as JSON Schema. Left out, the body's own parameter
+   * types the input, and nothing checks it.
+   */
+  readonly input?: InputSchema<I>;
 }
 
 /**
@@ -121,6 +134,8 @@ export interface Operation<
   ): Effect.Effect<Output, Failure, Scope.Scope | Journal>;
   readonly admission: Admission;
   readonly opaque: boolean;
+  /** The input's schema, when the operation declares one. */
+  readonly input: InputSchema | undefined;
 }
 
 /** The failure a body that yields `Yielded` can end in, read as `Effect.gen` reads it. */
@@ -158,6 +173,8 @@ export interface OperationFor<
   // A call signature, so the record hands each body its context, and nothing of its answer.
   (ctx: OperationContext<A, Views, K, P, V>, input: never): unknown;
   readonly admission: Admission;
+  // Optional here, so a function made otherwise is refused by the line below alone.
+  readonly input?: InputSchema | undefined;
   // Only `Frond.Operation` answers it, so a function made otherwise is refused at its own line.
   readonly "frond: declare an operation with Frond.Operation(body, { admission, timeout })": true;
 }
@@ -256,11 +273,14 @@ export const Operation = <
   P = undefined,
   V extends ValidityPolicy = "static",
   T extends Timeout = Timeout,
+  // Read from `options.input` before the body is typed; `never` without one, which types nothing.
+  I = never,
 >(
-  // The intersection hands the body its context, and checks it against nothing but itself.
+  // The intersection hands the body its context and the schema's input, and checks it against
+  // nothing but itself.
   // biome-ignore lint/suspicious/noExplicitAny: an answer of `unknown` reads the body early
-  body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: never) => any),
-  options: OperationOptions<T>
+  body: F & ((ctx: OperationContext<A, Views, K, P, V>, input: I) => any),
+  options: OperationOptions<T, I>
 ): OperationOf<F, T, A, Views, K, P, V> => {
   // An options object left out reads as a timeout left out, which `timeoutOf` refuses.
   const timeout = timeoutOf(options?.timeout, "an operation");
@@ -278,5 +298,6 @@ export const Operation = <
   return Object.assign(run, {
     admission: options.admission,
     opaque: options.defects === "opaque",
+    input: options.input,
   }) as unknown as OperationOf<F, T, A, Views, K, P, V>;
 };

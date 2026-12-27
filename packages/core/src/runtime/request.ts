@@ -42,6 +42,10 @@ export const requestOn = <X>(
 const unknownOperation = (name: string): Error =>
   new Error(`frond: a call named the operation ${name}, which its node does not declare`);
 
+// The message names the node and the operation only: the input may carry what a report must not.
+const refusedInput = (node: string | undefined, name: string): Error =>
+  new Error(`frond: ${node ?? "a node"}.${name} was called with an input its schema refuses`);
+
 // The demand is posted and its cleanup installed in one step. A reader that leaves before its
 // demand's job runs starts nothing; one that leaves later is not answered, and the acquire it
 // started runs to its end, since the node owns it.
@@ -105,6 +109,11 @@ export const place =
     const operation = shared.operations.get(name);
     if (operation === undefined) {
       resume(Effect.die(unknownOperation(name)));
+      return undefined;
+    }
+    // The input is checked before it is placed, so a refused call takes no turn and runs no body.
+    if (operation.accepts !== undefined && !operation.accepts(taken.value)) {
+      resume(Effect.die(refusedInput(shared.options.name, name)));
       return undefined;
     }
     const placed = addCall(

@@ -282,7 +282,8 @@ export interface Runtime extends AsyncDisposable {
    */
   readonly workflow: <A, F extends ReadError, I>(
     workflow: Workflow<A, F, I>,
-    ...input: undefined extends I ? [input?: I] : [input: I]
+    // The workflow alone fixes the input's type: inferred from the input too, a literal there widens.
+    ...input: undefined extends I ? [input?: NoInfer<I>] : [input: NoInfer<I>]
   ) => Effect.Effect<A, F | ReadError<never>>;
   /**
    * Every instance not at rest, in the order it last left rest, as it stands now: its node, key,

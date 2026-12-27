@@ -9,6 +9,7 @@
 // update. `recover` is how an author puts things right when a step failed after an earlier one
 // wrote, since nothing undoes that write on its own.
 import type { Cause, Effect } from "effect";
+import type { InputSchema } from "./operation";
 import type { ReadError } from "./runtime/answer";
 import type { Runtime } from "./runtime/runtime";
 
@@ -23,6 +24,13 @@ export interface WorkflowSpec<A, F extends ReadError, I = undefined> {
    * input, not the same name, so two definitions that share a name run apart.
    */
   readonly name: string;
+  /**
+   * The input's schema, which types the program's and `recover`'s input. A run whose input fails
+   * the schema's type side, its checks included, dies before it is queued: neither the program nor
+   * `recover` runs. The devtools hub decodes the JSON it is handed with it. Left out, the program's
+   * own parameter types the input, and nothing checks it.
+   */
+  readonly input?: InputSchema<I>;
   /**
    * The steps, over the handles of the runtime the run belongs to, handed the run's input. It fails
    * only with a `ReadError`, as every call does, so a failure of its own is written as `Failed`.
@@ -57,4 +65,5 @@ export const define = <A, F extends ReadError = never, I = undefined>(
     name: spec.name,
     program: spec.program,
     recover: spec.recover,
+    ...(spec.input === undefined ? {} : { input: spec.input }),
   });

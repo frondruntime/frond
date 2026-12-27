@@ -27,13 +27,14 @@ A component handler or any code outside Effect runs a call with `Frond.runEffect
 - Admission happens when a call is made, before its body runs, so a `latest` call whose body then fails or refuses its input has already superseded the running call.
 - Refuse a submit made against a value the node has moved past by comparing revisions: the draft keeps `peek(handle.revision)` as it opens, the submit takes it as input, and the body fails with a conflict when `context.revision` differs. `context.revision` is read as the body starts, after the call's turn came, so a refresh or a stage that landed while the call waited counts. A write through `Realm.update` does not move the revision, so a draft written that way never conflicts with itself.
 - Plain-data input is taken as a frozen copy and matched by its contents. Any other input, such as a `Blob` or a function, reaches the body as given and matches only the same object.
+- Give an operation an `input` schema when something other than typed code calls it, such as the devtools hub, or when the type alone does not say what a body may take, such as an amount above zero. The schema types the body's input, so leave the parameter unannotated. A call whose input fails the schema's type side, its checks included, dies before admission: it takes no turn and runs no body. The devtools hub shows the schema as JSON Schema and decodes the JSON it is handed with it. Without a schema nothing checks the input.
 
 ## Answers
 
 | Call | Answers |
 | --- | --- |
 | `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
-| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `defects: "opaque"` keeps a defect's text out of every outlet ([Observability](../tools/observability.md)). |
+| `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `input`, an Effect `Schema` whose type is the input, checks each call and decodes the hub's JSON; `defects: "opaque"` keeps a defect's text out of every outlet ([Observability](../tools/observability.md)). |
 | `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `revision`, `publish` ([Live work](live.md)), `validity.state` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
 | `Frond.Journal.stage(section, options)` | Runs `section(stage)` with a new Sorus stage and answers what the section answers. The stage lands as the section succeeds and drops as it fails. `{ optimistic: true }` shows its writes while the section runs ([Optimistic operations](optimistic.md)); only a stage opened directly in the body takes it. A stage opened inside another lands into it. |
 | `Frond.Journal.update(stage, recipe)` | Adds the writes of `recipe(read, write)` to `stage`, an Effect of nothing. |

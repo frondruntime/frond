@@ -19,7 +19,7 @@
 // way to change them; its acquire and every body read the params as `ctx.params`. Its live body,
 // when it declares one, runs from `Ready` until its incarnation ends; `live.ts` says how.
 import type { Realm, RealmService } from "@frondruntime/sorus-effect";
-import type { Effect, Scope } from "effect";
+import { type Effect, Schema, type Scope } from "effect";
 import type { Publish, Subscribe } from "./channel";
 import type {
   DeclaredDependencies,
@@ -44,6 +44,7 @@ import {
   type Admission,
   type FailureYielded,
   generated,
+  type InputSchema,
   type Operation,
   type OperationChecked,
   type OperationFor,
@@ -185,6 +186,17 @@ export const nodeName = (node: { readonly [definitionKey]: { readonly name: stri
   node[definitionKey].name;
 
 /**
+ * A node class's operations, by name in declaration order, each with its input's schema, or
+ * `undefined` for one declared without. Takes any class `Frond.Node` made, whatever its types.
+ */
+export const operationInputs = (node: {
+  readonly [definitionKey]: {
+    readonly operations: ReadonlyMap<string, { readonly input?: InputSchema }>;
+  };
+}): ReadonlyMap<string, InputSchema | undefined> =>
+  new Map([...node[definitionKey].operations].map(([name, { input }]) => [name, input]));
+
+/**
  * The operations a node whose result is `A` and whose dependencies are seen as `Views` may
  * declare, keyed by the name a consumer calls.
  */
@@ -211,6 +223,10 @@ export interface OperationDefinition<A> {
   readonly admission: Admission;
   /** Whether a defect of the body is replaced by one that names only the node and the body. */
   readonly opaque: boolean;
+  /** The input's schema, when the operation declares one. */
+  readonly input?: InputSchema;
+  /** Whether an input passes the schema's type side, checks included; absent without a schema. */
+  readonly accepts?: (input: unknown) => boolean;
 }
 
 /** A refresh as the runtime runs it, whatever params and dependencies it was declared with. */
@@ -572,6 +588,10 @@ export const Node = <
           body: declared as OperationDefinition<A>["body"],
           admission: declared.admission,
           opaque: declared.opaque,
+          // The checker is built once per class, not once per call.
+          ...(declared.input === undefined
+            ? {}
+            : { input: declared.input, accepts: Schema.is(declared.input) }),
         },
       ])
     ),
