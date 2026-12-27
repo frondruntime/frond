@@ -80,11 +80,15 @@ export const readsClient = (reads: HubReads): TestClient => ({
         return answerOf(reads.readSorus({ runtime }));
       case "search_log":
         return answerOf(reads.searchLog({ runtime, ...input }));
+      case "list_actions":
+        return answerOf(reads.listActions({ runtime }));
       case "evict":
       case "retry":
       case "invalidate":
       case "refresh":
-      case "call_operation": {
+      case "call_operation":
+      case "open_node":
+      case "run_workflow": {
         const { runtime: _runtime, runtimeId, ...fields } = input;
         const tags = {
           evict: "Evict",
@@ -92,6 +96,8 @@ export const readsClient = (reads: HubReads): TestClient => ({
           invalidate: "Invalidate",
           refresh: "Refresh",
           call_operation: "Call",
+          open_node: "OpenNode",
+          run_workflow: "RunWorkflow",
         } as const;
         const action = { _tag: tags[name], ...fields } as unknown as Protocol.Action;
         return answerOf(reads.act({ runtime, runtimeId: String(runtimeId), action }));

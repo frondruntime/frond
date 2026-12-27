@@ -6,14 +6,16 @@ import { Frond } from "@frondruntime/core";
 import { Testing, type TestRuntime } from "@frondruntime/core/testing";
 import {
   type AnyNodeClass,
+  type AnyWorkflow,
   ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED as attachDevtools,
 } from "@frondruntime/devtools";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Schema } from "effect";
 import {
   type Answer,
   eventually,
   failureOf,
   followerOf,
+  openFake,
   run,
   startHub,
   successOf,
@@ -21,6 +23,19 @@ import {
 } from "./hubTestFixtures";
 
 const counts = { acquires: 0, refreshes: 0 };
+
+/** Waits until the hub lists `runtime` as attached. */
+const untilAttached = (client: TestClient, runtime: string) =>
+  eventually(
+    async () =>
+      (
+        successOf(await client.call("list_runtimes"))["runtimes"] as ReadonlyArray<{
+          readonly runtime: string;
+          readonly attached: boolean;
+        }>
+      ).find((each) => each.runtime === runtime),
+    (summary) => summary?.attached === true
+  );
 
 class Desk extends Frond.Node(
   {
@@ -167,11 +182,64 @@ class Turnstile extends Frond.Node(
   }
 ) {}
 
+// An operation whose input arrives as JSON text for its count, which the hub decodes to a number.
+class Kiosk extends Frond.Node(
+  {
+    name: "Kiosk",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<string>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* () {
+        return yield* Effect.succeed("open");
+      },
+      { timeout: "unbounded" }
+    ),
+    operations: {
+      order: Frond.Operation(
+        function* (_ctx, order: { readonly count: number }) {
+          return yield* Effect.succeed({ doubled: order.count * 2 });
+        },
+        {
+          timeout: "unbounded",
+          admission: "queue",
+          input: Schema.Struct({ count: Schema.NumberFromString }),
+        }
+      ),
+    },
+  }
+) {}
+
+// A workflow that waits for the test to open its gate, counting each run that started.
+const runs = { started: 0, open: Deferred.makeUnsafe<void>() };
+
+const signOut = Frond.Workflow.define({
+  name: "signOut",
+  input: Schema.Struct({ reason: Schema.String }),
+  program: (_runtime, input) =>
+    Effect.gen(function* () {
+      runs.started += 1;
+      yield* Deferred.await(runs.open);
+      return `signed out: ${input.reason}`;
+    }),
+  recover: () => Effect.void,
+});
+
+// A second workflow that declares signOut's name, which the hub cannot tell apart from it.
+const otherSignOut = Frond.Workflow.define({
+  name: "signOut",
+  program: () => Effect.succeed("other"),
+  recover: () => Effect.void,
+});
+
 const cleanups: Array<() => Promise<unknown>> = [];
 
 afterEach(async () => {
   gate.open = Deferred.makeUnsafe<void>();
   gate.passed = 0;
+  runs.started = 0;
+  runs.open = Deferred.makeUnsafe<void>();
   counts.acquires = 0;
   counts.refreshes = 0;
   for (const cleanup of cleanups.splice(0).reverse()) {
@@ -180,7 +248,10 @@ afterEach(async () => {
 });
 
 /** A hub, a follower of it, and a runtime attached to it offering `nodes`. */
-const attachedWith = async (nodes?: ReadonlyArray<AnyNodeClass>) => {
+const attachedWith = async (
+  nodes?: ReadonlyArray<AnyNodeClass>,
+  workflows?: ReadonlyArray<AnyWorkflow>
+) => {
   const hub = await startHub();
   cleanups.push(hub.stop);
   const client = await followerOf(hub.readUrl);
@@ -191,7 +262,14 @@ const attachedWith = async (nodes?: ReadonlyArray<AnyNodeClass>) => {
     name: "shop",
     realm: runtime.realm,
     reconnectDelay: "10 millis",
-    ...(nodes === undefined ? {} : { actions: { nodes } }),
+    ...(nodes === undefined && workflows === undefined
+      ? {}
+      : {
+          actions: {
+            ...(nodes === undefined ? {} : { nodes }),
+            ...(workflows === undefined ? {} : { workflows }),
+          },
+        }),
   });
   cleanups.push(attachment.close);
   await eventually(
@@ -613,5 +691,203 @@ describe("the hub's write tools", () => {
       }),
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe("the hub's catalog tools", () => {
+  test("list_actions shows each offered operation's and workflow's input as JSON Schema", async () => {
+    const { client } = await attachedWith([Desk, Kiosk], [signOut]);
+    const catalog = successOf(await client.call("list_actions", { runtime: "shop" }));
+    expect(catalog).toMatchObject({
+      nodes: [
+        { name: "Desk", operations: [{ name: "book", input: "unknown" }] },
+        {
+          name: "Kiosk",
+          operations: [
+            {
+              name: "order",
+              input: {
+                dialect: "draft-2020-12",
+                schema: { type: "object", properties: { count: { type: "string" } } },
+              },
+            },
+          ],
+        },
+      ],
+      workflows: [
+        {
+          name: "signOut",
+          input: {
+            dialect: "draft-2020-12",
+            schema: { type: "object", properties: { reason: { type: "string" } } },
+          },
+        },
+      ],
+    });
+  });
+
+  test("open_node makes and reads an offered instance at a key given as JSON", async () => {
+    const { client, runtime } = await attachedWith([Seat, Lamp]);
+    const seat = successOf(
+      await client.call("open_node", {
+        runtime: "shop",
+        runtimeId: runtime.id,
+        node: "Seat",
+        key: { row: "B", number: 3 },
+      })
+    );
+    expect(seat["outcome"]).toStrictEqual({
+      _tag: "Success",
+      value: { keyText: '{"number":3,"row":"B"}', result: { seat: "B3" } },
+    });
+    const lamp = successOf(
+      await client.call("open_node", { runtime: "shop", runtimeId: runtime.id, node: "Lamp" })
+    );
+    expect(lamp["outcome"]).toStrictEqual({
+      _tag: "Success",
+      value: { keyText: "", result: "on" },
+    });
+    // The instance it opened is the one the runtime lists, at the key text it answered.
+    expect(await aimOf(client, "Seat")).toStrictEqual({
+      node: "Seat",
+      keyText: '{"number":3,"row":"B"}',
+    });
+    // A key that is not plain data fails as any caller's would, without opening anything.
+    const bad = successOf(
+      await client.call("open_node", {
+        runtime: "shop",
+        runtimeId: runtime.id,
+        node: "Lamp",
+        key: { extra: true },
+      })
+    );
+    expect(bad["outcome"]).toMatchObject({ _tag: "Failure" });
+    expect(
+      refusalOf(
+        await client.call("open_node", { runtime: "shop", runtimeId: runtime.id, node: "Desk" })
+      )
+    ).toBe("NodeNotOffered");
+  });
+
+  test("open_node refuses a name that two offered classes declare", async () => {
+    const { client, runtime } = await attachedWith([Desk, OtherDesk]);
+    expect(
+      refusalOf(
+        await client.call("open_node", { runtime: "shop", runtimeId: runtime.id, node: "Desk" })
+      )
+    ).toBe("AmbiguousName");
+    expect(counts.acquires).toBe(0);
+  });
+
+  test("call_operation decodes its input with the operation's schema and refuses a mismatch", async () => {
+    const { client, runtime } = await attachedWith([Kiosk]);
+    await run(runtime.handle(Kiosk).read);
+    const aim = await aimOf(client, "Kiosk");
+    const answer = successOf(
+      await client.call("call_operation", {
+        runtime: "shop",
+        runtimeId: runtime.id,
+        ...aim,
+        operation: "order",
+        input: { count: "21" },
+      })
+    );
+    expect(answer["outcome"]).toStrictEqual({ _tag: "Success", value: { doubled: 42 } });
+    const refused = await client.call("call_operation", {
+      runtime: "shop",
+      runtimeId: runtime.id,
+      ...aim,
+      operation: "order",
+      input: { count: 21 },
+    });
+    expect(refusalOf(refused)).toBe("InputRefused");
+  });
+
+  test("run_workflow decodes its input, runs it, and joins a run of equal input", async () => {
+    const { client, runtime } = await attachedWith([], [signOut]);
+    const call = () =>
+      client.call("run_workflow", {
+        runtime: "shop",
+        runtimeId: runtime.id,
+        workflow: "signOut",
+        input: { reason: "idle" },
+      });
+    const first = call();
+    const second = call();
+    await eventually(
+      async () => runs.started,
+      (started) => started === 1
+    );
+    await run(Deferred.succeed(runs.open, undefined));
+    for (const answer of await Promise.all([first, second])) {
+      expect(successOf(answer)["outcome"]).toStrictEqual({
+        _tag: "Success",
+        value: "signed out: idle",
+      });
+    }
+    expect(runs.started).toBe(1);
+    expect(
+      refusalOf(
+        await client.call("run_workflow", {
+          runtime: "shop",
+          runtimeId: runtime.id,
+          workflow: "signOut",
+          input: { reason: 7 },
+        })
+      )
+    ).toBe("InputRefused");
+    expect(
+      refusalOf(
+        await client.call("run_workflow", {
+          runtime: "shop",
+          runtimeId: runtime.id,
+          workflow: "signIn",
+        })
+      )
+    ).toBe("WorkflowNotOffered");
+  });
+
+  test("run_workflow refuses a name that two offered workflows declare", async () => {
+    const { client, runtime } = await attachedWith([], [signOut, otherSignOut]);
+    expect(
+      refusalOf(
+        await client.call("run_workflow", {
+          runtime: "shop",
+          runtimeId: runtime.id,
+          workflow: "signOut",
+          input: { reason: "idle" },
+        })
+      )
+    ).toBe("AmbiguousName");
+    expect(runs.started).toBe(0);
+  });
+
+  test("refuses open_node and run_workflow toward an attachment that sent no catalog", async () => {
+    const hub = await startHub();
+    cleanups.push(hub.stop);
+    const client = await followerOf(hub.readUrl);
+    const fake = await openFake(hub.attachUrl);
+    cleanups.push(fake.close);
+    fake.send({
+      _tag: "Hello",
+      version: 2,
+      name: "old",
+      runtimeId: "runtime_1_000000",
+      values: "full",
+      actions: ["Desk"],
+    });
+    await untilAttached(client, "old");
+    for (const [tool, input] of [
+      ["open_node", { node: "Desk" }],
+      ["run_workflow", { workflow: "signOut" }],
+    ] as const) {
+      const answer = await client.call(tool, {
+        runtime: "old",
+        runtimeId: "runtime_1_000000",
+        ...input,
+      });
+      expect(refusalOf(answer)).toBe("ActionUnsupported");
+    }
+    expect(failureOf(await client.call("list_actions", { runtime: "old" }))).toBe("CatalogNotSent");
   });
 });

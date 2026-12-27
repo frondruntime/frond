@@ -304,12 +304,15 @@ Habits from other state libraries, and what Frond does in their place.
     - Nothing checks the environment, the names carry the warning, and
       snapshots hold keys, params, values, and failures. `Frond.Sensitive`
       values encode as `"<redacted>"`.
-    - Actions run only on node classes passed in `actions.nodes`; without
-      it every action is refused. Create the tap before the runtime.
+    - Actions run only on node classes passed in `actions.nodes` and
+      workflows passed in `actions.workflows`; without them every action is
+      refused. Create the tap before the runtime.
     - An agent reads a running app through the hub's tools: `list_runtimes`
       for the `runtimeId`, `read_state` for each `node` and `keyText`, then
       `read_node`, `read_events`, or `search_log`; `call_operation`,
-      `refresh`, `invalidate`, `retry`, and `evict` act on it.
+      `refresh`, `invalidate`, `retry`, and `evict` act on it. `list_actions`
+      shows what was offered and each input's schema; `open_node` opens an
+      instance at a JSON key, and `run_workflow` runs a workflow.
     - To learn what changed a value, attach with `sorus: { writes: true }`
       and search the log with `kind: "write"`; `read_node` with
       `sorus: "deep"` shows who reads each box.

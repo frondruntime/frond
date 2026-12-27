@@ -8,6 +8,8 @@ import { RuntimeNotFound } from "./hub";
 import {
   ActAnswer,
   ActFailure,
+  ActionsAnswer,
+  ActionsFailure,
   EventsAnswer,
   HubAnswerUnreadable,
   type HubReads,
@@ -113,6 +115,8 @@ export const follow = (readUrl: string): Effect.Effect<HubReads> =>
 
     return {
       listRuntimes: () => read("/read/runtimes", {}, RuntimesAnswer, Schema.Never),
+      listActions: ({ runtime }) =>
+        read("/read/actions", { runtime }, ActionsAnswer, ActionsFailure),
       readState: ({ runtime }) => read("/read/state", { runtime }, StateAnswer, StateFailure),
       readNode: (input) => read("/read/node", { ...input }, NodeAnswer, NodeFailure),
       readEvents: (query) => read("/read/events", { ...query }, EventsAnswer, RuntimeNotFound),

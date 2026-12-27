@@ -5,7 +5,7 @@ From docs/public/tools/devtools.md.
 
 ## Example
 
-The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes`.
+The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes` and the workflows in `actions.workflows`.
 
 ```json
 { "mcpServers": { "frond": { "command": "frond-hub" } } }
@@ -58,7 +58,8 @@ export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
 ## Rules
 
 - Attach in local builds only. Nothing checks the environment, the names carry the warning, and snapshots hold keys, params, values, and failures. `Frond.Sensitive` values encode as `"<redacted>"`.
-- Actions run only on node classes passed in `actions.nodes`. Without it every action is refused, so a read-only hub needs no list.
+- Actions run only on node classes passed in `actions.nodes` and workflows passed in `actions.workflows`. Without them every action is refused, so a read-only hub needs no list.
+- Give an operation or workflow an `input` schema to let the hub check an agent's input. The hub decodes the JSON it is handed with the schema and refuses a mismatch before anything runs; without one, the input reaches the body as it came.
 - Create the tap before the runtime. A runtime takes its reporters and loggers at start, so an attachment made later cannot read them.
 - Take `runtimeId` from `list_runtimes`, and `node` and `keyText` from `read_state`. An action aimed at a runtime that replaced the attachment's name is refused.
 - `sorus: { writes: true }` logs each Sorus update, off by default because the app looks through its nodes' values after every one. It needs `realm`.
@@ -76,11 +77,11 @@ export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
 | `AttachOptions.sorus` | `shape`: the Sorus state `read_sorus_snapshot` reads. `writes`: whether updates go to the log. |
 | `encode(value, options)` | JSON-safe `Encoded` data; never throws. |
 | `Protocol` | `defaultPort` (17391), `defaultAttachUrl`, and the wire types. |
-| `AnyNodeClass` | A node class the app may offer in `actions.nodes`. |
-| `list_runtimes`, `read_state`, `read_node`, `read_events`, `read_timeline`, `read_sorus_snapshot`, `search_log` | Read tools: attachments, instances, one instance in full, retained events, and the log. |
+| `AnyNodeClass`, `AnyWorkflow` | A node class the app may offer in `actions.nodes`, and a workflow it may offer in `actions.workflows`. |
+| `list_runtimes`, `read_state`, `read_node`, `read_events`, `read_timeline`, `read_sorus_snapshot`, `search_log`, `list_actions` | Read tools: attachments, instances, one instance in full, retained events, the log, and what the app offered with each input's JSON Schema, or `"unknown"` where it declared none. |
 | `read_node` with `sorus: "deep"` | Each box, computed value, atom, and collection in the value with its `path`, `observers`, `dependencies`, and `stages`. |
 | `search_log` with `kind: "write"` | Sorus updates, each with its `stages` and each box, collection, and atom it changed: its `places` by `node` and `path`, and its value before and after. |
-| `evict`, `retry`, `invalidate`, `refresh`, `call_operation` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. |
+| `evict`, `retry`, `invalidate`, `refresh`, `call_operation`, `open_node`, `run_workflow` | Action tools, marked as writes. Each answers an `outcome` and an `afterIndex` to read from. `open_node` takes a `key` as JSON and answers the instance's `keyText` and `result`. |
 | `start(options?)` | From `@frondruntime/hub`: an Effect that starts a hub on 127.0.0.1 and answers a `Started` (`port`, `attachUrl`, `readUrl`) once it listens. Closing its scope stops it. Fails with `PortTaken`. |
 | `StartOptions` | `port` (default `Protocol.defaultPort`, 0 for any free port), `ringSize` (events kept per runtime, default 10,000), `answerTimeout` (default 5 seconds), `observe` (sees every frame and connection close, in order). |
 | `frond-hub --record <file>` | The owner writes its session to the file as JSON Lines, mode 0600; a follower writes nothing. The file holds the app's values with only `Frond.Sensitive` redacted, so keep it out of version control. |

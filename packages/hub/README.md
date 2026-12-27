@@ -159,10 +159,11 @@ Every read tool is marked read-only, non-destructive, idempotent, and closed-wor
 | --- | --- | --- |
 | `list_runtimes` | nothing | `{ ringSize, runtimes: [{ runtime, runtimeId, values, actions, writes, attached, fill, dropped }] }`: every runtime the hub heard from, attached or not; `writes` tells whether its Sorus writes are in its log. |
 | `read_state` | `runtime` | `{ instances }`: each instance not at rest, with its `node`, its `keyText`, empty for a singleton, its `key`, `incarnation`, `state`, `call` and `live` when present, `busy`, `landedAt` when its value has landed, and the `node` and `keyText` of each of its `dependencies`, without its value, failure, defect, params or refresh state. An instance at rest, never read or evicted, is not listed. |
-| `read_node` | `runtime`, `node`, `keyText`, `sorus?` | The one instance in full, as the attachment encoded it: a Sorus box as its value, a `Frond.Sensitive` as `"<redacted>"`. With `sorus: "deep"`, each box, computed value, atom and collection in its value reads instead as `{ _tag: "EncodedSource", kind, path, name?, value, observers, dependencies, lastReason?, stages }`: `path` is where it stands in the value, and the rest is what `Source.inspect` answers, so `dependencies` are names and an unnamed one is `"<anonymous>"`. |
+| `read_node` | `runtime`, `node`, `keyText`, `sorus?` | The one instance in full, as the attachment encoded it: a Sorus box as its value, a `Frond.Sensitive` as `"<redacted>"`. With `sorus: "deep"`, each box, computed value, atom and collection in its value reads instead as `{ _tag: "EncodedSource", kind, path, name?, value, observers, dependencies, lastReason?, stages }`: `path` is where it stands in the value, and the rest is what `Source.inspect` answers, so `dependencies` are names and an unnamed one is `"<anonymous>"`. For a class the app offered under that name alone, `operations` reads each operation's input as `list_actions` shows it. |
 | `read_events` | `runtime`, `limit?`, `afterIndex?`, `tag?`, `node?` | `{ events, lastIndex, fill, dropped }`: the newest `limit` events (200), oldest first, only those of log records whose `index` is greater than `afterIndex` when given, each as the runtime emitted it; `lastIndex` is the index of the newest record the hub held, the cursor for the next poll. The index keeps counting when another runtime takes the name, whose events start again at `seq` 1. `tag` keeps only events of that `_tag`, and `node` only events of that node, which leaves workflow events out; `limit` and `afterIndex` apply to what they keep. |
 | `read_timeline` | `runtime`, `node`, `keyText`, `incarnation?`, `job?`, `limit?`, `afterIndex?` | What `read_events` answers, for one instance: with `incarnation`, only that incarnation's work; with `job`, only that job's start and end; with neither, all the hub kept of the instance. |
 | `read_sorus_snapshot` | `runtime` | `{ snapshot }`: `read.snapshot` of the Sorus shape the app declared at attach, `sorus: { shape }`, read untracked in its realm now and encoded; what Sorus threw, encoded, for a shape it cannot read. `SorusNotDeclared` when the app declared none. The moment only, no history. |
+| `list_actions` | `runtime` | `{ nodes: [{ name, operations: [{ name, input }] }], workflows: [{ name, input }] }`: what the app offered at attach, each input as the JSON Schema document of its schema's JSON form, `{ dialect, schema, definitions }`, or `"unknown"` where it declared none or the schema has no JSON form. `CatalogNotSent` for an attachment from before this tool. |
 | `search_log` | `runtime`, `kind?`, `text?`, `node?`, `incarnation?`, `code?`, `level?`, `afterIndex?`, `limit?` | `{ records, fill, dropped }`: the runtime's whole log, events, failure reports, log lines and Sorus writes in the order they arrived, each as `{ index, kind, event \| report \| log \| write }`. `index` is the hub's, one per record of the runtime. `node` and `incarnation` read an event's own fields, a report's `node`, a log line's `frond.node` and `frond.incarnation` annotations, or any source a write changed; `code` keeps reports and `level` log lines only; `text` keeps the records whose JSON holds it, ignoring case. |
 
 A write record is one landed update: `{ at, name?, stages, boxes, collections, atoms }`. `at` is when it
@@ -191,11 +192,13 @@ when the next event, record of the tap or write, whichever was lost, arrives.
 
 ### Write tools
 
-Five tools act on one instance of an attached runtime through its handle, as the app's own code
-would. Each is marked not read-only, destructive, not idempotent, and open-world, so a client asks
-before each call unless told otherwise. The app refuses every action unless it offered the node's
-class at attach, `actions: { nodes: [Desk, Cart] }`; `list_runtimes` shows the names it offered
-as `actions`.
+Seven tools act on an attached runtime as the app's own code would: five on one instance through
+its handle, `open_node` on an instance it may make, and `run_workflow` on a workflow. Each is marked
+not read-only, destructive, not idempotent, and open-world, so a client asks before each call
+unless told otherwise. The app refuses every action unless it offered the node's class or the
+workflow at attach, `actions: { nodes: [Desk, Cart], workflows: [checkout] }`; `list_runtimes`
+shows the node names it offered as `actions`, and `list_actions` shows all of it with each input's
+schema.
 
 | Tool | Takes | Does |
 | --- | --- | --- |
@@ -204,6 +207,8 @@ as `actions`.
 | `invalidate` | `runtime`, `runtimeId`, `node`, `keyText` | `handle.validity.invalidate`; refused for a node whose validity is static. |
 | `refresh` | `runtime`, `runtimeId`, `node`, `keyText`, `params?` | `handle.refresh(params)`, waiting for it to settle; refused for a node with no refresh. |
 | `call_operation` | `runtime`, `runtimeId`, `node`, `keyText`, `operation`, `input?` | `handle.operations[operation](input)` with the agent's input, waiting for it to settle. |
+| `open_node` | `runtime`, `runtimeId`, `node`, `key?` | `runtime.handle(Node, key).read`, making the instance if none is open: `Success` with its `keyText`, for the other tools, and its `result`. The key is JSON, checked as any key is; a key that is not plain data answers `Failure`. Refused with `AmbiguousName` when the app offered two classes of that name. |
+| `run_workflow` | `runtime`, `runtimeId`, `workflow`, `input?` | `runtime.workflow(workflow, input)`, waiting for it to settle. Refused with `AmbiguousName` when the app offered two workflows of that name. |
 
 Each also takes `runtimeId`, from `list_runtimes`: an action aimed at a runtime another has since
 replaced under the same name is refused with `RuntimeReplaced` while that other is attached, since
@@ -212,7 +217,9 @@ evict, retry or mark once stepped, `Success` with the encoded `value` a call or 
 or `Failure` with the encoded `error` and the `report` id the runtime filed for it, if any;
 `afterIndex` is the last log `index` the hub held when it asked, so `read_events` and
 `search_log` after it show what the action did. Params and input are JSON, which the
-runtime checks as it checks any caller's. An action that outlasts the answer timeout keeps
+runtime checks as it checks any caller's. An input whose operation or workflow declared a schema is
+decoded from JSON with it first, and one that does not decode is refused with `InputRefused`
+before anything runs. An action that outlasts the answer timeout keeps
 running in the app and answers `AnswerTimedOut`.
 
 ## Failures
@@ -227,7 +234,8 @@ says what to do next:
 | `AnswerTimedOut` | The runtime is attached but did not answer in time, as an app paused at a breakpoint does not. |
 | `NodeNotFound` | The runtime's snapshot has no instance of that node and key text; `read_state` lists them. |
 | `SorusNotDeclared` | The app declared no Sorus shape, or no realm, at attach; `read_node` still reads the boxes in a node's value. |
-| `ActionRefused` | The app did not act, with a `reason`: `ActionsOff`, `NodeNotOffered`, `InstanceNotFound`, `OperationNotFound`, `NoRefresh` or `StaticValidity`. |
+| `ActionRefused` | The app did not act, with a `reason`: `ActionsOff`, `NodeNotOffered`, `InstanceNotFound`, `OperationNotFound`, `NoRefresh`, `StaticValidity`, `WorkflowNotOffered`, `AmbiguousName`, `InputRefused`, or `ActionUnsupported` for `open_node` or `run_workflow` sent to an attachment from before them. |
+| `CatalogNotSent` | The attachment is from before `list_actions`; update `@frondruntime/devtools` in the app. |
 | `HubUnreachable` | A follower's owner did not answer: it exited, or was stopping while it answered. Restart this MCP server, or start another `frond-hub`. |
 | `HubAnswerUnreadable` | A follower found a program on the port that is not a hub of this version. Use `--port` for a free port. |
 
@@ -245,6 +253,7 @@ value with status 200, or its failure's `{ _tag, message }` with a non-2xx statu
 | `/read/node?runtime=&node=&keyText=&sorus=` | What `read_node` answers. |
 | `/read/events?runtime=&limit=&afterIndex=&tag=&node=&instance=&incarnation=&job=` | What `read_events` and `read_timeline` answer; every parameter but `runtime` may be left out. |
 | `/read/sorus?runtime=` | What `read_sorus_snapshot` answers. |
+| `/read/actions?runtime=` | What `list_actions` answers; 404 for `CatalogNotSent`. |
 | `/read/log?runtime=&kind=&text=&node=&instance=&code=&level=&afterIndex=&limit=` | What `search_log` answers; every parameter but `runtime` may be left out. |
 | `POST /act` with `{ runtime, action }` | What a write tool answers; 422 for `ActionRefused`, 400 for a body that is not an action. |
 

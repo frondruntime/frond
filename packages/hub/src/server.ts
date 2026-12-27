@@ -95,6 +95,7 @@ const failureStatus: Record<string, number> = {
   RuntimeNotFound: 404,
   NodeNotFound: 404,
   SorusNotDeclared: 404,
+  CatalogNotSent: 404,
   RuntimeDetached: 409,
   AnswerTimedOut: 504,
 };
@@ -174,6 +175,7 @@ const readRoutes = (reads: HubReads) =>
     ),
     readRoute("/runtimes", Schema.Struct({}), reads.listRuntimes),
     readRoute("/sorus", Schema.Struct({ runtime: Schema.String }), reads.readSorus),
+    readRoute("/actions", Schema.Struct({ runtime: Schema.String }), reads.listActions),
     readRoute("/state", Schema.Struct({ runtime: Schema.String }), reads.readState),
     readRoute(
       "/node",

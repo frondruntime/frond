@@ -109,11 +109,12 @@ const expectOnlyJsonRpc = (hub: HubProcess) => {
 
 describe("frond-hub over stdio", () => {
   test(
-    "lists seven read-only tools and five write tools, and writes nothing but JSON-RPC to stdout",
+    "lists eight read-only tools and seven write tools, and writes nothing but JSON-RPC to stdout",
     async () => {
       const hub = await spawned(0);
       expect(hub.role).toBe("owner");
       const reads = [
+        "list_actions",
         "list_runtimes",
         "read_events",
         "read_node",
@@ -122,7 +123,15 @@ describe("frond-hub over stdio", () => {
         "read_timeline",
         "search_log",
       ];
-      const writes = ["call_operation", "evict", "invalidate", "refresh", "retry"];
+      const writes = [
+        "call_operation",
+        "evict",
+        "invalidate",
+        "open_node",
+        "refresh",
+        "retry",
+        "run_workflow",
+      ];
       expect(hub.tools.map((tool) => tool.name).sort()).toStrictEqual([...reads, ...writes].sort());
       for (const tool of hub.tools) {
         const read = reads.includes(tool.name);
