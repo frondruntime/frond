@@ -3,10 +3,23 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/reference/vocabulary.md.
 
-Sections: Runtime and nodes, Work, Failures and reports, Events and inspection, React, Testing, Devtools, States and tags, Rejected terms, See also.
+Sections: Sorus terms in Frond, Runtime and nodes, Work, Failures and reports, Events and inspection, React, Testing, Devtools, States and tags, Rejected terms, See also.
 
-Each term has one meaning, the one on its owner page. Sorus's words (realm, box, computed value,
-update, stage) keep Sorus's meaning and are defined in [Sorus's docs](https://sorus.frondruntime.dev/docs/).
+Each term has one meaning, the one on its owner page. Sorus's words keep Sorus's meaning: the
+first table maps each to what it is in Frond, and [Sorus's docs](https://sorus.frondruntime.dev/docs/)
+own it.
+
+## Sorus terms in Frond
+
+| Sorus term | In Sorus | In Frond |
+| --- | --- | --- |
+| realm, `Realm.make` | The container every observable belongs to. | One per host, passed to `Frond.Runtime.start`; a node makes its boxes with `context.realm`. |
+| box, `Box.make`, `$name` | One value, written only inside an update. | What a result holds for state that changes; named with a leading `$`. |
+| computed value, `Computed.make` | A cached value derived from what its function reads. | Also what `handle.state`, `handle.busy`, and `handle.validity.state` are. |
+| `read`, `write` | The functions a place hands out to read and write observables. | The same, inside `Frond.Journal.update`, `context.update`, and `Realm.update`. |
+| update, `Realm.update` | Writes that land together or not at all, synchronously. | A direct write: outside the node's lane, not taken back by a later failure ([Choosing the body](https://frondruntime.dev/docs/work/choosing)). |
+| stage, `Stage.make`, `Stage.apply` | Writes held until async work succeeds, then landed in one update or dropped. | A journal stage is a Sorus stage that Frond opens and lands for an operation ([Operations](https://frondruntime.dev/docs/work/operations)). |
+| visible stage, `{ visible: true }` | A stage whose writes show before it lands, and come off if it drops. | An optimistic stage, `{ optimistic: true }` ([Optimistic operations](https://frondruntime.dev/docs/work/optimistic)). |
 
 ## Runtime and nodes
 
