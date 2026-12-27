@@ -271,6 +271,7 @@ const stateFields = [
   "live",
   "busy",
   "landedAt",
+  "revision",
   "validity",
   "dependencies",
 ] as const;

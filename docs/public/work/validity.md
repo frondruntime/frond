@@ -37,6 +37,7 @@ A screen that comes back to the foreground marks the list stale and reads it, an
 | `resultValidity` | A node field: `{ policy: "static" }` (default, never stale), `{ policy: "manual" }` (stale when the app marks it), or `{ policy: "timeBound", staleAfter }` (stale when a read finds the positive finite duration `staleAfter` passed since the value landed; no timer runs). |
 | `handle.validity` | `state`, a Sorus computed of `ValidityState`. On a node whose policy is not `static`, also `invalidate`: an Effect that marks the held value stale and answers once marked, without waiting for the refresh. |
 | `handle.landedAt` | A Sorus computed: epoch milliseconds, from the runtime's clock, when the held value last landed. `undefined` while the node holds none. |
+| `handle.revision` | A Sorus computed counting each landing `landedAt` stamps, and each journal stage an operation landed ([Operations](operations.md)). |
 | `ValidityPolicy` | `"static"`, `"manual"`, or `"timeBound"`: the `policy` of `resultValidity`. |
 | `ValidityState` | `{ _tag: "Current" }` or `{ _tag: "Stale", staleAt }`, `staleAt` in epoch milliseconds. A node holding no value, and a new incarnation, read `Current`. |
 | `ValidityCause` | Why a `ValidityChanged` event fired: `"invalidate"` and `"staleAfter"` make the value stale, `"refresh"` and `"confirm"` make it current. |

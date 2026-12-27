@@ -190,6 +190,14 @@ export interface HandleFields<A, E, Ops, P, RefreshFailure> {
    * landed, each stamp later than the one before; `undefined` while the node holds no value.
    */
   readonly landedAt: Computed<number | undefined>;
+  /**
+   * How many times the node's value or part of it has landed, a Sorus computed: moved by the
+   * acquire that committed a value, by each refresh that landed, and by each Journal stage an
+   * operation landed; 0 before any. A body reads it as it starts as `ctx.revision`, so work made
+   * against `peek(handle.revision)` can be refused once the node has moved past it. It never goes
+   * back, an evict included. A direct Sorus write to the result's boxes does not move it.
+   */
+  readonly revision: Computed<number>;
 }
 
 /** A handle as the runtime keeps it, whatever its node declared. */
@@ -564,6 +572,7 @@ export const makeRuntime = ({
       #refreshState: Computed<RefreshState> | undefined = undefined;
       #busy: Computed<boolean> | undefined = undefined;
       #landedAt: Computed<number | undefined> | undefined = undefined;
+      #revision: Computed<number> | undefined = undefined;
       #validityState: Computed<ValidityState> | undefined = undefined;
       #read: Effect.Effect<unknown, ReadError> | undefined = undefined;
       #evict: Effect.Effect<void> | undefined = undefined;
@@ -710,6 +719,11 @@ export const makeRuntime = ({
         return this.#landedAt;
       }
 
+      get revision(): Computed<number> {
+        this.#revision ??= this.#through((each) => each.revision, 0);
+        return this.#revision;
+      }
+
       get read(): Effect.Effect<unknown, ReadError> {
         this.#read ??= Effect.map(
           this.using((each) => each.readRequest()),
@@ -835,6 +849,7 @@ export const makeRuntime = ({
       "refreshState",
       "busy",
       "landedAt",
+      "revision",
       "validity",
     ]);
     const refreshingMembers = {

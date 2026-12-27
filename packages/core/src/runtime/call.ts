@@ -250,10 +250,15 @@ const bodyOf = <A>(
     return undefined;
   }
   const where = `${shared.options.name ?? "a node"}.${call.name}`;
+  // The revision as the call is run: what landed before its body starts.
+  const revision = shared.revision;
   return {
     run: (ctx, record) =>
       Effect.provideService(
-        operation.body({ ...ctx, validity: { state: validityStateOf(shared) } }, call.input),
+        operation.body(
+          { ...ctx, revision, validity: { state: validityStateOf(shared) } },
+          call.input
+        ),
         Journal,
         callJournal(
           shared,

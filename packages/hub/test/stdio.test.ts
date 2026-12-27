@@ -158,6 +158,7 @@ describe("frond-hub over stdio", () => {
             state: "Ready",
             busy: false,
             landedAt: expect.any(Number),
+            revision: 1,
             validity: { _tag: "Current" },
             dependencies: [],
           },

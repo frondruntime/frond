@@ -123,6 +123,8 @@ export interface InstanceState<A> {
   busyBox: Box<boolean> | undefined;
   /** When the value the instance holds last landed; `undefined` while it holds none. */
   landedBox: Box<number | undefined> | undefined;
+  /** How many times a value or a Journal stage has landed on the instance, made on first use. */
+  revisionBox: Box<number> | undefined;
   /** The clock the instance stamps its landings with: the one of the context it was made in. */
   readonly clock: Clock.Clock;
   /** How the node's value goes stale. */
@@ -151,6 +153,12 @@ export interface InstanceState<A> {
   lastRefresh: RefreshState;
   /** The stamp of the instance's last landing, kept across incarnations; none before the first. */
   landed: number | undefined;
+  /**
+   * How many values and Journal stages have landed on the instance: each acquire and refresh that
+   * lands, and each root stage an operation's journal lands. It never goes back, an evict
+   * included, so a number read once is never read again for the same instance.
+   */
+  revision: number;
   /** The last id a waiter or caller took: one counter, so no two of either share an id. */
   nextId: number;
   /**
@@ -290,6 +298,11 @@ export const landedBoxOf = <A>(shared: InstanceState<A>): Box<number | undefined
   return shared.landedBox;
 };
 
+export const revisionBoxOf = <A>(shared: InstanceState<A>): Box<number> => {
+  shared.revisionBox ??= Box.make(shared.realm, shared.revision);
+  return shared.revisionBox;
+};
+
 // The realm's update records can carry the change signal without exposing a writable value.
 class ValidityProjection {
   readonly #changed: Atom;
@@ -347,6 +360,9 @@ export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => 
   if (shared.landedBox !== undefined) {
     write(shared.landedBox, landedAtOf(shared));
   }
+  if (shared.revisionBox !== undefined) {
+    write(shared.revisionBox, shared.revision);
+  }
   if (shared.validityProjection !== undefined) {
     shared.validityProjection.commit(write, validityOf(shared));
   }
@@ -380,6 +396,7 @@ export const makeInstanceState = <A, E>(
     refreshBox: undefined,
     busyBox: undefined,
     landedBox: undefined,
+    revisionBox: undefined,
     clock: Context.get(context, Clock.Clock),
     rule: options.resultValidity ?? staticValidity,
     validityProjection: undefined,
@@ -391,6 +408,7 @@ export const makeInstanceState = <A, E>(
     params: first,
     lastRefresh: settled,
     landed: undefined,
+    revision: 0,
     nextId: 0,
     unheard: undefined,
     waiting: undefined,
@@ -505,11 +523,13 @@ export const newestRefresh = (phase: Phase): Call | undefined =>
 
 /**
  * Stamps a landing with the instance's clock, later than the stamp before it, so two landings in
- * one millisecond still move `landedAt` and wake its watchers, and answers the clock's time.
+ * one millisecond still move `landedAt` and wake its watchers, counts it in the revision, and
+ * answers the clock's time.
  */
 export const stampLanding = <A>(shared: InstanceState<A>): number => {
   const now = shared.clock.currentTimeMillisUnsafe();
   shared.landed = shared.landed === undefined ? now : Math.max(now, shared.landed + 1);
+  shared.revision += 1;
   // A value that lands is current from the clock's time, not the stamp: the stamp moves on by a
   // millisecond per landing only so its watchers see each one, which must not push `staleAfter`.
   // Whether the value is current is the landing's own call: an acquire's always is, a refresh's

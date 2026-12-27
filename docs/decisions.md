@@ -214,6 +214,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   admission it names. A change with no I/O is a method on the result that writes its boxes with
   `Realm.update`; agents routed every change through actions, so a change that needs no lane has
   no lane to reach for.
+- A node instance counts its landings in `handle.revision`: the acquire that commits a value, each
+  refresh that lands, and each journal stage that lands, never reset by an evict. An operation body
+  holds the count as it starts in `context.revision`, so an app refuses work made against an older
+  value without comparing values; a direct `Realm.update` does not move it, since the app made
+  that write itself.
 - A node is declared in two parts, `Frond.Node(declaration, behavior)`. The declaration is types
   and data: `name`, `key`, `result: Frond.Result.type<R>()`, `dependencies`, `params`,
   `resultValidity`, `meta`. The behavior is the Effect bodies: `acquire`, `operations`, `refresh`,

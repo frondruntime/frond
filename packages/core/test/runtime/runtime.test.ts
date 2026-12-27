@@ -425,6 +425,7 @@ describe("a handle", () => {
         "refresh",
         "refreshState",
         "retry",
+        "revision",
         "state",
         "validity",
       ].sort()

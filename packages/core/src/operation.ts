@@ -62,6 +62,11 @@ export interface OperationContext<
    * refresh body reads the params it aims at.
    */
   readonly params: P;
+  /**
+   * The node's revision as the body starts, what `handle.revision` read then: how many values and
+   * Journal stages had landed. A body refuses work made against an older one by comparing them.
+   */
+  readonly revision: number;
   /** The runtime's realm, whose boxes the result holds. */
   readonly realm: Realm;
   /** Publishes a value on a channel of the runtime. */

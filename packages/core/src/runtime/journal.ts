@@ -104,6 +104,7 @@ export const callJournal = <A>(
       recipeThrow = undefined;
       try {
         landStage(held.stage);
+        shared.revision += 1;
       } catch (failure) {
         thrown = { failure };
         replayed = threwByRecipe(failure);

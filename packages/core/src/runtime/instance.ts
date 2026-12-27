@@ -38,6 +38,7 @@ import {
   newId,
   paramsOf,
   refreshBoxOf,
+  revisionBoxOf,
   stateOf,
 } from "./instanceState";
 import { type Commits, InstanceJobs } from "./job";
@@ -166,6 +167,8 @@ export interface Instance<A> {
   readonly busy: Computed<boolean>;
   /** When the value the instance holds last landed, written in the same job's update. */
   readonly landedAt: Computed<number | undefined>;
+  /** How many values and Journal stages have landed, written in the same job's update. */
+  readonly revision: Computed<number>;
   /**
    * The instance's validity, its `invalidate` pinned to `incarnation` when one is given: once that
    * incarnation has ended, it does nothing.
@@ -276,6 +279,10 @@ class LiveInstance<A> implements Instance<A> {
 
   get landedAt(): Computed<number | undefined> {
     return landedBoxOf(this.#shared);
+  }
+
+  get revision(): Computed<number> {
+    return revisionBoxOf(this.#shared);
   }
 
   validity(incarnation?: number): ErasedValidity {

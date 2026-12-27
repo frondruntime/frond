@@ -251,7 +251,10 @@ started this way or by the app, makes the value current, and so does an operatio
 `Frond.Journal.confirm` because it wrote the fresh value the server answered: as its stage lands, if
 nothing marked the value stale after the word, and a time-bound value's `staleAfter` counts from
 then, by the clock: `landedAt` moves a millisecond per landing within one millisecond, `staleAfter`
-does not. Operations declare no validity of their own. `Frond.Journal.invalidate` and `confirm`
+does not. `handle.revision` counts the same landings and each journal stage that lands, in the
+update that lands it, and never goes back, an evict included; an operation body reads it as it
+starts as `context.revision`, so a submit can refuse a draft made against an older value. A write
+through `Realm.update` moves neither. Operations declare no validity of their own. `Frond.Journal.invalidate` and `confirm`
 said inside a stage go into the innermost one, the last word winning, and land where it lands, in
 the update that lands its writes: a section that fails, dies or is interrupted marks nothing, so a
 caller that wants the value stale after a failed call runs `handle.validity.invalidate`. A word said

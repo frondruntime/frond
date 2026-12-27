@@ -203,6 +203,7 @@ export interface OperationDefinition<A> {
     ctx: ErasedContext & {
       readonly result: A;
       readonly self: () => NodeBase<A>;
+      readonly revision: number;
       readonly validity: Pick<ErasedValidity, "state">;
     },
     input: unknown

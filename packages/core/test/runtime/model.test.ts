@@ -1635,6 +1635,11 @@ const runModel = async (seed: number): Promise<void> => {
   // The node class instance each instance last showed Ready, with the result it held: one result
   // is one incarnation, which constructs its class once, so it shows one instance.
   const shownNode = new Map<number, { readonly result: unknown; readonly node: object }>();
+  // The revision and landing each instance last read, to check the revision only moves on.
+  const shownRevision = new Map<
+    number,
+    { readonly revision: number; readonly landedAt: number | undefined }
+  >();
   const inspectionFaults = (): ReadonlyArray<string> => {
     const faults: Array<string> = [];
     const inspected = runtime.inspect();
@@ -1653,7 +1658,7 @@ const runModel = async (seed: number): Promise<void> => {
       });
     for (const [instance, handle] of handles) {
       const entry = at.get(instance);
-      const { state, params, refreshState, busy, landedAt, validity } = Realm.untracked(
+      const { state, params, refreshState, busy, landedAt, revision, validity } = Realm.untracked(
         realm,
         (read) => ({
           state: read(handle.state),
@@ -1661,9 +1666,28 @@ const runModel = async (seed: number): Promise<void> => {
           refreshState: read(handle.refreshState),
           busy: read(handle.busy),
           landedAt: read(handle.landedAt),
+          revision: read(handle.revision),
           validity: read(handle.validity.state),
         })
       );
+      // The revision never goes back, and a new landing moves it on; the inspection reads it too.
+      const lastRevision = shownRevision.get(instance);
+      if (lastRevision !== undefined) {
+        if (revision < lastRevision.revision) {
+          faults.push(`instance ${instance} revision went back to ${revision}`);
+        }
+        if (
+          landedAt !== undefined &&
+          landedAt !== lastRevision.landedAt &&
+          revision <= lastRevision.revision
+        ) {
+          faults.push(`instance ${instance} landed at ${landedAt} and kept revision ${revision}`);
+        }
+      }
+      shownRevision.set(instance, { revision, landedAt });
+      if (entry !== undefined && entry.revision !== revision) {
+        faults.push(`instance ${instance} inspects revision ${entry.revision}, reads ${revision}`);
+      }
       // Only a value can be stale.
       if (validity._tag === "Stale" && state._tag !== "Ready") {
         faults.push(`instance ${instance} is ${state._tag} and reads Stale`);

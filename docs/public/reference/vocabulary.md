@@ -71,6 +71,7 @@ own it.
 | `handle.validity`, `ValidityState`, `ValidityCause`, `Validity` | The validity state of a handle, `Current` or `Stale`, and, when the policy is not `static`, the `invalidate` that marks a value stale. | [Validity](../work/validity.md) |
 | `Frond.Journal.invalidate`, `Frond.Journal.confirm` | An operation body's validity word: it marks the value stale or current as its stage lands, or at once outside any stage. | [Validity](../work/validity.md) |
 | `handle.landedAt` | When the held value last landed, in epoch milliseconds, as a Sorus computed. | [Validity](../work/validity.md) |
+| revision, `handle.revision`, `context.revision` | How many times a node's value or part of it has landed, as a Sorus computed, and what it read as a body started: an operation compares them to refuse work made against an older value. | [Operations](../work/operations.md) |
 | workflow, `Frond.Workflow.define`, `WorkflowSpec`, `runtime.workflow` | Work over several nodes in steps: a `name`, a `program`, and a `recover`, each handed the run's input. A runtime runs one at a time. | [Workflows](../work/workflows.md) |
 | run | One execution of a workflow, which belongs to the runtime, not to its caller. | [Workflows](../work/workflows.md) |
 | recover | A workflow's step that runs after its program fails or dies, to put right the steps that landed. | [Workflows](../work/workflows.md) |

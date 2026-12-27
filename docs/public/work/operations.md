@@ -25,6 +25,7 @@ A component handler or any code outside Effect runs a call with `Frond.runEffect
 - A node runs one call at a time across all its operations. Admission compares only calls of one operation name, so `send` never supersedes `join`.
 - An operation that calls a dependency's operation gets the same `ReadError` a handle's caller gets: a declared failure as `Failed`, a defect as a `Defect` value in the error channel, which `Effect.catch` catches. A declared failure it leaves unhandled reaches its own caller as `Failed` whose `failure` is the dependency's `Failed`. A dependency's defect it leaves unhandled does not nest: the caller gets a single `Defect`, not `Failed` wrapping it.
 - Admission happens when a call is made, before its body runs, so a `latest` call whose body then fails or refuses its input has already superseded the running call.
+- Refuse a submit made against a value the node has moved past by comparing revisions: the draft keeps `peek(handle.revision)` as it opens, the submit takes it as input, and the body fails with a conflict when `context.revision` differs. `context.revision` is read as the body starts, after the call's turn came, so a refresh or a stage that landed while the call waited counts. A write through `Realm.update` does not move the revision, so a draft written that way never conflicts with itself.
 - Plain-data input is taken as a frozen copy and matched by its contents. Any other input, such as a `Blob` or a function, reaches the body as given and matches only the same object.
 
 ## Answers
@@ -33,7 +34,7 @@ A component handler or any code outside Effect runs a call with `Frond.runEffect
 | --- | --- |
 | `operations` | A field of a node's behavior, `Frond.Node`'s second argument: a record of operations by name. |
 | `Frond.Operation(body, options)` | Declares one operation. `body` is a generator taking an `OperationContext` and at most one input. `options` needs `admission` and `timeout` (`"unbounded"` for none); `defects: "opaque"` keeps a defect's text out of every outlet ([Observability](../tools/observability.md)). |
-| `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `publish` ([Live work](live.md)), `validity.state` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
+| `OperationContext` | What a body is handed: `result`, `key`, `dependencies`, `params`, `realm`, `revision`, `publish` ([Live work](live.md)), `validity.state` ([Validity](validity.md)), and `self<Room>()`, the node's instance typed as its class, for its members. |
 | `Frond.Journal.stage(section, options)` | Runs `section(stage)` with a new Sorus stage and answers what the section answers. The stage lands as the section succeeds and drops as it fails. `{ optimistic: true }` shows its writes while the section runs ([Optimistic operations](optimistic.md)); only a stage opened directly in the body takes it. A stage opened inside another lands into it. |
 | `Frond.Journal.update(stage, recipe)` | Adds the writes of `recipe(read, write)` to `stage`, an Effect of nothing. |
 | `Frond.Journal.invalidate`, `Frond.Journal.confirm` | The body's validity word, into the innermost stage, landing with it ([Validity](validity.md)). Outside any stage it applies at once. |
@@ -42,6 +43,8 @@ A component handler or any code outside Effect runs a call with `Frond.runEffect
 | `Admission` `"join"` | A later call with the same input joins the call of its name, running or queued, and shares its answer. Another input queues. |
 | `Admission` `"latest"` | A later call supersedes the calls of its name, aborting the running body's signal. They answer `Interrupted` with reason `Superseded`. The same input as the newest call joins it. |
 | `handle.operations` | One function per operation, taking its input and answering an Effect of its output. A call on an `Idle` node acquires first; on a failed node it answers the failure. |
+| `handle.revision` | A Sorus computed: how many times the node's value or part of it has landed, by the acquire that committed a value, each refresh that landed, and each journal stage that landed; 0 before any. It never goes back, an evict included, while the handle is held. A write through `Realm.update` does not move it. |
+| `context.revision` | What `handle.revision` read as the body started. |
 | `handle.busy` | A Sorus computed boolean, true through an acquire and from a call's or refresh's admission until it settles. |
 | `Frond.runEffect(effect, { signal })` | Runs an Effect of a handle to a promise of its `Outcome`. The promise never rejects. |
 | `OperationInput<Node, "name">`, `OperationOutput<Node, "name">` | The input and output types of a node class's operation. |
