@@ -51,7 +51,7 @@ and answers each snapshot request with no entries, until closed.
 | `depthLimit` | `32` | How deep a snapshot's values are walked. |
 | `values` | `"full"` | The most of the app's values a snapshot answers with, whatever the hub asks; see below. |
 | `sorus` | none | `{ shape }`, the app's Sorus state a hub may read now, as `read.snapshot` takes it: boxes, collections and models in plain objects and arrays, read in `realm`. |
-| `actions` | none | `{ nodes }`, the node classes a hub may act on through its write tools; without it every action is refused. |
+| `actions` | none | `{ nodes, workflows }`, the node classes and workflows a hub may act on through its write tools; without it every action is refused. |
 | `tap` | none | The tap the runtime was started with, whose reports and log lines are sent beside the events. |
 
 ## Values cross bare
@@ -72,9 +72,10 @@ the shapes 0.7 sent, joins it there later.
 
 JSON text frames, one message each, told apart by `_tag`, exported as the `Protocol` namespace:
 
-- `Hello { version: 1, name, runtimeId, values, actions }`: the attachment's first message on
-  each connection, with the runtime's id, the app's value ceiling, and the names of the node
-  classes it offered to act on.
+- `Hello { version: 1, name, runtimeId, values, actions, catalog? }`: the attachment's first
+  message on each connection, with the runtime's id, the app's value ceiling, the names of the
+  node classes it offered to act on, and `catalog`, each offered class's operations and each
+  offered workflow, with each input's JSON Schema.
 - `Event { event, dropped }`: one runtime event as the runtime emitted it, and how many events
   were lost since the one sent before it.
 - `Reported { report, dropped }` and `Logged { log, dropped }`: one failure report or log line of
@@ -83,7 +84,8 @@ JSON text frames, one message each, told apart by `_tag`, exported as the `Proto
 - `SorusRequest { requestId }` and `SorusAnswer { requestId, declared, snapshot }`: whether the
   app declared a Sorus shape, and its snapshot now, encoded; `null` when the app declared none.
 - `ActionRequest { requestId, action }` and `ActionAnswer { requestId, outcome }`: an evict,
-  retry, mark, refresh or call on one instance, and how it ended.
+  retry, mark, refresh or call on one instance, an open of an instance at a key, or a workflow
+  run, and how it ended.
 - `SnapshotRequest { requestId, values? }`: sent by the hub; answered once with the same
   `requestId`, at `values` or the ceiling, whichever says less.
 

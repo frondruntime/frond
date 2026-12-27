@@ -51,13 +51,35 @@ export interface Hello {
   readonly actions: ReadonlyArray<string>;
   /** Whether the app turned its write log on at attach, so each Sorus update crosses. */
   readonly writes: boolean;
+  /**
+   * What the app offered, with each operation's and workflow's input as JSON Schema; absent in a
+   * Hello from an attachment older than the catalog, which offers no workflows and opens nothing.
+   */
+  readonly catalog?: Catalog;
+}
+
+/**
+ * The JSON an input takes, as a JSON Schema document of its schema's JSON side, or `"unknown"`
+ * where no schema was declared or the schema has no JSON form.
+ */
+export type InputShape = { readonly [field: string]: unknown } | "unknown";
+
+/** The node classes and the workflows an app offered at attach, each with what it takes. */
+export interface Catalog {
+  readonly nodes: ReadonlyArray<{
+    readonly name: string;
+    readonly operations: ReadonlyArray<{ readonly name: string; readonly input: InputShape }>;
+  }>;
+  readonly workflows: ReadonlyArray<{ readonly name: string; readonly input: InputShape }>;
 }
 
 /**
  * What a hub asks an attached runtime to do to one instance, named by its node's name and its key
  * text, as `runtime.inspect()` lists them: evict it, retry it, mark it stale, refresh it with
- * `params`, or call its `operation` with `input`. The params and the input are the hub's JSON,
- * handed to the runtime as they are.
+ * `params`, or call its `operation` with `input`. Or what it asks of the runtime as a whole: open
+ * the offered node `node` at `key`, reading it and making the instance if needed, or run the
+ * offered workflow `workflow` with `input`. The params, the key and the input are the hub's JSON:
+ * an input is decoded with its declared schema, and the rest is handed to the runtime as it is.
  */
 export type Action =
   | {
@@ -77,7 +99,9 @@ export type Action =
       readonly keyText: string;
       readonly operation: string;
       readonly input?: unknown;
-    };
+    }
+  | { readonly _tag: "OpenNode"; readonly node: string; readonly key?: unknown }
+  | { readonly _tag: "RunWorkflow"; readonly workflow: string; readonly input?: unknown };
 
 /** Why the app would not act: see each case's message. */
 export type Refusal =
@@ -86,11 +110,14 @@ export type Refusal =
   | "NodeNotOffered"
   | "OperationNotFound"
   | "NoRefresh"
-  | "StaticValidity";
+  | "StaticValidity"
+  | "WorkflowNotOffered"
+  | "AmbiguousName"
+  | "InputRefused";
 
 /**
- * How an action ended: `Done` once an evict, retry or mark was stepped; `Success` with what a call
- * or a refresh answered; `Failure` with what it failed or died with, and its report's id when the
+ * How an action ended: `Done` once an evict, retry or mark was stepped; `Success` with what a call,
+ * a refresh or a workflow answered, or with the `keyText` and `result` of the instance opened; `Failure` with what it failed or died with, and its report's id when the
  * runtime filed one; or `Refused`, with why, when the app did not act.
  */
 export type ActionOutcome =
@@ -328,15 +355,31 @@ export const decodeAttachFrame = (frame: string): AttachMessage | undefined => {
       const values = fields["values"] ?? "full";
       const actions = fields["actions"] ?? [];
       const writes = fields["writes"] ?? false;
-      return typeof sent === "number" &&
-        typeof name === "string" &&
-        typeof runtimeId === "string" &&
-        isValuePolicy(values) &&
-        typeof writes === "boolean" &&
-        Array.isArray(actions) &&
-        actions.every((each) => typeof each === "string")
-        ? { _tag: "Hello", version: sent, name, runtimeId, values, actions, writes }
-        : undefined;
+      const { catalog } = fields;
+      if (
+        typeof sent !== "number" ||
+        typeof name !== "string" ||
+        typeof runtimeId !== "string" ||
+        !isValuePolicy(values) ||
+        typeof writes !== "boolean" ||
+        !Array.isArray(actions) ||
+        !actions.every((each) => typeof each === "string")
+      ) {
+        return undefined;
+      }
+      const hello: Hello = {
+        _tag: "Hello",
+        version: sent,
+        name,
+        runtimeId,
+        values,
+        actions,
+        writes,
+      };
+      if (catalog === undefined) {
+        return hello;
+      }
+      return isCatalog(catalog) ? { ...hello, catalog } : undefined;
     }
     case "Event": {
       const { event, dropped } = fields;
@@ -385,6 +428,25 @@ export const decodeAttachFrame = (frame: string): AttachMessage | undefined => {
   }
 };
 
+const isInputShape = (value: unknown): value is InputShape =>
+  value === "unknown" || isFields(value);
+
+const isNamedInput = (value: unknown): boolean =>
+  isFields(value) && typeof value["name"] === "string" && isInputShape(value["input"]);
+
+const isCatalog = (value: unknown): value is Catalog =>
+  isFields(value) &&
+  Array.isArray(value["nodes"]) &&
+  value["nodes"].every(
+    (node) =>
+      isFields(node) &&
+      typeof node["name"] === "string" &&
+      Array.isArray(node["operations"]) &&
+      node["operations"].every(isNamedInput)
+  ) &&
+  Array.isArray(value["workflows"]) &&
+  value["workflows"].every(isNamedInput);
+
 const isOutcome = (value: unknown): value is ActionOutcome => {
   if (!isFields(value)) {
     return false;
@@ -404,12 +466,32 @@ const isOutcome = (value: unknown): value is ActionOutcome => {
 };
 
 /**
- * Reads an action as JSON gave it; `undefined` when it is not one. The params or the input stay
- * as they were sent: the runtime checks them as it checks any caller's.
+ * Reads an action as JSON gave it; `undefined` when it is not one. The params, the key or the
+ * input stay as they were sent: the attachment checks them.
  */
 export const actionOf = (value: unknown): Action | undefined => {
   if (!isFields(value)) {
     return undefined;
+  }
+  switch (value["_tag"]) {
+    case "OpenNode": {
+      const { node } = value;
+      if (typeof node !== "string") {
+        return undefined;
+      }
+      return "key" in value
+        ? { _tag: "OpenNode", node, key: value["key"] }
+        : { _tag: "OpenNode", node };
+    }
+    case "RunWorkflow": {
+      const { workflow } = value;
+      if (typeof workflow !== "string") {
+        return undefined;
+      }
+      return "input" in value
+        ? { _tag: "RunWorkflow", workflow, input: value["input"] }
+        : { _tag: "RunWorkflow", workflow };
+    }
   }
   const { node, keyText } = value;
   if (typeof node !== "string" || typeof keyText !== "string") {

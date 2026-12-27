@@ -49,6 +49,27 @@ describe("the protocol", () => {
         actions: [],
         writes: false,
       },
+      {
+        _tag: "Hello",
+        version: Protocol.version,
+        name: "shop",
+        runtimeId: "runtime_1_000000",
+        values: "full",
+        actions: ["Desk"],
+        writes: false,
+        catalog: {
+          nodes: [
+            {
+              name: "Desk",
+              operations: [
+                { name: "book", input: { dialect: "draft-2020-12", schema: { type: "number" } } },
+                { name: "clear", input: "unknown" },
+              ],
+            },
+          ],
+          workflows: [{ name: "signOut", input: "unknown" }],
+        },
+      },
       { _tag: "Event", event: started, dropped: 0 },
       { _tag: "Reported", report, dropped: 1 },
       {
@@ -116,6 +137,18 @@ describe("the protocol", () => {
           input: { seats: 2 },
         },
       },
+      {
+        _tag: "ActionRequest",
+        requestId: "a4",
+        action: { _tag: "OpenNode", node: "Seat", key: { row: "A", number: 1 } },
+      },
+      { _tag: "ActionRequest", requestId: "a5", action: { _tag: "OpenNode", node: "Desk" } },
+      {
+        _tag: "ActionRequest",
+        requestId: "a6",
+        action: { _tag: "RunWorkflow", workflow: "signOut", input: { reason: "idle" } },
+      },
+      { _tag: "ActionRequest", requestId: "a7", action: { _tag: "RunWorkflow", workflow: "x" } },
     ];
     for (const request of requests) {
       expect(Protocol.decodeHubFrame(Protocol.encodeFrame(request))).toStrictEqual(request);
@@ -166,6 +199,30 @@ describe("the protocol", () => {
         requestId: "a",
         action: { _tag: "Drop", node: "Desk", keyText: "" },
       }),
+      JSON.stringify({
+        _tag: "ActionRequest",
+        requestId: "a",
+        action: { _tag: "OpenNode", key: 1 },
+      }),
+      JSON.stringify({
+        _tag: "ActionRequest",
+        requestId: "a",
+        action: { _tag: "RunWorkflow", name: "signOut" },
+      }),
+      JSON.stringify({
+        _tag: "Hello",
+        version: 2,
+        name: "shop",
+        runtimeId: "r",
+        catalog: { nodes: [{ name: "Desk" }], workflows: [] },
+      }),
+      JSON.stringify({
+        _tag: "Hello",
+        version: 2,
+        name: "shop",
+        runtimeId: "r",
+        catalog: { nodes: [], workflows: [{ name: "x", input: 1 }] },
+      }),
       JSON.stringify({ _tag: "ActionAnswer", requestId: "a", outcome: { _tag: "Maybe" } }),
       JSON.stringify({ _tag: "SnapshotRequest", requestId: "r", values: "everything" }),
       JSON.stringify({ _tag: "Hello", version: 1, name: "shop", runtimeId: "r", values: "x" }),
@@ -200,5 +257,6 @@ describe("the protocol", () => {
       actions: [],
       writes: false,
     });
+    expect(Protocol.decodeAttachFrame(older)).not.toHaveProperty("catalog");
   });
 });

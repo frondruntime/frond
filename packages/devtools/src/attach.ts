@@ -30,7 +30,7 @@ import type { Frond } from "@frondruntime/core";
 import { Realm } from "@frondruntime/sorus";
 import { Duration, Effect, Fiber, Option, Queue, type Scope, Stream } from "effect";
 import { Socket } from "effect/socket";
-import { type AnyNodeClass, makeActions } from "./actions";
+import { type AnyNodeClass, type AnyWorkflow, makeActions } from "./actions";
 import { defaultDepthLimit, type Encoded, type EncodeOptions, encode } from "./encoder";
 import { encodeAt, encodeSourcesAt, resolvePolicy } from "./policy";
 import * as Protocol from "./protocol";
@@ -81,10 +81,16 @@ export interface AttachOptions {
     readonly writes?: boolean;
   };
   /**
-   * The node classes a hub may act on: evict, retry, mark stale, refresh, and call operations with
-   * input it chooses. Without it, or with no classes, every action is refused.
+   * What a hub may act on. `nodes`: the node classes whose instances it may evict, retry, mark
+   * stale, refresh, call operations on with input it chooses, and open at a key it chooses.
+   * `workflows`: the workflows it may run with input it chooses. An input whose operation or
+   * workflow declares a schema is decoded from JSON with it. Without either, every action is
+   * refused.
    */
-  readonly actions?: { readonly nodes: ReadonlyArray<AnyNodeClass> };
+  readonly actions?: {
+    readonly nodes?: ReadonlyArray<AnyNodeClass>;
+    readonly workflows?: ReadonlyArray<AnyWorkflow>;
+  };
   /**
    * The tap the runtime was started with, whose failure reports and log lines the attachment
    * sends beside the events. Without it the hub's log holds events alone.
@@ -110,6 +116,7 @@ interface Settings {
   readonly tap: Tap | undefined;
   readonly values: Protocol.ValuePolicy;
   readonly nodes: ReadonlyArray<AnyNodeClass>;
+  readonly workflows: ReadonlyArray<AnyWorkflow>;
   readonly realm: Realm | undefined;
   readonly shape: object | undefined;
   readonly writes: boolean;
@@ -148,6 +155,7 @@ const settingsOf = (options: AttachOptions): Settings => {
     tap: options.tap,
     values: options.values ?? "full",
     nodes: options.actions?.nodes ?? [],
+    workflows: options.actions?.workflows ?? [],
     realm,
     shape: options.sorus?.shape,
     writes: realm !== undefined && options.sorus?.writes === true,
@@ -262,7 +270,13 @@ const attachedWith = (
           : encoded;
       });
     };
-    const actions = makeActions(runtime, settings.nodes, settings.values, settings.encoding);
+    const actions = makeActions(
+      runtime,
+      settings.nodes,
+      settings.workflows,
+      settings.values,
+      settings.encoding
+    );
     const attachment = yield* Effect.scope;
     // Dials in a row that never opened; a connection that opens sets it back to 0.
     let refusedInARow = 0;
@@ -284,6 +298,7 @@ const attachedWith = (
           values: settings.values,
           actions: actions.offered,
           writes: settings.writes,
+          catalog: actions.catalog,
         });
         const forward = Effect.forever(
           Effect.gen(function* () {

@@ -1,5 +1,5 @@
 // What an app imports from `@frondruntime/devtools`.
-export type { AnyNodeClass } from "./actions";
+export type { AnyNodeClass, AnyWorkflow } from "./actions";
 export {
   ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
   ATTACHED_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
