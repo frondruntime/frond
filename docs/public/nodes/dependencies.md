@@ -35,7 +35,7 @@ A Sorus model that needs what another node answers, such as a formatter or trans
 - A node that builds a model around another node's result, as a constructor argument or a `Model.context` field, declares that node as a dependency and reads it from `context.dependencies`. A refresh keeps the same result object and writes its boxes, so the model stays; an evict ends the owner with its models.
 - The dependency links the node that declares it, not an object made there. A model handed to a node without that dependency, for example as an operation input, keeps the old instance after an evict.
 - A call through a view's `operations` runs in the dependency's lane, queued with the dependency's own calls, so a reply never overtakes a post.
-- Read dependencies only from your own node's `context` or `this`. Reading another node's, as `view.node.dependencies`, is an antipattern: it ties the reader to how that node is built, and on a replaced node ([Testing](../tools/testing.md)) reading a name from it throws a `TypeError`.
+- Read dependencies only from your own node's `context` or `this`. `dependencies` is a protected member of the node class, so reading another node's, as `view.node.dependencies` or through `handle.read`'s instance, is a compile error: it would tie the reader to how that node is built. Code that reaches it past the type check gets a `TypeError` from a replaced node ([Testing](../tools/testing.md)).
 - A node may read another key of its own class. A path that meets the same class and key again is a `DependencyCycle`, a defect raised before any body runs.
 
 ## Answers

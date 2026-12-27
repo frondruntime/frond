@@ -56,7 +56,7 @@ export class NodeBase<
   /** The value the incarnation's acquire answered, fixed for the incarnation. */
   declare readonly result: A;
   /** The node's dependencies, each view pinned to the incarnation the acquire read. */
-  declare readonly dependencies: Views;
+  protected declare readonly dependencies: Views;
   /** The node's operations, each answering an Effect, as a handle's do, pinned to the incarnation. */
   declare readonly operations: Operations;
 

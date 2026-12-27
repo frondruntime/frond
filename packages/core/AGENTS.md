@@ -340,8 +340,9 @@ Habits from other state libraries, and what Frond does in their place.
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
 - One fake stands in for everything under the original: none of the nodes it
-  depends on is made. Reading another node's dependencies from outside is an
-  antipattern, and on a replaced node it throws a `TypeError`.
+  depends on is made. `dependencies` is protected: reading another node's
+  is a compile error, and past the type check a replaced node throws a
+  `TypeError`.
 - `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
   or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
   values, the same function as `Testing.replace`.

@@ -77,9 +77,6 @@ test("one fake stands in for Directory and everything under it", async () => {
   expect(
     runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
   ).toEqual(["Directory"]);
-  expect(() => directory.dependencies.transport).toThrow(
-    "Directory was replaced by OfflineDirectory"
-  );
 });
 ```
 
@@ -120,7 +117,7 @@ test("a failed read is a value", async () => {
 - A `Testing.ready` fake makes one result per incarnation and keeps the original's operations, run against that result. It reads no dependencies and runs no live body; its refresh does nothing.
 - `Testing.replace` takes a fake of the original's shape: the same result, key, params, and operations, and a handle that serves where the original's does. A fake that declares dependencies throws `TypeError`; one that declares a live body runs it.
 - A fake takes no dependencies, whatever the original declares: the runtime makes none of the nodes under it, so their acquires and live bodies never run. A `Testing.ready` fake is the same.
-- Reading another node's dependencies from outside, through `handle.read`'s instance or a view's `node`, is an antipattern. On a replaced node whose original declares dependencies, `instance.dependencies` still answers a record, and reading any string key from it throws a `TypeError` naming the original, the fake, and the name: `frond: Directory was replaced by OfflineDirectory; a fake has no dependencies, so transport cannot be read`. A kept operation of a `ready` fake that reads `context.dependencies` dies with the same error.
+- Reading another node's dependencies from outside, through `handle.read`'s instance or a view's `node`, is a compile error, since `dependencies` is protected ([Dependencies](https://frondruntime.dev/docs/nodes/dependencies)). Code that reaches it past the type check, such as plain JavaScript, gets a refusal: on a replaced node whose original declares dependencies, `instance.dependencies` still answers a record, and reading any string key from it throws a `TypeError` naming the original, the fake, and the name: `frond: Directory was replaced by OfflineDirectory; a fake has no dependencies, so transport cannot be read`. A kept operation of a `ready` fake that reads `context.dependencies` dies with the same error.
 - That record refuses to be listed too, so no copy of it comes out empty: spreading it, `Object.keys`, `Object.entries`, `Object.assign`, `for...in`, `JSON.stringify` of it, and a matcher such as `toEqual` against another object throw a `TypeError`; `structuredClone` of it fails with the platform's own clone error. Effect compares and hashes it by reference, and devtools shows it as unreadable. A console or `util.inspect` prints it as `{}`, so a log is not proof that a fake has no dependencies. A `replace` fake's own `context.dependencies` is that record. The original's `Frond.Dependencies` declaration never runs for a replaced node.
 - The instance itself does not have `dependencies` as its own property, so `Object.keys`, `for...in`, `JSON.stringify`, spread, Effect's `Equal` and `Hash`, and React's development prop diffing work on it. A spread copy, `{ ...instance }`, has no `dependencies`, so reading a name through the copy throws the engine's error for a property of `undefined`, which does not name the replacement. `"dependencies" in instance` answers `false` on a fake, so code that checks with `in` before reading skips the read instead of throwing.
 - A replacement of a fake has no effect on the original: `Testing.replace(OfflineDirectory, Other)` changes what `handle(OfflineDirectory)` runs, and `Directory` still runs `OfflineDirectory`, since the graph never names the fake.

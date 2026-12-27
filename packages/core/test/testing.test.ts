@@ -16,6 +16,18 @@ const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise
 /** A value that could fail as `E`, typed so, though it never does. */
 const mayFail = <A, E>(value: A): Effect.Effect<A, E> => Effect.succeed(value);
 
+/**
+ * An instance's dependencies as code outside its class could still reach them past the type
+ * check, where the type allows them only to the node's own class: a replaced node's refusal is for
+ * that reader.
+ */
+const dependenciesOf = (instance: object): Readonly<Record<string, { readonly result: string }>> =>
+  (
+    instance as unknown as {
+      readonly dependencies: Readonly<Record<string, { readonly result: string }>>;
+    }
+  ).dependencies;
+
 class Quote extends Frond.Node(
   {
     name: "Quote",
@@ -375,7 +387,7 @@ describe("a replaced node", () => {
       Testing.start({ replace: [Testing.replace(Client, FakeClient)] })
     );
     const client = await run(runtime.handle(Client).read);
-    expect(() => client.dependencies.transport).toThrow(refused("FakeClient"));
+    expect(() => dependenciesOf(client)["transport"]).toThrow(refused("FakeClient"));
     // Printing or matching the instance reads nothing through the record.
     expect(() => Bun.inspect(client)).not.toThrow();
     expect(client).toEqual(client);
@@ -394,7 +406,7 @@ describe("a replaced node", () => {
         acquire: Frond.Acquire(
           function* (ctx) {
             const { node } = ctx.dependencies.client;
-            return yield* Effect.succeed(node.dependencies.transport.result);
+            return yield* Effect.succeed(dependenciesOf(node)["transport"]?.result ?? "");
           },
           { timeout: "unbounded" }
         ),
@@ -415,7 +427,7 @@ describe("a replaced node", () => {
     );
     const client = runtime.handle(Client);
     const instance = await run(client.read);
-    expect(() => instance.dependencies.transport).toThrow(refused("a ready fake"));
+    expect(() => dependenciesOf(instance)["transport"]).toThrow(refused("a ready fake"));
     expect(await run(Effect.flip(client.operations.url()))).toEqual({
       _tag: "Defect",
       defect: refused("a ready fake"),
@@ -465,8 +477,8 @@ describe("a replaced node", () => {
 
       expect(Hash.hash(client)).toBeNumber();
       expect(HashSet.has(HashSet.make(client), client)).toBe(true);
-      expect(Hash.hash(client.dependencies)).toBeNumber();
-      expect(Equal.equals(client.dependencies, {})).toBe(false);
+      expect(Hash.hash(dependenciesOf(client))).toBeNumber();
+      expect(Equal.equals(dependenciesOf(client), {})).toBe(false);
     });
 
     test(`${form} can be compared across incarnations and written to a box`, async () => {
@@ -549,7 +561,7 @@ describe("a replaced node", () => {
     test(`${form}'s dependencies cannot be copied or listed`, async () => {
       await using runtime = await run(Testing.start({ replace: [make()] }));
       const client = await run(runtime.handle(Client).read);
-      const views = client.dependencies as unknown as Views;
+      const views = dependenciesOf(client);
       for (const [name, list] of listings) {
         expect(() => list(views), name).toThrow(`${because} they cannot be listed`);
       }
@@ -562,7 +574,7 @@ describe("a replaced node", () => {
 
     test(`${form} refuses every name, declared or not`, async () => {
       await using runtime = await run(Testing.start({ replace: [make()] }));
-      const views = (await run(runtime.handle(Client).read)).dependencies as unknown as Views;
+      const views = dependenciesOf(await run(runtime.handle(Client).read));
       for (const name of ["transport", "other", "toJSON", "then", "constructor"]) {
         const message = `${because} ${name} cannot be read`;
         expect(() => views[name], name).toThrow(message);
@@ -615,9 +627,7 @@ describe("a replaced node", () => {
           : Testing.replace(Member, FakeMember);
       await using runtime = await run(Testing.start({ replace: [replacement] }));
       const member = await run(runtime.handle(Member, { room: "lobby" }).read);
-      expect(() => (member.dependencies as unknown as Views)["transport"]).toThrow(
-        "so transport cannot be read"
-      );
+      expect(() => dependenciesOf(member)["transport"]).toThrow("so transport cannot be read");
       expect(declared).toBe(0);
     });
   }

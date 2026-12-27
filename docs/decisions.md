@@ -434,8 +434,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 
 - A node class is constructed by its runtime once per incarnation, after the acquire answers and
   before `Ready`; a refresh keeps the instance and an evict ends it. Its base extends Sorus's
-  `Model.Class` and gives `this.name`, `key`, `params`, `result`, `dependencies`, `operations`,
-  `realm`, and a protected, synchronous `addFinalizer` run as the incarnation's scope closes. A
+  `Model.Class` and gives `this.name`, `key`, `params`, `result`, `operations`, `realm`, a
+  protected `dependencies`, and a protected, synchronous `addFinalizer` run as the incarnation's
+  scope closes. A
   constructor that throws fails the acquire with `NodeConstructionFailed`, which every node class's
   failures include, an empty class's too, since no type sees a constructor's body. `read`, `state.value`,
   `useNode`, a dependency view's `node`, and `ctx.self<Room>()` answer the instance; the acquire's
@@ -787,7 +788,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   on fakes is app code, which imports no test harness. `Testing.ready` stays a test helper.
 - Any node can be replaced, and a fake takes no dependencies. Why: a fake's usual job is to stand
   in for a whole subgraph and drop its setup. Reading another node's dependencies from outside is
-  an antipattern, and on a replaced node reading a name from them throws a `TypeError` that names
+  a compile error, since `dependencies` is protected: it ties the reader to how that node is
+  built. Past the type check, on a replaced node reading a name from them throws a `TypeError` that names
   the replacement. So does listing or copying that record, so no copy comes out empty. The record is
   no own property of the instance, so what walks, compares, or serializes the instance still works.
   The original's declaration never runs for a replaced node, and the main entry names no
