@@ -78,9 +78,9 @@ class Nickname extends Frond.Node(
 
 ## Writes
 
-Five places write a node's boxes. A direct `Realm.update` is a plain Sorus write; the table says
-what each place does about the lane, landing, and failure, and the author picks the one the logic
-needs.
+Five places write a node's boxes. A direct `Realm.update` is the author's own Sorus write, and
+Frond's ordering and rollback do not apply to it; the table says what each place does, and the
+author picks the one the logic needs.
 
 | Write | Runs in the lane | Shows | After a failure |
 | --- | --- | --- | --- |
