@@ -72,7 +72,7 @@ the shapes 0.7 sent, joins it there later.
 
 JSON text frames, one message each, told apart by `_tag`, exported as the `Protocol` namespace:
 
-- `Hello { version: 1, name, runtimeId, values, actions, catalog? }`: the attachment's first
+- `Hello { version: 2, name, runtimeId, values, actions, catalog? }`: the attachment's first
   message on each connection, with the runtime's id, the app's value ceiling, the names of the
   node classes it offered to act on, and `catalog`, each offered class's operations and each
   offered workflow, with each input's JSON Schema.
