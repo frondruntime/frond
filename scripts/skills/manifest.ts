@@ -76,7 +76,11 @@ const neighbor = {
   },
   tools: {
     skill: "frond-testing-and-tools",
-    when: "a test with a test runtime and fakes, reports and events, or attaching devtools",
+    when: "a test with a test runtime and fakes, or reports and events read in code",
+  },
+  hub: {
+    skill: "frond-hub",
+    when: "seeing and driving the running app through the hub while building it or in an end-to-end run",
   },
 } as const;
 
@@ -85,7 +89,7 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-overview",
     title: "Frond overview: where each call lives",
     description:
-      "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, operation writes in Frond.Journal stages), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react.",
+      "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, journal-staged writes), and which skill covers each task. Then the task's skill, such as frond-nodes, or frond-hub for the running app.",
     claim:
       "Maps the whole runtime: each module and what it hands out, the three rules every body follows, and the call and the skill for each kind of task.",
     hub: [
@@ -154,6 +158,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.failures,
       neighbor.react,
       neighbor.tools,
+      neighbor.hub,
     ],
     budget: 220,
     prompts: {
@@ -266,7 +271,14 @@ export const skills: ReadonlyArray<Skill> = [
       { file: "lifetime.md", page: "failures/lifetime.md" },
       { file: "errors.md", page: "reference/errors.md" },
     ],
-    neighbors: [neighbor.overview, neighbor.nodes, neighbor.work, neighbor.react, neighbor.tools],
+    neighbors: [
+      neighbor.overview,
+      neighbor.nodes,
+      neighbor.work,
+      neighbor.react,
+      neighbor.tools,
+      neighbor.hub,
+    ],
     budget: 220,
     prompts: {
       loads: [
@@ -314,6 +326,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.work,
       neighbor.failures,
       neighbor.tools,
+      neighbor.hub,
     ],
     budget: 230,
     prompts: {
@@ -351,15 +364,14 @@ export const skills: ReadonlyArray<Skill> = [
     name: "frond-testing-and-tools",
     title: "Frond testing, reports, and devtools",
     description:
-      "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect, devtools, and the frond-hub MCP tools an agent reads a running app with. For failures use frond-failures-and-cleanup.",
+      "Use when testing code on Frond or reading its failures in code: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect. For the running app seen through the hub use frond-hub; for failures frond-failures-and-cleanup.",
     claim:
-      "Tests and observes a runtime: test runtimes with fakes and a test clock, reports and events, and the devtools an agent attaches in development.",
-    hub: [{ rule: 14 }, { rule: 15 }, { section: "In a test" }],
-    examples: ["tools/testing.md", "tools/devtools.md"],
+      "Tests and observes a runtime in code: test runtimes with fakes and a test clock, and the reports and events a host sends on.",
+    hub: [{ rule: 14 }, { section: "In a test" }],
+    examples: ["tools/testing.md"],
     references: [
       { file: "testing.md", page: "tools/testing.md" },
       { file: "observability.md", page: "tools/observability.md" },
-      { file: "devtools.md", page: "tools/devtools.md" },
     ],
     neighbors: [
       neighbor.overview,
@@ -367,6 +379,7 @@ export const skills: ReadonlyArray<Skill> = [
       neighbor.work,
       neighbor.failures,
       neighbor.react,
+      neighbor.hub,
     ],
     budget: 260,
     prompts: {
@@ -375,8 +388,6 @@ export const skills: ReadonlyArray<Skill> = [
         "Render a component against a test runtime with a fake Session.",
         "Move the test clock past the acquire's timeout.",
         "Send every Frond report to Sentry through a reporter.",
-        "Attach Frond devtools so an agent can inspect the running graph.",
-        "Read why the Room node failed in the running app through the hub.",
         "Install the Frond agent skills for Claude Code.",
       ],
       skips: [
@@ -390,12 +401,67 @@ export const skills: ReadonlyArray<Skill> = [
         },
         { prompt: "Configure Jest coverage thresholds.", expected: "none" },
         {
+          prompt: "Attach Frond devtools so an agent can inspect the running graph.",
+          expected: "frond-hub",
+        },
+        {
           prompt: "Poll the Ticker price every five seconds while the node is ready.",
           expected: "frond-operations-and-workflows",
         },
         {
           prompt: "What does Frond mean by an incarnation?",
           expected: "frond-overview",
+        },
+      ],
+    },
+  },
+  {
+    name: "frond-hub",
+    title: "Frond hub: seeing and driving the running app",
+    description:
+      "Use when building, changing, or end-to-end testing a running Frond app: set up the frond-hub MCP server, then after each change read its nodes, values, failure reports, events, and Sorus writes, and call its operations and workflows. For tests with fakes use frond-testing-and-tools.",
+    claim:
+      "Shows an agent the runtime it is changing: the hub set up once, the reads after each change, the actions a user would take, and the end-to-end runs it tells a screen problem from a state problem in.",
+    hub: [{ rule: 15 }, { section: "While the app runs" }],
+    examples: ["start/agent.md"],
+    references: [
+      { file: "agent.md", page: "start/agent.md" },
+      { file: "devtools.md", page: "tools/devtools.md" },
+    ],
+    neighbors: [
+      neighbor.overview,
+      neighbor.work,
+      neighbor.failures,
+      neighbor.react,
+      neighbor.tools,
+    ],
+    budget: 260,
+    prompts: {
+      loads: [
+        "Attach Frond devtools so an agent can inspect the running graph.",
+        "Read why the Room node failed in the running app through the hub.",
+        "I changed the send operation; check in the running app that it works.",
+        "Set up frond-hub as an MCP server for Claude Code.",
+        "The end-to-end test shows an empty room list; is it the component or the state?",
+        "Find what wrote the wrong title into the Room node while the app runs.",
+      ],
+      skips: [
+        {
+          prompt: "Write a test that fakes the Session node.",
+          expected: "frond-testing-and-tools",
+        },
+        {
+          prompt: "Show the Room node in a component with Suspense.",
+          expected: "frond-react",
+        },
+        {
+          prompt: "Add a send operation to the Chat node.",
+          expected: "frond-operations-and-workflows",
+        },
+        { prompt: "Set up the Redux DevTools browser extension.", expected: "none" },
+        {
+          prompt: "What does DependencyFailed mean and how do I recover?",
+          expected: "frond-failures-and-cleanup",
         },
       ],
     },

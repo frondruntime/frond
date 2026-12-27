@@ -47,6 +47,12 @@ pages it links show the current API, with no migration guide.
 - A line that a body logs carries the ids of its work as log annotations, such as
   `frond.runtime.id`, `frond.node`, and `frond.job`, never the key.
   [Observability](https://frondruntime.dev/docs/tools/observability)
+- A new page, Developing with an agent, sets up the hub for a coding agent and shows the reads and
+  actions to make after each change and in an end-to-end run. The new agent skill `frond-hub`
+  carries it, and `frond-testing-and-tools` no longer covers devtools.
+  [Developing with an agent](https://frondruntime.dev/docs/start/agent), [Agent skills](skills.md)
+- The hub's setup for Claude Code is `claude mcp add --scope project frond -- bunx --no-install frond-hub`,
+  which needs no global install. [Developing with an agent](https://frondruntime.dev/docs/start/agent)
 
 ## 1.0.0-beta.2
 

@@ -3,12 +3,12 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/start/why.md.
 
-Sections: Async work ends with the node that started it, State the interface reads is synchronous, Dependencies are declared, so eviction knows its reach, An operation's writes land together, Work over several nodes is a workflow with a recovery step, Every body names its timeout, When to pick it.
+Sections: Async work ends with the node that started it, State the interface reads is synchronous, Dependencies are declared, so eviction knows its reach, An operation's writes land together, Work over several nodes is a workflow with a recovery step, Every acquire, operation, and refresh names its timeout, When to pick it.
 
 Frond is a runtime for the async state of an app: nodes that load data, calls that change it, and the
 rules that keep readers from seeing a half-finished change. It is built for code an agent writes
 and a person reviews, not for the fewest keystrokes. Every node takes the same two-part shape,
-`Frond.Node(declaration, behavior)`, every body names its timeout, and an operation writes its
+`Frond.Node(declaration, behavior)`, every acquire, operation, and refresh names its timeout, and an operation writes its
 node's boxes only inside a journal stage, so a missing piece is a compile error instead of code
 that half works. Frond code is longer for it, and the repetition is deliberate: one node is the
 template for the next, and a type error is a mistake an agent reads and fixes. Each section below
@@ -79,7 +79,7 @@ failed. A workflow also declares no timeout, so a program that never ends holds 
 its runtime until the program bounds its steps with `Frond.timeout`.
 [Workflows](https://frondruntime.dev/docs/work/workflows)
 
-## Every body names its timeout
+## Every acquire, operation, and refresh names its timeout
 
 A fetch that hangs holds its node pending for good. Every acquire, refresh, and
 operation declares its own `timeout`, a duration or `"unbounded"`, and a declaration that names none

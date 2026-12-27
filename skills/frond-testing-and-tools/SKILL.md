@@ -1,13 +1,13 @@
 ---
 name: frond-testing-and-tools
-description: "Use when testing code on Frond or watching it run: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect, devtools, and the frond-hub MCP tools an agent reads a running app with. For failures use frond-failures-and-cleanup."
+description: "Use when testing code on Frond or reading its failures in code: Testing.start, Testing.replace, Testing.ready, the test clock, reporters and sinks, runtime.events, runtime.inspect. For the running app seen through the hub use frond-hub; for failures frond-failures-and-cleanup."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 
 # Frond testing, reports, and devtools
 
-Tests and observes a runtime: test runtimes with fakes and a test clock, reports and events, and the devtools an agent attaches in development.
+Tests and observes a runtime in code: test runtimes with fakes and a test clock, and the reports and events a host sends on.
 
 ## Every skill assumes
 
@@ -62,23 +62,6 @@ while writing code.
       one, which may quote input. Pass `scrub` before sending them on.
     - `stop` does not wait for sinks and reporters: hand each event to a
       buffer the app owns, and flush it after `stop` returns.
-
-15. **Devtools attach in local builds only.**
-    - Nothing checks the environment, the names carry the warning, and
-      snapshots hold keys, params, values, and failures. `Frond.Sensitive`
-      values encode as `"<redacted>"`.
-    - Actions run only on node classes passed in `actions.nodes` and
-      workflows passed in `actions.workflows`; without them every action is
-      refused. Create the tap before the runtime.
-    - An agent reads a running app through the hub's tools: `list_runtimes`
-      for the `runtimeId`, `read_state` for each `node` and `keyText`, then
-      `read_node`, `read_events`, or `search_log`; `call_operation`,
-      `refresh`, `invalidate`, `retry`, and `evict` act on it. `list_actions`
-      shows what was offered and each input's schema; `open_node` opens an
-      instance at a JSON key, and `run_workflow` runs a workflow.
-    - To learn what changed a value, attach with `sorus: { writes: true }`
-      and search the log with `kind: "write"`; `read_node` with
-      `sorus: "deep"` shows who reads each box.
 
 ### In a test
 
@@ -179,58 +162,6 @@ test("one fake stands in for Directory and everything under it", async () => {
 });
 ```
 
-### Devtools
-
-The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes` and the workflows in `actions.workflows`.
-
-```json
-{ "mcpServers": { "frond": { "command": "frond-hub" } } }
-```
-
-```ts
-import {
-  type AnyNodeClass,
-  ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
-  type AttachOptions,
-  Protocol,
-} from "@frondruntime/devtools";
-
-export function attachLocalChat(
-  runtime: Parameters<typeof ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED>[0],
-  realm: NonNullable<AttachOptions["realm"]>,
-  nodes: ReadonlyArray<AnyNodeClass> = []
-) {
-  return ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
-    url: Protocol.defaultAttachUrl,
-    name: "chat",
-    realm,
-    actions: { nodes },
-  });
-}
-```
-
-A tap collects failure reports and log lines made before the attachment connects.
-
-```ts
-import { Frond } from "@frondruntime/core";
-import {
-  type AttachOptions,
-  DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED,
-} from "@frondruntime/devtools";
-import { Effect, Logger } from "effect";
-
-export function startWithTap(realm: NonNullable<AttachOptions["realm"]>) {
-  const tap = DEVTOOLS_TAP_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED();
-  // The tap's reporter takes failure reports; its logger takes log lines.
-  const start = Frond.Runtime.start({
-    realm,
-    reporters: [tap.reporter],
-    closeTimeout: "5 seconds",
-  }).pipe(Effect.provide(Logger.layer([tap.logger], { mergeWithExisting: true })));
-  return { tap, start };
-}
-```
-
 ## References
 
 Open a file under `references/` when its condition holds.
@@ -239,7 +170,6 @@ Open a file under `references/` when its condition holds.
 | --- | --- |
 | [testing.md](references/testing.md) | Read when writing a test for nodes: starting a test runtime, standing a fake in for a node class, moving time, and waiting for work to end. |
 | [observability.md](references/observability.md) | Read when a runtime's work and failures must reach a log, a tracker, or a tool, or when a running graph must be inspected. |
-| [devtools.md](references/devtools.md) | Read when an agent should inspect or act on a running development runtime, or when a test or script runs a hub. |
 
 ## Another skill applies
 
@@ -248,5 +178,6 @@ Open a file under `references/` when its condition holds.
 - `frond-operations-and-workflows`: changing a node's state with an operation, live work and channels, validity, or a workflow over several nodes.
 - `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
 - `frond-react`: a React component that reads nodes or calls their operations.
+- `frond-hub`: seeing and driving the running app through the hub while building it or in an end-to-end run.
 
 `node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

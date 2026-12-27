@@ -1,6 +1,6 @@
 ---
 name: frond-overview
-description: "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, operation writes in Frond.Journal stages), and which skill covers each task. Then load the task's skill, such as frond-nodes or frond-react."
+description: "Use first for any work with Frond (@frondruntime/core): where each call lives, the rules every body follows (one runtime per realm, a timeout on every body, journal-staged writes), and which skill covers each task. Then the task's skill, such as frond-nodes, or frond-hub for the running app."
 ---
 
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
@@ -98,7 +98,8 @@ devtools or the hub; there is no other entry. Pages are under
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf`, `failureOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
-| Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
+| Report failures or read events in code | `Frond.Report`, `runtime.events` | `frond-testing-and-tools` |
+| See and drive the running app while building it, or in an end-to-end run | the devtools attach, the hub's tools | `frond-hub` |
 
 ### Which body does the work
 
@@ -227,6 +228,6 @@ Open a file under `references/` when its condition holds.
 - `frond-operations-and-workflows`: changing a node's state with an operation, live work and channels, validity, or a workflow over several nodes.
 - `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
 - `frond-react`: a React component that reads nodes or calls their operations.
-- `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
+- `frond-testing-and-tools`: a test with a test runtime and fakes, or reports and events read in code.
 
 `node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.

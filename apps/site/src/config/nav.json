@@ -4,7 +4,8 @@
       "label": "Start",
       "items": [
         { "label": "Start", "slug": "start" },
-        { "label": "Why Frond", "slug": "start/why" }
+        { "label": "Why Frond", "slug": "start/why" },
+        { "label": "Developing with an agent", "slug": "start/agent" }
       ]
     },
     {

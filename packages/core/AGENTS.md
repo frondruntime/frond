@@ -13,6 +13,9 @@ while writing code.
 The same rules, split by task, install as agent skills with
 `npx skills add frondruntime/frond`.
 
+While the app runs in development, read its runtime through the hub's MCP
+tools (`frond-hub`) after each change; "While the app runs" below says how.
+
 Every `@frondruntime` package, Sorus's too, ships its TypeScript source.
 Where these rules and the docs leave a question open, read it at
 `node_modules/@frondruntime/<package>/src`, whose comments give the reason
@@ -68,7 +71,8 @@ devtools or the hub; there is no other entry. Pages are under
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf`, `failureOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
-| Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
+| Report failures or read events in code | `Frond.Report`, `runtime.events` | `frond-testing-and-tools` |
+| See and drive the running app while building it, or in an end-to-end run | the devtools attach, the hub's tools | `frond-hub` |
 
 ## Which body does the work
 
@@ -314,8 +318,9 @@ Habits from other state libraries, and what Frond does in their place.
       shows what was offered and each input's schema; `open_node` opens an
       instance at a JSON key, and `run_workflow` runs a workflow.
     - To learn what changed a value, attach with `sorus: { writes: true }`
-      and search the log with `kind: "write"`; `read_node` with
-      `sorus: "deep"` shows who reads each box.
+      and search the log with `kind: "write"`. `read_node` with
+      `sorus: "deep"` lists each box with its observer count and the paths
+      a computed value reads from.
 
 ## In a component
 
@@ -354,6 +359,27 @@ Habits from other state libraries, and what Frond does in their place.
   timeout. `Testing.settle(runtime)` waits until no work is left.
 - Assert on `_tag` and on the outcome, not on a message. A failed read is
   `await Effect.runPromise(Effect.flip(handle.read))`.
+
+## While the app runs
+
+- Attach once, in development, and keep the hub across changes: the app
+  dials again after a reload, and every agent session's `frond-hub` reads
+  the same runtimes.
+- After a change, read the runtime before the code again: `list_runtimes`
+  for the `runtime` name and `runtimeId`, `read_state` for each instance's
+  `state`, `incarnation`, and `revision`, then `read_node` or
+  `search_log` with `kind: "report"` for the one that looks wrong.
+- Act as a user would, with the tool, not by editing code to see what
+  happens, then read on from the answer's `afterIndex` with `read_events`
+  or `read_timeline`.
+- In an end-to-end run, the hub tells a screen problem from a state
+  problem: a `Ready` instance holding the right value under a wrong screen
+  is the component's fault; a failed one has its report in the log.
+  `frond-hub --record <file>` keeps the run, `--replay <file>` reads it
+  later.
+- A reload starts another runtime under the same name: take its
+  `runtimeId` from `list_runtimes` again. A follower whose owner exited
+  answers `HubUnreachable`: restart that MCP server.
 
 ## When it throws
 

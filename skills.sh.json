@@ -24,8 +24,13 @@
     },
     {
       "title": "Testing and tools",
-      "description": "Test runtimes and fakes, reports and events, and the devtools an agent attaches.",
+      "description": "Test runtimes and fakes, and the reports and events a host sends on.",
       "skills": ["frond-testing-and-tools"]
+    },
+    {
+      "title": "The running app",
+      "description": "The hub an agent attaches to see and drive the running app while building it and in end-to-end runs.",
+      "skills": ["frond-hub"]
     }
   ]
 }

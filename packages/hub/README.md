@@ -17,10 +17,11 @@ bun add -d @frondruntime/hub@next
 
 An agent's MCP client starts `frond-hub` as a command and speaks MCP over the process's stdin and
 stdout, one JSON-RPC message per line. The bin is the built `dist/main.js`, run by Bun through its
-shebang. For Claude Code, with the bin on the path:
+shebang. For Claude Code, from the project's root, which writes the server into `.mcp.json`
+for the next `claude` there to approve:
 
 ```bash
-claude mcp add frond -- frond-hub
+claude mcp add --scope project frond -- bunx --no-install frond-hub
 ```
 
 For any other MCP client, a stdio server entry:
