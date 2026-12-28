@@ -316,14 +316,14 @@ import { Machine } from "@frondruntime/sorus-machine";
 
 export const definition = Machine.definition(spec, {
   Idle: {
-    Send: Machine.handle({ to: ["Sending"], commands: ["Deliver"] }),
+    Send: Machine.handle({ to: { Sending: ["Deliver"] } }),
     Delivered: Machine.ignore("late"),
     Failed: Machine.ignore("late"),
   },
   Sending: {
     Send: Machine.reject("busy"),
-    Delivered: Machine.handle({ to: ["Sent"], ignore: ["stale"] }),
-    Failed: Machine.handle({ to: ["Idle"], ignore: ["stale"] }),
+    Delivered: Machine.handle({ to: { Sent: [] }, ignore: ["stale"] }),
+    Failed: Machine.handle({ to: { Idle: [] }, ignore: ["stale"] }),
   },
   Sent: {
     Send: Machine.reject("sent"),

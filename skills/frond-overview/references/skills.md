@@ -39,10 +39,12 @@ skill differs from them.
 | `frond-operations-and-workflows` | operations, live bodies, channels, validity, and workflows |
 | `frond-failures-and-cleanup` | failures, outcomes, retry, timeouts, lifetime, and cleanup |
 | `frond-react` | hooks, Suspense, and error boundaries |
-| `frond-testing-and-tools` | test runtimes, reports, events, and devtools |
+| `frond-testing-and-tools` | test runtimes with fakes, reports, and events |
+| `frond-hub` | the running app, seen and driven through the hub while building it and in end-to-end runs |
 
 ## See also
 
 - [Start](start.md): install the packages, and the first node.
 - [Why Frond](why.md): why the rules are what they are.
-- [Devtools](https://frondruntime.dev/docs/tools/devtools): the hub an agent reads a running app through.
+- [Developing with an agent](https://frondruntime.dev/docs/start/agent): the hub an agent reads a running app through.
+- [Devtools](https://frondruntime.dev/docs/tools/devtools): every attach option and hub tool.

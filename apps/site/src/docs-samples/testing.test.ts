@@ -61,9 +61,6 @@ test("one fake stands in for Directory and everything under it", async () => {
   expect(
     runtime.collected.flatMap((event) => (event._tag === "AcquireStarted" ? [event.node] : []))
   ).toEqual(["Directory"]);
-  expect(() => directory.dependencies.transport).toThrow(
-    "Directory was replaced by OfflineDirectory"
-  );
 });
 // #endregion
 

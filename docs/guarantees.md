@@ -32,8 +32,9 @@ React adapter's `FrondProvider`, `useNode`, `useNodes`, `useNodeRead`, `useHandl
 fallback can retry it (`packages/react/`); and the app's side of headless devtools,
 `ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED`, which streams a runtime's events to a
 hub and answers its snapshot requests (`packages/devtools/`); and the devtools hub, one process that takes attachments and serves them
-to agents through seven read-only MCP tools and five write tools that act through a handle, only
-on the node classes the app offered at attach, and which records the owner's session to a file with
+to agents through eight read-only MCP tools and seven write tools that act through the app's own
+handles and workflows, only on the node classes and workflows the app offered at attach, and which
+records the owner's session to a file with
 `--record` and serves its log again with `--replay` (`packages/hub/`); and the test harness,
 `Testing.start`, `Testing.replace` and `Testing.ready` from `@frondruntime/core/testing`
 (`packages/core/src/testing.ts`, `packages/core/src/testing/`), whose replacements
@@ -251,7 +252,10 @@ started this way or by the app, makes the value current, and so does an operatio
 `Frond.Journal.confirm` because it wrote the fresh value the server answered: as its stage lands, if
 nothing marked the value stale after the word, and a time-bound value's `staleAfter` counts from
 then, by the clock: `landedAt` moves a millisecond per landing within one millisecond, `staleAfter`
-does not. Operations declare no validity of their own. `Frond.Journal.invalidate` and `confirm`
+does not. `handle.revision` counts the same landings and each journal stage that lands, in the
+update that lands it, and never goes back, an evict included; an operation body reads it as it
+starts as `context.revision`, so a submit can refuse a draft made against an older value. A write
+through `Realm.update` moves neither. Operations declare no validity of their own. `Frond.Journal.invalidate` and `confirm`
 said inside a stage go into the innermost one, the last word winning, and land where it lands, in
 the update that lands its writes: a section that fails, dies or is interrupted marks nothing, so a
 caller that wants the value stale after a failed call runs `handle.validity.invalidate`. A word said
@@ -280,7 +284,9 @@ When the program fails or dies, its `recover` is handed the cause and the input 
 starts; what `recover` answers reaches only the events. A workflow holds no write: each step lands
 as it would outside one, so `recover` is how a run puts right a step that wrote before a later one
 failed. `stop` interrupts every run, queued ones included, with no `recover`, and returns once each
-has ended; its callers, and a run started after `stop` began, answer `Stopped`. A run started from
+has ended; its callers, and a run started after `stop` began, answer `Stopped`, even with an input
+its definition's `input` schema refuses. Before then, such a run dies before it joins or queues, as
+a call with such an input does before admission. A run started from
 inside a run of the same runtime dies with a defect that names the mistake, since it would wait on
 its own caller for good. There is no timeout: a program that never ends holds every later run of
 its runtime, and an author bounds it in the program: a step with `Frond.timeout`, or the whole
@@ -328,8 +334,8 @@ without waiting on it, and a sink still in a `receive` loses the events it had n
 at once, as `Realm.scoped()` does: what still reaches a node after that, such as a call on a node
 the host kept or the end of a close that ran past its limit, is answered without touching the
 realm. A read, a call or a refresh begun through a handle once `stop` began answers `Stopped`
-without reaching its node; a refresh's params that are not plain data die with their `TypeError`
-first. An evict
+without reaching its node, a call whose input its schema refuses included; a refresh's params
+that are not plain data die with their `TypeError` first. An evict
 cleans up the same way for one
 node and its dependents. A resource kept outside a node's scope is the author's to release. What
 an operation's or a refresh's body adds to its scope is released as the body ends, however it

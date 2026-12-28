@@ -59,14 +59,26 @@
 // so runs join and queue, and sometimes its caller leaves: the run checks that no two programs run
 // at once, none starts once `stop` began, `recover` runs only after a failure or a death and never
 // once `stop` began, no program outlives `stop`, every workflow caller is answered, `Stopped` after
-// `stop` began, and each one answered with a failure or a defect has its occurrence's report: its
+// `stop` began (a run handed an input its definition's schema refuses included, which otherwise
+// dies and starts no program), and each one answered with a failure or a defect has its occurrence's report: its
 // call's when the program died with that call's answer, the run's own otherwise, a
 // self-interruption included. Some steps
 // take a handle of a second class under a model class's name, which throws its `TypeError` and
 // changes nothing. A failure names its seed, so it replays.
 import { describe, expect, test } from "bun:test";
 import { Box, Realm, Source } from "@frondruntime/sorus-effect";
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Scope, Stream, Tracer } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Schema,
+  Scope,
+  Stream,
+  Tracer,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { DependencyCycle } from "../../src/dependency";
 import { Frond } from "../../src/index";
@@ -102,6 +114,8 @@ const endingOf = (roll: number): WorkflowEnding =>
 /** A workflow's caller, with how the program of the run it called ends. */
 interface WorkflowCaller extends Reader {
   readonly ending: WorkflowEnding;
+  /** Whether its input is one the definition's schema refuses. */
+  readonly refused: boolean;
 }
 type A = number;
 interface Shard {
@@ -114,8 +128,17 @@ interface Page {
 }
 /** The page the model writes to a refresh's params once it is called; no refresh may see it. */
 const writtenLater = 99;
-/** The params a refresh is called with: page 1, page 2, or none, which fetches again. */
-const refreshParams: ReadonlyArray<Page | undefined> = [{ page: 1 }, { page: 2 }, undefined];
+/**
+ * The params a refresh is called with: page 1, page 2, none, which fetches again, or the next page
+ * after the params that landed when its turn comes.
+ */
+const nextPage = (landed: Page): Page => ({ page: landed.page + 1 });
+const refreshParams: ReadonlyArray<Page | undefined | typeof nextPage> = [
+  { page: 1 },
+  { page: 2 },
+  undefined,
+  nextPage,
+];
 /** The inputs an operation that takes a page is called with. */
 const pages: ReadonlyArray<Page> = [{ page: 1 }, { page: 2 }];
 /**
@@ -1635,6 +1658,11 @@ const runModel = async (seed: number): Promise<void> => {
   // The node class instance each instance last showed Ready, with the result it held: one result
   // is one incarnation, which constructs its class once, so it shows one instance.
   const shownNode = new Map<number, { readonly result: unknown; readonly node: object }>();
+  // The revision and landing each instance last read, to check the revision only moves on.
+  const shownRevision = new Map<
+    number,
+    { readonly revision: number; readonly landedAt: number | undefined }
+  >();
   const inspectionFaults = (): ReadonlyArray<string> => {
     const faults: Array<string> = [];
     const inspected = runtime.inspect();
@@ -1653,17 +1681,42 @@ const runModel = async (seed: number): Promise<void> => {
       });
     for (const [instance, handle] of handles) {
       const entry = at.get(instance);
-      const { state, params, refreshState, busy, landedAt, validity } = Realm.untracked(
-        realm,
-        (read) => ({
+      const { state, params, aimedParams, refreshState, busy, landedAt, revision, validity } =
+        Realm.untracked(realm, (read) => ({
           state: read(handle.state),
           params: read(handle.params),
+          aimedParams: read(handle.aimedParams),
           refreshState: read(handle.refreshState),
           busy: read(handle.busy),
           landedAt: read(handle.landedAt),
+          revision: read(handle.revision),
           validity: read(handle.validity.state),
-        })
-      );
+        }));
+      // With no refresh in flight, a refresh aims at the params that landed.
+      if (
+        refreshState._tag !== "Running" &&
+        JSON.stringify(aimedParams) !== JSON.stringify(params)
+      ) {
+        faults.push(`instance ${instance} aims at other params with no refresh in flight`);
+      }
+      // The revision never goes back, and a new landing moves it on; the inspection reads it too.
+      const lastRevision = shownRevision.get(instance);
+      if (lastRevision !== undefined) {
+        if (revision < lastRevision.revision) {
+          faults.push(`instance ${instance} revision went back to ${revision}`);
+        }
+        if (
+          landedAt !== undefined &&
+          landedAt !== lastRevision.landedAt &&
+          revision <= lastRevision.revision
+        ) {
+          faults.push(`instance ${instance} landed at ${landedAt} and kept revision ${revision}`);
+        }
+      }
+      shownRevision.set(instance, { revision, landedAt });
+      if (entry !== undefined && entry.revision !== revision) {
+        faults.push(`instance ${instance} inspects revision ${entry.revision}, reads ${revision}`);
+      }
       // Only a value can be stale.
       if (validity._tag === "Stale" && state._tag !== "Ready") {
         faults.push(`instance ${instance} is ${state._tag} and reads Stale`);
@@ -1795,11 +1848,22 @@ const runModel = async (seed: number): Promise<void> => {
     readonly ending: WorkflowEnding;
   };
   let lastInput: WorkflowInput | undefined;
-  const workflowNamed = (name: string) =>
+  // One definition declares a schema that refuses an instance index below zero, which no run
+  // of the model's own names.
+  const WorkflowInputSchema = Schema.Struct({
+    index: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+    shard: Schema.Number,
+    ending: Schema.Literals(["returns", "fails", "interrupts", "dies"]),
+  });
+  const workflowNamed = (name: string, schema?: typeof WorkflowInputSchema) =>
     Frond.Workflow.define({
       name,
+      ...(schema === undefined ? {} : { input: schema }),
       program: (current, input: WorkflowInput) =>
         Effect.gen(function* () {
+          if (input.index < 0) {
+            failures.push(new Error(`workflow ${name} started its program on a refused input`));
+          }
           if (stopBegun) {
             failures.push(new Error(`workflow ${name} started its program after stop began`));
           }
@@ -1841,7 +1905,7 @@ const runModel = async (seed: number): Promise<void> => {
           }
         }),
     });
-  const SignOut = workflowNamed("SignOut");
+  const SignOut = workflowNamed("SignOut", WorkflowInputSchema);
   const Switch = workflowNamed("Switch");
   for (let stepIndex = 0; stepIndex < stepCount; stepIndex += 1) {
     const choice = next();
@@ -1938,8 +2002,9 @@ const runModel = async (seed: number): Promise<void> => {
     } else if (choice < 0.8) {
       // Fresh params each call, written to once the call returns: the refresh took them already.
       const chosen = pick(refreshParams);
-      const params: { page: number } | undefined = chosen === undefined ? undefined : { ...chosen };
-      const refreshing = instance.refresh(params);
+      const params: { page: number } | undefined =
+        chosen === undefined || typeof chosen === "function" ? undefined : { ...chosen };
+      const refreshing = instance.refresh(typeof chosen === "function" ? chosen : params);
       if (params !== undefined) {
         params.page = writtenLater;
       }
@@ -2024,20 +2089,26 @@ const runModel = async (seed: number): Promise<void> => {
     // what its call failed with, as `Effect.orDie` makes one. Two definitions, each run with an
     // input that names its instance and how its program ends: half the time the input of the run
     // before, so a run of one definition joins one with equal input and queues behind one with
-    // another. Its choices come from a stream of their own, though its call's body draws from the
-    // main one.
+    // another. Now and then a run of the definition with a schema is handed an input it refuses,
+    // which runs no program and joins no run. Its choices come from a stream of their own, though
+    // its call's body draws from the main one.
     if (nextWorkflow() < 0.1) {
       const workflow = nextWorkflow() < 0.5 ? SignOut : Switch;
-      const input: WorkflowInput =
-        lastInput !== undefined && nextWorkflow() < 0.5
+      const refused = workflow === SignOut && nextWorkflow() < 0.1;
+      const input: WorkflowInput = refused
+        ? { index: -1, shard, ending: "returns" }
+        : lastInput !== undefined && nextWorkflow() < 0.5
           ? { ...lastInput }
           : { index, shard, ending: endingOf(nextWorkflow()) };
-      lastInput = input;
+      if (!refused) {
+        lastInput = input;
+      }
       workflowCallers.push({
         afterStop: stopBegun,
         fiber: Effect.runFork(runtime.workflow(workflow, input)),
         interrupted: false,
         ending: input.ending,
+        refused,
       });
       // Sometimes a caller stops waiting on a run; the run goes on.
       const waiting = workflowCallers.filter((each) => each.fiber.pollUnsafe() === undefined);
@@ -2399,6 +2470,14 @@ const runModel = async (seed: number): Promise<void> => {
     }
     if (Cause.hasInterruptsOnly(exit.cause)) {
       expect({ seed, leftByTheModel: caller.interrupted }).toEqual({ seed, leftByTheModel: true });
+      continue;
+    }
+    // A refused input dies where it was made, before stop began, as a misuse does.
+    if (caller.refused && !caller.afterStop) {
+      expect({ seed, refused: String(Cause.squash(exit.cause)) }).toEqual({
+        seed,
+        refused: "Error: frond: workflow SignOut was run with an input its schema refuses",
+      });
       continue;
     }
     const error = Cause.findErrorOption(exit.cause);

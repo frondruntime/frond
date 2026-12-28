@@ -8,7 +8,7 @@ Sections: Install, React, Answers, Errors.
 ## Install
 
 Every package installs with `@next`: `latest` names an older line, which
-the peer range `^1.0.0-beta.1` does not accept. `sorus-form-react` adds the
+the beta packages' peer ranges do not accept. `sorus-form-react` adds the
 hooks, with React 19 or later as a peer dependency.
 
 ```bash
@@ -147,10 +147,10 @@ const TextInput = ({
 | `Form.Class({ name, dependencies?, fields, schema?, show? })` | A form class. `make(realm, start, dependencies)` makes a form; one with no `dependencies` takes `make(realm, start)`, and `make(realm)` when no field needs a start. |
 | `Form.rules(this, rules)` | The body's `rules` member: writes each part's rules in one update and answers them, so `form.rules.price.$issues` reads a part's own answer. |
 | `Form.checkEffect(field, (output) => Effect<Issues>, { debounce? })` | A computed value of issues, placed as that field's `$issues`. |
-| `form.submit(run)` | `Effect<A, FormInvalidError \| FormSubmittingError \| E, R>`: holds the form, counts, reveals, and answers what `run` answers. |
+| `form.submit(run)` | `Effect<A, FormInvalidError \| FormRejectedError \| FormSubmittingError \| E, R>`: holds the form, counts, reveals, and answers what `run` answers. |
 | `form.submit()` | `Effect<Output, FormInvalidError \| FormSubmittingError>`: counts, reveals, and answers the decoded value; holds nothing. |
 | `form.$submitOutcome` | `Computed<SubmitOutcome \| undefined>`: how the last `submit(run)` ended. |
-| `SubmitOutcome<A, E>` | `Success { value } \| Invalid \| Failure { error } \| Defect { defect } \| Interrupted`. |
+| `SubmitOutcome<A, E>` | `Success { value } \| Invalid \| Rejected \| Failure { error } \| Defect { defect } \| Interrupted`. |
 | `Form.dispose(form)`, `Form.status(form)` | Interrupts the form's runs; `"open"` or `"disposed"`. |
 | `part.at(path)` | The part at `path` below this one, or `undefined`. |
 | `form.reject(issues, { reset?, focus? })` | Places a rejection's issues, resets the parts named, and moves focus. |
@@ -200,7 +200,8 @@ the value is not printed by accident in a log or an inspector.
 | `sorus-form: <entry> holds normalize, and the part is a <kind>; only a field normalizes its input` | `sorus-form/normalize-not-field` | `normalize` in a group's or a list's entry. |
 | `sorus-form: insert got index <n>, outside a list of <length> items` | `sorus-form/index-out-of-range` | `insert`, `move`, or `swap` with an index outside the list. |
 | `sorus-form: remove got key <key>, which names no item of the list` | `sorus-form/unknown-item` | `remove` with a key no item holds. |
-| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found issues, or `run` called `reject` and succeeded; `issues` holds each, with its path, and may be empty. |
+| `sorus-form: the form has <n> issues: ...` | `_tag` `FormInvalidError` | `submit` or `reveal` found the form holding issues, from its rules or a `reject` still standing, and no `run` ran; `issues` holds each, with its path. |
+| `sorus-form: the submit was rejected with <n> issues: ...` | `_tag` `FormRejectedError` | `run` called `reject`, even with `[]`, then succeeded or failed with `FormInvalidError` or `FormRejectedError`; `issues` holds the form's issues, with their paths, and may be empty. |
 | `sorus-form: a submit is already running; $isSubmitting reads true until it ends` | `_tag` `FormSubmittingError` | A submit while `submit(run)` holds the form. It counts nothing. |
 | `sorus-form-react: useFormContext(<Class>) found no FormProvider above with a form of that class` | `sorus-form-react/no-form` | `useFormContext` with no provider of that class above it. |
 

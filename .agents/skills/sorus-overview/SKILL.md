@@ -115,6 +115,7 @@ Open a file under `references/` when its condition holds.
 | --- | --- |
 | [why.md](references/why.md) | Read when deciding whether Sorus fits, or when one of its rules looks arbitrary. The claims behind its design, what each costs, when to pick it, and which package holds what. |
 | [skills.md](references/skills.md) | Read when an agent writes code on Sorus. Install the agent skills, see which skill covers each task, and point an agent without skills at llms.txt. |
+| [vocabulary.md](references/vocabulary.md) | Look up a Sorus term, what it means, and the page that owns it, or find the Sorus word for a term from another state library. |
 
 ## Another skill applies
 

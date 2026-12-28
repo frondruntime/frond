@@ -13,7 +13,10 @@ import type { InstanceState } from "../../src/runtime/instanceState";
  * is what the instance was made from, its views, its validity rule, its params, the resume tables of
  * its waiters and callers, `calls`, the one record of each running call, and `unheard`, the answer
  * an acquire's defect was given by, which owes a log until a reader or caller hears it, since no
- * other record outlives the separate jobs those answers are delivered in. One field tracks a job
+ * other record outlives the separate jobs those answers are delivered in. `deriving` and `resolved`
+ * hold, by call id, the function a refresh was handed and the params it computed as its turn came,
+ * which a call keeps no field for, since the kernel takes a call's input as it is placed and a
+ * refresh handed a function has none until then. One field tracks a job
  * the cell has yet to see: `postedRefresh` lets readers of one incarnation share
  * an automatic refresh until its job places it in the lane. Left out on purpose:
  * `held`, `evicted`, `gone` and `closes`, which an instance that is the one record of its key has
@@ -38,6 +41,9 @@ type InstanceField =
   | "refreshBox"
   | "busyBox"
   | "landedBox"
+  | "revisionBox"
+  | "aimedBox"
+  | "aimedState"
   | "clock"
   | "rule"
   | "validityProjection"
@@ -48,10 +54,13 @@ type InstanceField =
   | "params"
   | "lastRefresh"
   | "landed"
+  | "revision"
   | "nextId"
   | "unheard"
   | "waiting"
   | "calling"
+  | "deriving"
+  | "resolved"
   | "calls"
   | "dependents";
 
@@ -70,7 +79,8 @@ const phaseReaders: Readonly<Record<string, string>> = {
   "incarnation.ts": "the value a live body starts on, a view of the phase",
   "inspection.ts": "what `inspect` shows, a view of the phase",
   "instance.ts": "the failure a node instance reports, a view of the phase",
-  "instanceState.ts": "the state, refresh state, busy and landed time a handle reads, views",
+  "instanceState.ts":
+    "the state, refresh state, busy, landed time and aimed params a handle reads, views, and which refreshes handed a function are still in the lane",
   "job.ts":
     "the resident set and the per-life reset, which follow the phase at the one place the cell is assigned",
   "landing.ts": "the params and kind of the call that lands, a view of the running phase",

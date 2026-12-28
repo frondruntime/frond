@@ -106,6 +106,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      catalog: { nodes: [], workflows: [] },
       writes: false,
     });
 
@@ -131,6 +132,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      catalog: { nodes: [], workflows: [] },
       writes: false,
     });
     await attachment.close();
@@ -182,6 +184,7 @@ describe("ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED", () => {
       runtimeId: runtime.id,
       values: "full",
       actions: [],
+      catalog: { nodes: [], workflows: [] },
       writes: false,
     });
     expect(await nextEvents(second, 2)).toStrictEqual([

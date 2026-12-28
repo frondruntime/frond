@@ -59,8 +59,8 @@ test("a thread replies through its channel and shows the reply from the channel'
         expect(Source.peek(result.$replies).map((post) => post.text)).toEqual(["yes"]);
 
         // Every thread of the channel reads the same channel instance.
-        const other = yield* runtime.handle(Thread, { channelId: "general", postId: 2 }).read;
-        expect(other.dependencies.channel.node).toBe(yield* channel.read);
+        yield* runtime.handle(Thread, { channelId: "general", postId: 2 }).read;
+        expect(runtime.inspect().filter((entry) => entry.node === "Channel")).toHaveLength(1);
       } finally {
         yield* runtime.stop;
       }

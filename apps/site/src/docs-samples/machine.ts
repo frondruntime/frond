@@ -1,4 +1,4 @@
-// Printed by docs/public/work/recipes.md. Needs @frondruntime/sorus-machine 1.0.0-beta.2.
+// Printed by docs/public/work/recipes.md. Needs @frondruntime/sorus-machine 1.0.0-beta.4.
 import { Frond } from "@frondruntime/core";
 import { Machine } from "@frondruntime/sorus-machine";
 import { Context, Effect, Schema } from "effect";
@@ -22,14 +22,14 @@ const spec = Machine.spec({
 // #region table
 export const definition = Machine.definition(spec, {
   Idle: {
-    Send: Machine.handle({ to: ["Sending"], commands: ["Deliver"] }),
+    Send: Machine.handle({ to: { Sending: ["Deliver"] } }),
     Delivered: Machine.ignore("late"),
     Failed: Machine.ignore("late"),
   },
   Sending: {
     Send: Machine.reject("busy"),
-    Delivered: Machine.handle({ to: ["Sent"], ignore: ["stale"] }),
-    Failed: Machine.handle({ to: ["Idle"], ignore: ["stale"] }),
+    Delivered: Machine.handle({ to: { Sent: [] }, ignore: ["stale"] }),
+    Failed: Machine.handle({ to: { Idle: [] }, ignore: ["stale"] }),
   },
   Sent: {
     Send: Machine.reject("sent"),

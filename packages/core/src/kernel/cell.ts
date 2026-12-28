@@ -37,6 +37,12 @@ export interface Call {
    */
   readonly callers: Waiters;
   readonly superseded: boolean;
+  /**
+   * Set on a `latest` call made with a whole input, such as a refresh handed whole params: the calls
+   * of its name queued behind the running one are superseded even when it joins the running call,
+   * so none runs after it and lands another input.
+   */
+  readonly supersedesQueued?: true;
 }
 
 /** What a waiter for the value is told: read it, the acquire's failure, or why it ended. */

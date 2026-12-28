@@ -50,7 +50,7 @@ import { onLane } from "./ownLane";
 import { takingParams } from "./refreshRouting";
 import type { Occurrence } from "./reports";
 import { requestOn } from "./request";
-import { noSpans, noteSpan } from "./spans";
+import { noteSpan } from "./spans";
 import { takingInput } from "./takingPlain";
 
 /**
@@ -763,9 +763,7 @@ export const startClose = <A>(shared: InstanceState<A>, jobs: Jobs, job: number)
             begun = true;
             // The close's span, when the runtime opened one.
             return close(
-              spans === noSpans
-                ? undefined
-                : Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
+              !spans.opens ? undefined : Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
             );
           }),
           number,

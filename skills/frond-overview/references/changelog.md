@@ -10,16 +10,54 @@ pages it links show the current API, with no migration guide.
 
 ## Since 1.0.0-beta.2
 
+- Frond skips `1.0.0-beta.3`: this release is `1.0.0-beta.4`, so Frond and Sorus share a version
+  number.
 - The hub's `read_node` takes `sorus: "deep"`, which shows each Sorus box, computed value, atom, and
-  collection in a node's value with its path, readers, dependencies, and stages.
+  collection in a node's value with its path, readers, dependencies, the paths of those
+  dependencies, and stages.
   [Devtools](https://frondruntime.dev/docs/tools/devtools)
 - An attachment made with `sorus: { writes: true }` sends each Sorus update to the hub's log, where
   `search_log` with `kind: "write"` shows what it changed, before and after. `list_runtimes` shows
   `writes`. `sorus.shape` is now optional. [Devtools](https://frondruntime.dev/docs/tools/devtools)
-- The hub shows the realm a Sorus model holds as `{ "_tag": "EncodedRealm" }`, where it wrote out
-  Sorus's internals. [Devtools](https://frondruntime.dev/docs/tools/devtools)
-- A follower's read answers `HubUnreachable` when the hub it follows stops while answering it, where
-  it answered `HubAnswerUnreadable`.
+- **Breaking.** The hub shows the realm a Sorus model holds as `{ "_tag": "EncodedRealm" }`, where
+  it wrote out Sorus's internals. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- **Breaking.** A follower's read answers `HubUnreachable` when the hub it follows stops while
+  answering it, where it answered `HubAnswerUnreadable`.
+- **Breaking.** A hand-built `Protocol.Hello` needs `writes`, and a switch over every member of
+  `Protocol.AttachMessage` needs `Written`. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- **Breaking.** A node instance's `dependencies`, also as `view.node.dependencies`, is protected:
+  reading it from outside the node's class no longer compiles. `this.dependencies` in the class and
+  `context.dependencies` in a body work as before. [Dependencies](https://frondruntime.dev/docs/nodes/dependencies)
+- **Breaking.** The hub can open an instance, at a key it chooses, of any class in `actions.nodes`,
+  which acquires it. Offer only classes the hub may acquire. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- The hub has `list_actions`, `open_node`, and `run_workflow`, and an attachment takes
+  `actions: { workflows }`; `actions.nodes` is now optional. `read_node` shows the input of each
+  operation of an offered class. [Devtools](https://frondruntime.dev/docs/tools/devtools)
+- **Breaking.** A hand-written `HubReads` needs `listActions`, and a switch over every member of
+  `Protocol.Action` needs `OpenNode` and `RunWorkflow`.
+- `handle.revision` counts how many times a node's value or part of it has landed, and an
+  operation reads it as `context.revision` as its body starts, to refuse work made against an older
+  value. `runtime.inspect()` and `read_state` show it. [Operations](https://frondruntime.dev/docs/work/operations)
+- A refresh may be handed a function of the landed params,
+  `handle.refresh((landed) => ({ ...landed, page: landed.page + 1 }))`, and `handle.aimedParams`
+  reads the params the newest refresh in flight aims at. [Params and refresh](https://frondruntime.dev/docs/nodes/refresh)
+- **Breaking.** A hand-written object typed as a handle now needs `revision` and `aimedParams`, and
+  a function typed as a refresh call must accept a function of the landed params.
+- `Frond.Operation` and `Frond.Workflow.define` take an optional `input`, an Effect `Schema`: a
+  call whose input fails it dies before it takes a turn, the call's input takes the schema's type
+  even when the body does not read it, and the hub shows it and decodes its JSON with it. [Operations](https://frondruntime.dev/docs/work/operations), [Workflows](https://frondruntime.dev/docs/work/workflows)
+- A line that a body logs carries the ids of its work as log annotations, such as
+  `frond.runtime.id`, `frond.node`, and `frond.job`, never the key.
+  [Observability](https://frondruntime.dev/docs/tools/observability)
+- A new page, Developing with an agent, sets up the hub for a coding agent and shows the reads and
+  actions to make after each change and in an end-to-end run. The new agent skill `frond-hub`
+  carries it, and `frond-testing-and-tools` no longer covers devtools.
+  [Developing with an agent](https://frondruntime.dev/docs/start/agent), [Agent skills](skills.md)
+- The hub's setup for Claude Code is `claude mcp add --scope project frond -- bunx --no-install frond-hub`,
+  which needs no global install. [Developing with an agent](https://frondruntime.dev/docs/start/agent)
+- Sorus moves to `1.0.0-beta.4`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are peers
+  at exactly `1.0.0-beta.4`, installed with `@next`. The state machine recipe uses
+  `@frondruntime/sorus-machine` at the same version. [Recipes](https://frondruntime.dev/docs/work/recipes)
 
 ## 1.0.0-beta.2
 

@@ -53,6 +53,7 @@ export { metaOf } from "./nodeMeta";
 export type {
   Admission,
   DeclaredOutsideItsNode,
+  InputSchema,
   OperationContext,
   OperationOptions,
 } from "./operation";

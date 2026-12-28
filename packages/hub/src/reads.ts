@@ -1,8 +1,8 @@
-// The six reads and the one action the hub's tools answer, as one interface with two
+// The seven reads and the one action the hub's tools answer, as one interface with two
 // implementations: the owner's, over the hub it holds, and a follower's, over the owner's routes
 // (`follower.ts`). The tools are written once against the interface, so an agent reads the same
 // from either process; two tools, `read_events` and `read_timeline`, answer from the one events
-// read, `search_log` reads the same log with every kind of record in it, and the five write tools
+// read, `search_log` reads the same log with every kind of record in it, and the seven write tools
 // share the one action.
 import { type Encoded, Protocol } from "@frondruntime/devtools";
 import { Effect, Schema } from "effect";
@@ -10,6 +10,7 @@ import {
   ActionRefused,
   AnswerTimedOut,
   type ArrivedEvent,
+  CatalogNotSent,
   type Hub,
   type LogRecord,
   NodeNotFound,
@@ -58,6 +59,18 @@ export const RuntimesAnswer = Schema.Struct({
     })
   ),
 });
+
+// An input as the catalog shows it: a JSON Schema document of what the hub sends, or "unknown".
+const NamedInput = Schema.Struct({ name: Schema.String, input: Schema.Unknown });
+
+/** What `list_actions` answers: the app's catalog as its attachment sent it. */
+export const ActionsAnswer = Schema.Struct({
+  nodes: Schema.Array(Schema.Struct({ name: Schema.String, operations: Schema.Array(NamedInput) })),
+  workflows: Schema.Array(NamedInput),
+});
+
+/** Why `list_actions` could not answer, from the owner's hub. */
+export const ActionsFailure = Schema.Union([RuntimeNotFound, CatalogNotSent]);
 
 /** What `read_state` answers. */
 export const StateAnswer = Schema.Struct({ instances: Schema.Array(Schema.JsonObject) });
@@ -231,8 +244,11 @@ const logMatches = (query: LogQuery, record: LogRecord): boolean => {
   return text === undefined || JSON.stringify(record).toLowerCase().includes(text.toLowerCase());
 };
 
-/** The five reads; see the module comment. */
+/** The reads and the action; see the module comment. */
 export interface HubReads {
+  readonly listActions: (input: {
+    readonly runtime: string;
+  }) => Effect.Effect<typeof ActionsAnswer.Type, typeof ActionsFailure.Type | FollowFailure>;
   readonly listRuntimes: () => Effect.Effect<typeof RuntimesAnswer.Type, FollowFailure>;
   readonly readState: (input: {
     readonly runtime: string;
@@ -271,6 +287,7 @@ const stateFields = [
   "live",
   "busy",
   "landedAt",
+  "revision",
   "validity",
   "dependencies",
 ] as const;
@@ -294,6 +311,18 @@ const withoutValues = (entry: Entry): Entry => {
 
 /** The owner's reads, answered from the hub it holds. */
 export const localReads = (hub: Hub): HubReads => ({
+  listActions: ({ runtime }) =>
+    Effect.flatMap(hub.catalog(runtime), (catalog) =>
+      catalog === undefined
+        ? Effect.fail(
+            new CatalogNotSent({
+              message:
+                `Runtime "${runtime}" attached with a devtools from before catalogs, so it ` +
+                "sent none: list_runtimes names the classes it offered in `actions`.",
+            })
+          )
+        : Effect.succeed(catalog)
+    ),
   listRuntimes: () => Effect.sync(() => ({ ringSize: hub.ringSize, runtimes: hub.runtimes() })),
   readState: ({ runtime }) =>
     Effect.map(hub.snapshot(runtime), (entries) => ({
@@ -304,15 +333,27 @@ export const localReads = (hub: Hub): HubReads => ({
       const found = entries
         .filter(isEntry)
         .find((entry) => entry["node"] === node && entry["keyText"] === keyText);
-      return found === undefined
-        ? Effect.fail(
-            new NodeNotFound({
-              message:
-                `Runtime "${runtime}" has no instance of node ${node} with key text ` +
-                `${JSON.stringify(keyText)}. Call read_state for the instances it has.`,
-            })
-          )
-        : Effect.succeed(found);
+      if (found === undefined) {
+        return Effect.fail(
+          new NodeNotFound({
+            message:
+              `Runtime "${runtime}" has no instance of node ${node} with key text ` +
+              `${JSON.stringify(keyText)}. Call read_state for the instances it has.`,
+          })
+        );
+      }
+      // The operations the instance's class offers, with what each takes, when the catalog names
+      // one offered class by that name: two classes that declare one name cannot be told apart.
+      return Effect.map(
+        Effect.orElseSucceed(hub.catalog(runtime), () => undefined),
+        (catalog) => {
+          const offered = catalog?.nodes.filter((each) => each.name === node) ?? [];
+          const [only] = offered;
+          return offered.length === 1 && only !== undefined
+            ? { ...found, operations: only.operations as unknown as Encoded }
+            : found;
+        }
+      );
     }),
   readEvents: (query) =>
     Effect.map(hub.log(query.runtime), ({ records, fill, dropped }) => {
@@ -345,10 +386,29 @@ export const localReads = (hub: Hub): HubReads => ({
         })
       );
     }
-    return Effect.flatMap(hub.act(runtime, action), ({ outcome, afterIndex }) =>
+    const acted = Effect.flatMap(hub.act(runtime, action), ({ outcome, afterIndex }) =>
       outcome._tag === "Refused"
         ? Effect.fail(new ActionRefused({ reason: outcome.reason, message: outcome.message }))
         : Effect.succeed({ outcome, afterIndex })
+    );
+    if (action._tag !== "OpenNode" && action._tag !== "RunWorkflow") {
+      return acted;
+    }
+    // An attachment that sent no catalog comes from before these actions and would ignore the
+    // request, so the hub answers for it at once.
+    return Effect.flatMap(
+      Effect.orElseSucceed(hub.catalog(runtime), () => null),
+      (catalog) =>
+        catalog === undefined
+          ? Effect.fail(
+              new ActionRefused({
+                reason: "ActionUnsupported",
+                message:
+                  `Runtime "${runtime}" attached with a devtools from before open_node and ` +
+                  "run_workflow, so it cannot take them.",
+              })
+            )
+          : acted
     );
   },
   searchLog: (query) =>

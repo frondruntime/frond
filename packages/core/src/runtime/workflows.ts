@@ -20,7 +20,7 @@
 // A run started from inside a run of the same runtime would queue behind the run that waits on it,
 // for good. The run's fiber carries a marker that a nested start reads, and it dies naming the
 // mistake instead.
-import { Cause, Context, Effect, Exit, Fiber, Tracer } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Schema, Tracer } from "effect";
 import type { RecoverEnd, WorkEnd } from "../event";
 import { fileAlso } from "../report";
 import type { Workflow } from "../workflow";
@@ -28,7 +28,7 @@ import { defectOf, occurrenceOf, type ReadError, toJobExit, workEndOf } from "./
 import type { WorkflowTrace } from "./events";
 import type { WorkflowReports } from "./reports";
 import type { Runtime } from "./runtime";
-import { noWorkflowSpans, type WorkflowSpans } from "./spans";
+import type { WorkflowSpans } from "./spans";
 import { takingInput } from "./takingPlain";
 
 /** The run a fiber belongs to: the gate of its runtime and the workflow's name. */
@@ -95,11 +95,7 @@ export const makeWorkflows = ({
     effect: () => Effect.Effect<A, E>
   ): Effect.Effect<A, E> =>
     Effect.withFiber((fiber) => {
-      note(
-        spans === noWorkflowSpans
-          ? undefined
-          : Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
-      );
+      note(!spans.opens ? undefined : Context.getOrUndefined(fiber.context, Tracer.ParentSpan));
       return Effect.suspend(effect);
     });
   const gate = {};
@@ -253,6 +249,13 @@ export const makeWorkflows = ({
         }
         if (stopping()) {
           return yield* stoppedRun;
+        }
+        // Checked before the run is joined or queued, so a refused input runs no program and no
+        // recover, and takes no turn of the gate.
+        if (workflow.input !== undefined && !Schema.is(workflow.input)(taken?.value)) {
+          return yield* Effect.die(
+            new Error(`frond: workflow ${workflow.name} was run with an input its schema refuses`)
+          );
         }
         const text = taken?.text ?? "";
         const fiber = runs.get(workflow)?.get(text) ?? start(workflow, runtime, taken?.value, text);

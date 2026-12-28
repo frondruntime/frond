@@ -45,5 +45,6 @@ The host starts the runtime once with its realm, takes a handle for each node, r
 ## See also
 
 - [Why Frond](why.md): why work has a scope and writes land together
+- [Developing with an agent](agent.md): let a coding agent see and drive the running app
 - [Nodes and handles](../nodes/nodes.md): keys and states
 - [Failures](../failures/failures.md): a failed read

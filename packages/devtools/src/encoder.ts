@@ -17,7 +17,11 @@
 //
 // `encodeSources` follows the same walk and writes each Sorus source as its value beside what Sorus
 // knows of it and its path from the value, such as `$messages` or `rows[a1].$done`: a collection's
-// row is named by its key, which stays its own when the order changes.
+// row is named by its key, which stays its own when the order changes. Beside each source's
+// dependencies it writes `dependencyPaths`, in the same order: the path in the value of each source
+// it read, by Sorus's id rather than its name, which may be shared or missing; `null` for one the
+// value does not hold, such as a package's private box. A source the value holds twice is named by
+// the first path the walk meets.
 import { Frond } from "@frondruntime/core";
 import { type Computed, Realm, Source } from "@frondruntime/sorus";
 import { Equal } from "effect";
@@ -138,6 +142,10 @@ const encodeWalk = (value: unknown, options: EncodeOptions, sources: boolean): E
   const path = new Set<object>();
 
   // Only a source's own encoding shows a path, so without one none is written.
+  // Each source's first path, by Sorus's id, and what each source read, to be matched after the
+  // walk, since a computed value may stand before what it reads.
+  const pathsById = new Map<number, string>();
+  const readers: Array<readonly [ids: ReadonlyArray<number>, paths: Array<string | null>]> = [];
   const member = (at: string, key: string | number): string => (sources ? memberPath(at, key) : "");
 
   // Encodes what `read` answers; a read that throws is unreadable.
@@ -209,7 +217,13 @@ const encodeWalk = (value: unknown, options: EncodeOptions, sources: boolean): E
     read: Encoded | undefined,
     at: string
   ): Encoded => {
-    const { name, observers, dependencies, lastReason, stages } = Source.inspect(observable);
+    const { id, name, observers, dependencies, dependencyIds, lastReason, stages } =
+      Source.inspect(observable);
+    if (!pathsById.has(id)) {
+      pathsById.set(id, at);
+    }
+    const dependencyPaths: Array<string | null> = [];
+    readers.push([dependencyIds, dependencyPaths]);
     return {
       _tag: "EncodedSource",
       kind: current === observable ? kindOf(observable) : "collection",
@@ -218,6 +232,7 @@ const encodeWalk = (value: unknown, options: EncodeOptions, sources: boolean): E
       ...(read === undefined ? {} : { value: read }),
       observers,
       dependencies,
+      dependencyPaths,
       ...(lastReason === undefined ? {} : { lastReason }),
       stages,
     };
@@ -312,7 +327,13 @@ const encodeWalk = (value: unknown, options: EncodeOptions, sources: boolean): E
   };
 
   try {
-    return walk(value, 0, "") ?? null;
+    const encoded = walk(value, 0, "") ?? null;
+    for (const [ids, paths] of readers) {
+      for (const id of ids) {
+        paths.push(pathsById.get(id) ?? null);
+      }
+    }
+    return encoded;
   } catch {
     return unreadable;
   }

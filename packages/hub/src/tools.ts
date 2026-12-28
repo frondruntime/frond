@@ -1,8 +1,8 @@
-// The hub's MCP tools: seven reads, which change nothing in the hub or in any app, answer the same
-// until a runtime sends more, and reach nothing beyond the hub; and five writes, which act on one
-// instance of an attached app through its handle, as the app's own code would, and which the app
-// refuses unless it offered that node's class at attach. A write answers how the action ended and
-// where to read what it did from, `afterIndex` for read_events and search_log. A
+// The hub's MCP tools: eight reads, which change nothing in the hub or in any app, answer the same
+// until a runtime sends more, and reach nothing beyond the hub; and seven writes, which act on an
+// attached app through its handles and workflows, as the app's own code would, and which the app
+// refuses unless it offered that node's class or that workflow at attach. A write answers how the
+// action ended and where to read what it did from, `afterIndex` for read_events and search_log. A
 // failure is returned to the agent as a value, its tag and a message that says what to call next,
 // never as a protocol error. The tools answer from `HubReads`, so the owner and a follower serve
 // them the same way.
@@ -12,6 +12,8 @@ import { RuntimeNotFound } from "./hub";
 import {
   ActAnswer,
   ActFailure,
+  ActionsAnswer,
+  ActionsFailure,
   defaultEventLimit,
   EventsAnswer,
   HubAnswerUnreadable,
@@ -107,8 +109,11 @@ const ReadNode = readOnly(
       '"<redacted>". `node` and `keyText` are as read_state lists them. With `sorus` "deep", each ' +
       "box, computed value, atom and collection in the value reads instead as an EncodedSource: " +
       "its `kind`, its `path` in the value, its `value`, how many `observers` read it, the names " +
-      "of the `dependencies` a computed value last read, the visible `stages` covering a box, " +
-      "and the `name` and `lastReason` of a named one.",
+      "of the `dependencies` a computed value last read and, in the same order, the " +
+      "`dependencyPaths` where each stands in the value (null for one the value does not hold), " +
+      "the visible `stages` covering a box, " +
+      "and the `name` and `lastReason` of a named one. When the app offered the node's class, " +
+      "`operations` lists each operation with its input, as list_actions shows it.",
     parameters: Schema.Struct({
       runtime: Runtime,
       node: NodeName,
@@ -121,6 +126,22 @@ const ReadNode = readOnly(
     }),
     success: NodeAnswer,
     failure: Schema.Union([...NodeFailure.members, HubUnreachable, HubAnswerUnreadable]),
+    failureMode: "return",
+  })
+);
+
+const ListActions = readOnly(
+  Tool.make("list_actions", {
+    description:
+      "Lists what an attached runtime offered at attach: each node class with its operations, " +
+      "and each workflow, by name, each with the `input` it takes as a JSON Schema document " +
+      '(`dialect`, `schema`, `definitions`) of the JSON to send, or "unknown" where the app ' +
+      "declared no schema and checks the input itself. The hub decodes the JSON it is sent " +
+      "with that schema and refuses what does not fit before the app is called. Fails with " +
+      "CatalogNotSent when the app attached with a devtools from before this tool.",
+    parameters: Schema.Struct({ runtime: Runtime }),
+    success: ActionsAnswer,
+    failure: Schema.Union([...ActionsFailure.members, HubUnreachable, HubAnswerUnreadable]),
     failureMode: "return",
   })
 );
@@ -300,8 +321,9 @@ const answered =
   "Answers `outcome` (`Done`; `Success` with the `value` it answered; or `Failure` with the " +
   "`error` it failed or died with and its `report` id for search_log), and `afterIndex`, from " +
   "which read_events and search_log show what the action did. Fails with ActionRefused, with a " +
-  "`reason`, when the app did not offer the node's class at attach, the action does not fit the " +
-  "node, or another runtime took the name since `runtimeId` (`RuntimeReplaced`).";
+  "`reason`, when the app did not offer the node's class or the workflow at attach, the action " +
+  "does not fit the node, the input does not decode with its schema (`InputRefused`), or another " +
+  "runtime took the name since `runtimeId` (`RuntimeReplaced`).";
 
 const Evict = writes(
   Tool.make("evict", {
@@ -381,6 +403,53 @@ const CallOperation = writes(
   })
 );
 
+// The runtime an action that names no instance is aimed at.
+const RuntimeTarget = { runtime: Target.runtime, runtimeId: Target.runtimeId };
+
+const OpenNode = writes(
+  Tool.make("open_node", {
+    description:
+      "Opens one instance of an offered node class at a key, as `runtime.handle(Node, key)` " +
+      "then `handle.read` do, and waits for it to settle: an instance that does not exist yet " +
+      "is made and acquires, so its acquire runs as in the app. `key` is plain JSON, checked as " +
+      "any caller's key; a singleton takes none. Answers `Success` with the instance's " +
+      "`keyText`, for the other tools, and its `result`, or `Failure` when it failed. Refused " +
+      "with `NodeNotOffered` for a class the app did not offer, and `AmbiguousName` when two " +
+      `offered classes declare the name. ${answered}`,
+    parameters: Schema.Struct({
+      ...RuntimeTarget,
+      node: Schema.String.annotate({ description: "The node class's name, from list_actions." }),
+      key: Schema.optionalKey(
+        Schema.Unknown.annotate({ description: "The instance's key, when the node takes one." })
+      ),
+    }),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
+const RunWorkflow = writes(
+  Tool.make("run_workflow", {
+    description:
+      "Runs one offered workflow with input the agent chooses, as `runtime.workflow` does, and " +
+      "waits for it to settle. `input` is the JSON list_actions documents: the hub decodes it " +
+      "with the workflow's schema, refuses what does not fit with `InputRefused`, and a run of " +
+      "equal decoded input already going is joined. Refused with `WorkflowNotOffered` for a " +
+      `workflow the app did not offer. ${answered}`,
+    parameters: Schema.Struct({
+      ...RuntimeTarget,
+      workflow: Schema.String.annotate({ description: "The workflow's name, from list_actions." }),
+      input: Schema.optionalKey(
+        Schema.Unknown.annotate({ description: "The workflow's input, when it takes any." })
+      ),
+    }),
+    success: ActAnswer,
+    failure: actFailure,
+    failureMode: "return",
+  })
+);
+
 /** The hub's tools. */
 export const HubTools = Toolkit.make(
   ListRuntimes,
@@ -390,11 +459,14 @@ export const HubTools = Toolkit.make(
   ReadTimeline,
   SearchLog,
   ReadSorusSnapshot,
+  ListActions,
   Evict,
   Retry,
   Invalidate,
   Refresh,
-  CallOperation
+  CallOperation,
+  OpenNode,
+  RunWorkflow
 );
 
 /** The MCP server over the process's stdin and stdout, its tools answering from `reads`. */
@@ -418,6 +490,7 @@ export const mcpServer = (reads: HubReads) =>
           read_timeline: reads.readEvents,
           search_log: reads.searchLog,
           read_sorus_snapshot: reads.readSorus,
+          list_actions: reads.listActions,
           evict: ({ runtime, runtimeId, node, keyText }) =>
             reads.act({ runtime, runtimeId, action: { _tag: "Evict", node, keyText } }),
           retry: ({ runtime, runtimeId, node, keyText }) =>
@@ -432,6 +505,10 @@ export const mcpServer = (reads: HubReads) =>
               runtimeId,
               action: { _tag: "Call", node, keyText, operation, ...rest },
             }),
+          open_node: ({ runtime, runtimeId, ...rest }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "OpenNode", ...rest } }),
+          run_workflow: ({ runtime, runtimeId, ...rest }) =>
+            reads.act({ runtime, runtimeId, action: { _tag: "RunWorkflow", ...rest } }),
         })
       )
     ),

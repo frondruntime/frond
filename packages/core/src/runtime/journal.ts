@@ -14,7 +14,7 @@ import type { JournalShape, Stage as JournalStage, Recipe, StageOptions } from "
 import type { Word } from "../kernel/cell";
 import { live } from "../kernel/lane";
 import { type CallRecord, type InstanceState, marksOf, reportDefect } from "./instanceState";
-import type { Jobs } from "./job";
+import type { Commits, Jobs } from "./job";
 import { OpaqueDefect } from "./opaque";
 import { type CallStage, dropStage, landStage, openStage, stoppedStage, writeStage } from "./stage";
 
@@ -97,13 +97,20 @@ export const callJournal = <A>(
   // record, where it owns the call's answer however the body ended. Any other throw as it lands,
   // such as Sorus refusing it over a child stage still open or a watcher's, is handed back to the
   // section alone, so a finalizer's landing does not take the answer from the body's failure.
-  const endRoot = (held: Held, land: boolean): { readonly failure: unknown } | undefined => {
+  const endRoot = (
+    held: Held,
+    land: boolean,
+    commits?: Commits
+  ): { readonly failure: unknown } | undefined => {
     let thrown = stoppedStage(held.stage);
     let replayed = thrown !== undefined;
     if (land && thrown === undefined) {
       recipeThrow = undefined;
       try {
         landStage(held.stage);
+        // The revision moves in the update that lands the stage, as its writes show.
+        shared.revision += 1;
+        if (commits !== undefined) jobs.touch(commits);
       } catch (failure) {
         thrown = { failure };
         replayed = threwByRecipe(failure);
@@ -124,7 +131,7 @@ export const callJournal = <A>(
         "Landed",
         (commits) => {
           const lands = shared.options.stopped?.() !== true && running();
-          thrown = endRoot(held, lands);
+          thrown = endRoot(held, lands, commits);
           if (lands && thrown === undefined && held.word !== undefined) {
             jobs.apply(
               { _tag: "Word", job, word: held.word, at: shared.clock.currentTimeMillisUnsafe() },

@@ -137,5 +137,6 @@ export function runChat(realm: Frond.RuntimeOptions["realm"]) {
 ## See also
 
 - [Why Frond](why.md): why work has a scope and writes land together
+- [Developing with an agent](agent.md): let a coding agent see and drive the running app
 - [Nodes and handles](https://frondruntime.dev/docs/nodes/nodes): keys and states
 - [Failures](https://frondruntime.dev/docs/failures/failures): a failed read

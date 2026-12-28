@@ -50,6 +50,8 @@ export interface InspectedBase {
   readonly busy: boolean;
   /** What the handle's `landedAt` reads: when its value last landed, `undefined` with none. */
   readonly landedAt: number | undefined;
+  /** What the handle's `revision` reads: how many values and Journal stages have landed. */
+  readonly revision: number;
   /** What the handle's `validity.state` reads. */
   readonly validity: ValidityState;
   /** The declared name of the operation, or `refresh`, whose call the lane runs now. */
@@ -129,7 +131,7 @@ export const readInstance = <A, E>(
   const { phase, incarnation } = shared.cell;
   // A box made holds what the last job wrote, which keeps an equal value it was handed as it was,
   // so it is read; one not made yet holds what its field derives.
-  const { state, params, refreshState, busy, landedAt, validity } = Realm.untracked(
+  const { state, params, refreshState, busy, landedAt, revision, validity } = Realm.untracked(
     shared.realm,
     (read) => ({
       state: shared.stateBox === undefined ? projectionOf(shared) : read(shared.stateBox),
@@ -138,6 +140,7 @@ export const readInstance = <A, E>(
         shared.refreshBox === undefined ? refreshStateOf(shared) : read(shared.refreshBox),
       busy: shared.busyBox === undefined ? busyOf(shared) : read(shared.busyBox),
       landedAt: shared.landedBox === undefined ? landedAtOf(shared) : read(shared.landedBox),
+      revision: shared.revisionBox === undefined ? shared.revision : read(shared.revisionBox),
       validity:
         shared.validityProjection === undefined
           ? validityOf(shared)
@@ -160,6 +163,7 @@ export const readInstance = <A, E>(
       refreshState,
       busy,
       landedAt,
+      revision,
       validity,
       ...(call === undefined ? {} : { call }),
       ...(live === undefined ? {} : { live }),

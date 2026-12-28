@@ -46,6 +46,11 @@ export class SorusNotDeclared extends Schema.TaggedError<SorusNotDeclared>()("So
   message: Schema.String,
 }) {}
 
+/** The runtime's attachment sent no catalog in its `Hello`: it comes from before catalogs. */
+export class CatalogNotSent extends Schema.TaggedError<CatalogNotSent>()("CatalogNotSent", {
+  message: Schema.String,
+}) {}
+
 /** The runtime's snapshot has no instance of that node and key text. */
 export class NodeNotFound extends Schema.TaggedError<NodeNotFound>()("NodeNotFound", {
   message: Schema.String,
@@ -133,6 +138,13 @@ export interface Hub {
   readonly ringSize: number;
   /** Every runtime the hub heard from, in the order it first said `Hello`. */
   readonly runtimes: () => ReadonlyArray<RuntimeSummary>;
+  /**
+   * The classes and workflows the app offered, each with what it takes, from its latest `Hello`;
+   * `undefined` when that `Hello` carried no catalog.
+   */
+  readonly catalog: (
+    runtime: string
+  ) => Effect.Effect<Protocol.Catalog | undefined, RuntimeNotFound>;
   /** The records the runtime's log holds. */
   readonly log: (runtime: string) => Effect.Effect<StoredLog, RuntimeNotFound>;
   /**
@@ -207,6 +219,7 @@ interface Entry {
   // reader's cursor stays good when another runtime takes the name and numbers its events anew.
   indexed: number;
   actions: ReadonlyArray<string>;
+  catalog: Protocol.Catalog | undefined;
   connection: Connection | undefined;
   // A redial may come from another runtime, as after a hot reload, so the latest `Hello` wins.
   runtimeId: string;
@@ -371,6 +384,7 @@ export const makeHub = (options: HubOptions): Hub => {
             runtimeId: message.runtimeId,
             values: message.values,
             actions: message.actions,
+            catalog: message.catalog,
             writes: message.writes,
           });
         } else {
@@ -378,6 +392,7 @@ export const makeHub = (options: HubOptions): Hub => {
           entry.runtimeId = message.runtimeId;
           entry.values = message.values;
           entry.actions = message.actions;
+          entry.catalog = message.catalog;
           entry.writes = message.writes;
         }
       }
@@ -508,6 +523,11 @@ export const makeHub = (options: HubOptions): Hub => {
         fill: entry.ring.fill(),
         dropped: entry.ring.dropped(),
       })),
+    catalog: (runtime) =>
+      Effect.suspend(() => {
+        const entry = entries.get(runtime);
+        return entry === undefined ? Effect.fail(notFound(runtime)) : Effect.succeed(entry.catalog);
+      }),
     log: (runtime) =>
       Effect.suspend(() => {
         const entry = entries.get(runtime);

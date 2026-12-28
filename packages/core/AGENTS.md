@@ -13,6 +13,9 @@ while writing code.
 The same rules, split by task, install as agent skills with
 `npx skills add frondruntime/frond`.
 
+While the app runs in development, read its runtime through the hub's MCP
+tools (`frond-hub`) after each change; "While the app runs" below says how.
+
 Every `@frondruntime` package, Sorus's too, ships its TypeScript source.
 Where these rules and the docs leave a question open, read it at
 `node_modules/@frondruntime/<package>/src`, whose comments give the reason
@@ -45,7 +48,7 @@ devtools or the hub; there is no other entry. Pages are under
 | Handed out | Calls | Page |
 | --- | --- | --- |
 | `runtime`, by `Frond.Runtime.start` | `runtime.handle`, `runtime.stop`, `runtime.workflow`, `runtime.publish`, `runtime.subscribe`, `runtime.events`, `runtime.inspect`, `runtime.id` | `failures/lifetime`, `tools/observability` |
-| `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
+| `handle`, by `runtime.handle(Node, key?)` | `handle.state`, `handle.read`, `handle.evict`, `handle.retry`, `handle.operations`, `handle.busy`, `handle.landedAt`, `handle.revision`, `handle.validity`, and with a refresh `handle.refresh`, `handle.params`, `handle.aimedParams`, `handle.refreshState` | `nodes/nodes`, `nodes/refresh` |
 | `Frond.Journal`, in an operation body | `Frond.Journal.stage`, `Frond.Journal.update`, `Frond.Journal.invalidate`, `Frond.Journal.confirm` | `work/operations`, `work/optimistic`, `work/validity` |
 | `context`, by every body | `context.key`, `context.dependencies`, `context.params`, `context.realm`, `context.result`, `context.update` (refresh and live), `context.publish`, `context.subscribe`, `context.validity`, `context.self` | `work/operations`, `work/live` |
 | `@frondruntime/react` | `FrondProvider`, `useRuntime`, `useNode`, `useNodes`, `useNodeRead`, `useHandle`, `Preload`, `handleOf`, `failureOf`, `usePublish` | `react/react` |
@@ -68,7 +71,8 @@ devtools or the hub; there is no other entry. Pages are under
 | Close what an acquire opened, or stop the runtime | the acquire's scope, `runtime.stop` | `frond-failures-and-cleanup` |
 | Show a node in React | `useNode`, `useNodes`, `useNodeRead`, `handleOf`, `failureOf` | `frond-react` |
 | Test code on Frond with fakes | `Testing.start`, `Testing.ready`, `Testing.replace` | `frond-testing-and-tools` |
-| Report failures, read events, or attach devtools | `Frond.Report`, `runtime.events`, the hub | `frond-testing-and-tools` |
+| Report failures or read events in code | `Frond.Report`, `runtime.events` | `frond-testing-and-tools` |
+| See and drive the running app while building it, or in an end-to-end run | the devtools attach, the hub's tools | `frond-hub` |
 
 ## Which body does the work
 
@@ -304,15 +308,19 @@ Habits from other state libraries, and what Frond does in their place.
     - Nothing checks the environment, the names carry the warning, and
       snapshots hold keys, params, values, and failures. `Frond.Sensitive`
       values encode as `"<redacted>"`.
-    - Actions run only on node classes passed in `actions.nodes`; without
-      it every action is refused. Create the tap before the runtime.
+    - Actions run only on node classes passed in `actions.nodes` and
+      workflows passed in `actions.workflows`; without them every action is
+      refused. Create the tap before the runtime.
     - An agent reads a running app through the hub's tools: `list_runtimes`
       for the `runtimeId`, `read_state` for each `node` and `keyText`, then
       `read_node`, `read_events`, or `search_log`; `call_operation`,
-      `refresh`, `invalidate`, `retry`, and `evict` act on it.
+      `refresh`, `invalidate`, `retry`, and `evict` act on it. `list_actions`
+      shows what was offered and each input's schema; `open_node` opens an
+      instance at a JSON key, and `run_workflow` runs a workflow.
     - To learn what changed a value, attach with `sorus: { writes: true }`
-      and search the log with `kind: "write"`; `read_node` with
-      `sorus: "deep"` shows who reads each box.
+      and search the log with `kind: "write"`. `read_node` with
+      `sorus: "deep"` lists each box with its observer count and the paths
+      a computed value reads from.
 
 ## In a component
 
@@ -340,8 +348,9 @@ Habits from other state libraries, and what Frond does in their place.
   shape. A fake declares no dependencies; a `ready` fake runs no live
   body, and a `replace` fake runs the live body it declares.
 - One fake stands in for everything under the original: none of the nodes it
-  depends on is made. Reading another node's dependencies from outside is an
-  antipattern, and on a replaced node it throws a `TypeError`.
+  depends on is made. `dependencies` is protected: reading another node's
+  is a compile error, and past the type check a replaced node throws a
+  `TypeError`.
 - `Frond.Runtime.start` takes `replace` as `Testing.start` does, for a demo
   or offline mode; `Frond.Runtime.replace(Original, Fake)` makes its
   values, the same function as `Testing.replace`.
@@ -350,6 +359,32 @@ Habits from other state libraries, and what Frond does in their place.
   timeout. `Testing.settle(runtime)` waits until no work is left.
 - Assert on `_tag` and on the outcome, not on a message. A failed read is
   `await Effect.runPromise(Effect.flip(handle.read))`.
+
+## While the app runs
+
+- Attach once, in development, and keep the hub across changes: the app
+  dials again after a reload, and every agent session's `frond-hub` reads
+  the same runtimes.
+- After a change, read the runtime before the code again: `list_runtimes`
+  for the `runtime` name and `runtimeId`, `read_state` for each instance's
+  `state`, `incarnation`, and `revision`, then `read_node` or
+  `search_log` with `kind: "report"` for the one that looks wrong.
+- Act as a user would, with the tool, not by editing code to see what
+  happens, then read on from the answer's `afterIndex` with `read_events`
+  or `read_timeline`.
+- The hub shows what the runtime did; a browser or an end-to-end run
+  shows what the user sees. Use both where both work. Where a browser
+  cannot start, the hub alone still checks the state: say that the
+  screen was not checked. When `list_runtimes` lists nothing, ask for
+  the page to be opened or reloaded.
+- In an end-to-end run, the hub tells a screen problem from a state
+  problem: a `Ready` instance holding the right value under a wrong screen
+  is the component's fault; a failed one has its report in the log.
+  `frond-hub --record <file>` keeps the run, `--replay <file>` reads it
+  later.
+- A reload starts another runtime under the same name: take its
+  `runtimeId` from `list_runtimes` again. A follower whose owner exited
+  answers `HubUnreachable`: restart that MCP server.
 
 ## When it throws
 

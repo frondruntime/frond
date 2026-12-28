@@ -196,6 +196,7 @@ const foreign: ReadonlySet<string> = new Set([
   "useSubmit",
   // Sorus Form's refusals of a submit, which the Forms page settles where a submit starts.
   "FormInvalidError",
+  "FormRejectedError",
   "FormSubmittingError",
 ]);
 

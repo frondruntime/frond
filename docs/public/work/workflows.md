@@ -22,6 +22,7 @@ A save that also stands alone stays an operation, and the screen calls it direct
 ## Rules
 
 - A runtime runs one workflow at a time. A run of the same definition and an equal input joins one in flight or queued; others queue in order. Define each workflow once, at module level.
+- Give a workflow an `input` schema when the hub should run it, or when the type alone does not say what a program may take. The schema types the input of `program` and `recover`, so leave their parameters unannotated. A run whose input fails the schema's type side, its checks included, dies before it joins or queues: neither `program` nor `recover` runs. A run started after `stop` began answers `Stopped`, even with an input its schema refuses. The check reads the frozen copy of the input, which leaves out a field whose value is `undefined`, so declare such a field optional (`Schema.optional`), not `Schema.UndefinedOr`.
 - The runtime owns the run, so a caller that stops waiting, such as an unmounted component, leaves it running. `runtime.stop` interrupts every run without `recover`; callers answer `Interrupted` with reason `Stopped`.
 - Each step lands on its own and nothing undoes it. `recover` runs after the program fails or dies, before the next run, and puts right the steps that landed. Its answer is dropped; callers get the program's failure.
 - A workflow holds back only other workflows. Reads, refreshes, and node calls, those made from outside it included, run while it does, so a running sign-out workflow does not stop a `send`.
@@ -32,7 +33,7 @@ A save that also stands alone stays an operation, and the screen calls it direct
 
 | Call | Answers |
 | --- | --- |
-| `Frond.Workflow.define(spec)` | A `Workflow`. `spec` is a `WorkflowSpec`: a code identifier `name`, `program(runtime, input)`, and `recover(cause, runtime, input)`, all required. The input is the program's second parameter. |
+| `Frond.Workflow.define(spec)` | A `Workflow`. `spec` is a `WorkflowSpec`: a code identifier `name`, `program(runtime, input)`, and `recover(cause, runtime, input)`, all required, and an optional `input` schema. The input is the program's second parameter. |
 | `runtime.workflow(definition, input?)` | An Effect answering the program's value, or its failure as a `ReadError`. Takes the input when the program does. Inputs compare as an operation's `join` compares them, and never reach events or reports. |
 
 ## See also

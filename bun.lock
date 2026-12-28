@@ -20,8 +20,8 @@
         "@frondruntime/core": "workspace:*",
         "@frondruntime/devtools": "workspace:*",
         "@frondruntime/react": "workspace:*",
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-react": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-react": "1.0.0-beta.4",
         "effect": "4.1.2",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -47,11 +47,11 @@
         "@frondruntime/devtools": "workspace:*",
         "@frondruntime/react": "workspace:*",
         "@frondruntime/site-kit": "github:frondruntime/site-kit#1a50531d6f9e2e3d1f9f1b3f8d0090d0b363ee2b",
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-form": "1.0.0-beta.2",
-        "@frondruntime/sorus-form-react": "1.0.0-beta.2",
-        "@frondruntime/sorus-machine": "1.0.0-beta.2",
-        "@frondruntime/sorus-react": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-form": "1.0.0-beta.4",
+        "@frondruntime/sorus-form-react": "1.0.0-beta.4",
+        "@frondruntime/sorus-machine": "1.0.0-beta.4",
+        "@frondruntime/sorus-react": "1.0.0-beta.4",
         "@xyflow/react": "12.12.0",
         "astro": "7.4.2",
         "effect": "4.1.2",
@@ -69,14 +69,14 @@
       "name": "@frondruntime/core",
       "version": "1.0.0-beta.2",
       "devDependencies": {
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-effect": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-effect": "1.0.0-beta.4",
         "@types/bun": "1.3.14",
         "effect": "4.1.2",
       },
       "peerDependencies": {
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-effect": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-effect": "1.0.0-beta.4",
         "effect": ">=4.1.0 <5.0.0",
       },
     },
@@ -85,13 +85,13 @@
       "version": "1.0.0-beta.2",
       "devDependencies": {
         "@frondruntime/core": "workspace:*",
-        "@frondruntime/sorus": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
         "@types/bun": "1.3.14",
         "effect": "4.1.2",
       },
       "peerDependencies": {
         "@frondruntime/core": "1.0.0-beta.2",
-        "@frondruntime/sorus": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
         "effect": ">=4.1.0 <5.0.0",
       },
     },
@@ -108,7 +108,7 @@
       },
       "devDependencies": {
         "@frondruntime/core": "workspace:*",
-        "@frondruntime/sorus": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
         "@types/bun": "1.3.14",
       },
     },
@@ -118,8 +118,8 @@
       "devDependencies": {
         "@babel/core": "7.29.13",
         "@frondruntime/core": "workspace:*",
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-react": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-react": "1.0.0-beta.4",
         "@happy-dom/global-registrator": "21.0.4",
         "@types/babel__core": "7.20.5",
         "@types/bun": "1.3.14",
@@ -132,8 +132,8 @@
       },
       "peerDependencies": {
         "@frondruntime/core": "1.0.0-beta.2",
-        "@frondruntime/sorus": "1.0.0-beta.2",
-        "@frondruntime/sorus-react": "1.0.0-beta.2",
+        "@frondruntime/sorus": "1.0.0-beta.4",
+        "@frondruntime/sorus-react": "1.0.0-beta.4",
         "effect": ">=4.1.0 <5.0.0",
         "react": ">=19.2",
       },
@@ -312,19 +312,19 @@
 
     "@frondruntime/site-kit": ["@frondruntime/site-kit@github:frondruntime/site-kit#1a50531", { "dependencies": { "@astrojs/markdown-remark": "7.3.4", "@vercel/analytics": "2.0.1", "@vercel/speed-insights": "2.0.0", "beautiful-mermaid": "1.1.3", "unist-util-visit": "5.2.0", "vfile": "6.0.3" }, "peerDependencies": { "astro": "7.4.2" } }, "frondruntime-site-kit-1a50531", "sha512-IdThbGLAkfh/pKQmT9ShGTpLw8TeydCPvBCOsKCCaZEkmPX3WiyJdmtaE8AXVq9HaOF4Pq27+IRRx9MxfRBmGQ=="],
 
-    "@frondruntime/sorus": ["@frondruntime/sorus@1.0.0-beta.2", "", { "dependencies": { "@frondruntime/sorus-core": "1.0.0-beta.2" } }, "sha512-QCJK9H2eNUbg3hWZou8ckMopBqxOMIrAOpQTbC6UNp0orQ6ohG78u50xqneyoVBBhRm/qPsE/dqxpUqtRdGdGA=="],
+    "@frondruntime/sorus": ["@frondruntime/sorus@1.0.0-beta.4", "", { "dependencies": { "@frondruntime/sorus-core": "1.0.0-beta.4" } }, "sha512-3mzsKeWDXNdSbzjMsu0DtuXHySIBD+hQRQJibgXRl1caLt0g0afelEo7Oo4tMaohqNSpmJbUPdeDAPeCmw7/7Q=="],
 
-    "@frondruntime/sorus-core": ["@frondruntime/sorus-core@1.0.0-beta.2", "", {}, "sha512-OZiFLqstpNsOeEy9R041+1CTgzx14z57X+432m93BJcGHqzlScizTXcyZ7aBH1whNHQL57hlxwfR7nifnln4uQ=="],
+    "@frondruntime/sorus-core": ["@frondruntime/sorus-core@1.0.0-beta.4", "", {}, "sha512-bUGzjtUS+KbA2xafYsGBdPRm/ntkin2cPE4JBOsTIJYsZYUuXQxCYpgxOK4KsB470y7YZBiklbpeZBeU1HsmCw=="],
 
-    "@frondruntime/sorus-effect": ["@frondruntime/sorus-effect@1.0.0-beta.2", "", { "peerDependencies": { "@frondruntime/sorus": "1.0.0-beta.2", "effect": "^4.1.0" } }, "sha512-L6dQjoW43CBmraZAm/xZfJ4w9VArADYM25oe7AlwH6g1W2oatQPkyijfDmzl9Cs+S3JtSE4a5vq8PzW/OOJ/yg=="],
+    "@frondruntime/sorus-effect": ["@frondruntime/sorus-effect@1.0.0-beta.4", "", { "peerDependencies": { "@frondruntime/sorus": "1.0.0-beta.4", "effect": "^4.1.0" } }, "sha512-QA7Q3nuSn+fVYvlvmJlPBOO/01I1WJS18/SyvcNyHE1s3eyDxqs/0TVZryPTHA3pT1lK4OWWhKJDL+N95WPbXg=="],
 
-    "@frondruntime/sorus-form": ["@frondruntime/sorus-form@1.0.0-beta.2", "", { "dependencies": { "@frondruntime/sorus-core": "^1.0.0-beta.2" }, "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.2", "effect": "^4.1.0" } }, "sha512-H9Epb24raJhRDnKxveb6Rv5zZBA4qASH8IesR8jq9n+5ZUp7QuCze+MFQo1yNrg19EktFA6XY819/DEqHNQd9A=="],
+    "@frondruntime/sorus-form": ["@frondruntime/sorus-form@1.0.0-beta.4", "", { "dependencies": { "@frondruntime/sorus-core": "^1.0.0-beta.4" }, "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.4", "effect": "^4.1.0" } }, "sha512-5k9KoaEBq125TY3loZCh3DRg3gPv6p05/oIc/+Nbven8yP+rUoLElpDQwj2BlvQtqL7N9qlzB0vJ9nPtzGA1+g=="],
 
-    "@frondruntime/sorus-form-react": ["@frondruntime/sorus-form-react@1.0.0-beta.2", "", { "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.2", "@frondruntime/sorus-form": "1.0.0-beta.2", "@frondruntime/sorus-react": "^1.0.0-beta.2", "effect": "^4.1.0", "react": ">=19" } }, "sha512-jY9ZEHq4BFdVsChUzs2in2QBv95bQIatU3nBvD/hDx2xNn6udilR05nnDg25eWbE+0YEIyfVENqxrssUEiuWgw=="],
+    "@frondruntime/sorus-form-react": ["@frondruntime/sorus-form-react@1.0.0-beta.4", "", { "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.4", "@frondruntime/sorus-form": "1.0.0-beta.4", "@frondruntime/sorus-react": "^1.0.0-beta.4", "effect": "^4.1.0", "react": ">=19" } }, "sha512-0Qq1sTpmaSPftoYikmf4sPx5s+gMbBG6iP+4UeDDfUj/ui/azTf4Ynqi3dXnQAwcz8HCVXD3tHXhhK4M/VbSnA=="],
 
-    "@frondruntime/sorus-machine": ["@frondruntime/sorus-machine@1.0.0-beta.2", "", { "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.2", "effect": "^4.1.0" } }, "sha512-+oBhkOki2OGefTTSTygTk3zmj7hpe1b2A2QdyBW7yyO53hmDyU+j2sOylzQ37L08DezVmhPUPhfkgwoxABdt2A=="],
+    "@frondruntime/sorus-machine": ["@frondruntime/sorus-machine@1.0.0-beta.4", "", { "peerDependencies": { "@frondruntime/sorus": "^1.0.0-beta.4", "effect": "^4.1.0" } }, "sha512-khg44C1XqsM2pYLfvhqqthicN4TsyFe4J3611owTz9ncpUGdsk2YmxI7VyvI/CfgDVdynLDNWmJ1ZbijQT5MeQ=="],
 
-    "@frondruntime/sorus-react": ["@frondruntime/sorus-react@1.0.0-beta.2", "", { "dependencies": { "@frondruntime/sorus-core": "1.0.0-beta.2" }, "peerDependencies": { "@frondruntime/sorus": "1.0.0-beta.2", "react": ">=19" } }, "sha512-3oHzxA2FoQzgRW0hYbLbDLlus5X5hWm2n5jpa7FLHLBGY+XaTitsgMp0iIvgTtT0avPXPIO6Ies3Ds55dTf/gg=="],
+    "@frondruntime/sorus-react": ["@frondruntime/sorus-react@1.0.0-beta.4", "", { "dependencies": { "@frondruntime/sorus-core": "1.0.0-beta.4" }, "peerDependencies": { "@frondruntime/sorus": "1.0.0-beta.4", "react": ">=19" } }, "sha512-fXLnISHEluHCsFZCamSoBcp0WqZGdztnA9esIAMNCmRnYa4qxjRv+8AXHqRMp8XogRqZBu8gfrdq1OCck8zrBA=="],
 
     "@happy-dom/global-registrator": ["@happy-dom/global-registrator@21.0.4", "", { "dependencies": { "@types/node": ">=20.0.0", "happy-dom": "^21.0.4" } }, "sha512-Bbr0hW9hhDhBf3Jp0EyDlkCbFgbr0z2jd3BMKYOYW+fOkPM4Nx195GMXyCtRCGEgoNn6i09FabXrSkNFm2ONzg=="],
 

@@ -13,12 +13,15 @@ import { Effect, Logger } from "effect";
 export function attachLocalChat(
   runtime: Parameters<typeof ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED>[0],
   realm: NonNullable<AttachOptions["realm"]>,
+  // The tap the runtime was started with, whose failure reports and log lines the hub then sees.
+  tap: AttachOptions["tap"],
   nodes: ReadonlyArray<AnyNodeClass> = []
 ) {
   return ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
     url: Protocol.defaultAttachUrl,
     name: "chat",
     realm,
+    tap,
     actions: { nodes },
   });
 }

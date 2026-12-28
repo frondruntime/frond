@@ -135,6 +135,25 @@ class Shelf extends Frond.Node(
   }
 ) {}
 
+// Holds in its result the box the test parks here before it reads the node.
+const parking: { $box?: Box<number> } = {};
+
+class Locker extends Frond.Node(
+  {
+    name: "Locker",
+    key: Frond.Key.singleton(),
+    result: Frond.Result.type<{ $held: Box<number> }>(),
+  },
+  {
+    acquire: Frond.Acquire(
+      function* ({ realm }) {
+        return yield* Effect.succeed({ $held: parking.$box ?? Box.make(realm, 0) });
+      },
+      { timeout: "unbounded" }
+    ),
+  }
+) {}
+
 interface WrittenSource {
   readonly places: ReadonlyArray<{ readonly node: string; readonly path: string }>;
 }
@@ -209,6 +228,7 @@ describe("read_node", () => {
         value: 4,
         observers: 1,
         dependencies: [],
+        dependencyPaths: [],
         stages: [],
       },
       $double: expect.objectContaining({
@@ -217,6 +237,7 @@ describe("read_node", () => {
         value: 8,
         observers: 1,
         dependencies: ["seats"],
+        dependencyPaths: ["$seats"],
       }),
       $token: expect.objectContaining({ kind: "box", path: "$token", value: "<redacted>" }),
       rows: expect.objectContaining({ kind: "collection", path: "rows", value: [] }),
@@ -435,6 +456,22 @@ describe("the write log", () => {
         write(added.$done, true);
       })
     ).toStrictEqual([["Shelf rows[x].$done"]]);
+  });
+
+  test("places a box written while it stood nowhere once a node's value lands with it", async () => {
+    const { client, runtime, realm } = await attachedWith(() => ({ writes: true }));
+    const $box = Box.make(realm, 0);
+    parking.$box = $box;
+    const before = (await writesOf(client)).length;
+    Realm.update(realm, (_read, write) => write($box, 1));
+    await run(runtime.handle(Locker).read);
+    Realm.update(realm, (_read, write) => write($box, 2));
+    const write = (await untilWrites(client, before + 1)).at(-1);
+    expect(
+      (write?.["boxes"] as ReadonlyArray<WrittenSource>).map(({ places }) =>
+        places.map(({ node, path }) => `${node} ${path}`)
+      )
+    ).toStrictEqual([["Locker $held"]]);
   });
 
   test("does not look into the realm a model holds", async () => {

@@ -13,7 +13,8 @@
 // acquire, in one synchronous act: from then on a read or an evict answers before it reaches the
 // kernel, and a read already posted meets its instance's dispose and answers `Stopped`.
 // An operation called after `stop` began answers `Stopped` the same way, unless its input is not
-// plain data: that dies with its `TypeError`, as it would before `stop`.
+// plain data: that dies with its `TypeError`, as it would before `stop`. An input its schema
+// refuses answers `Stopped` all the same, as a workflow run's does.
 // `stop` then waits for each dispose and for every close in the runtime's one set of close fibers.
 // Each close runs in a fiber of its own, so the closes of different nodes run concurrently, in no
 // promised order, but a dependency's close waits for its dependents'.
@@ -89,15 +90,7 @@ import { takingParams } from "./refreshRouting";
 import { makeReports } from "./reports";
 import { type Request, requestOn } from "./request";
 import { retryTargets } from "./retry";
-import {
-  mintRuntimeId,
-  noSpans,
-  noWorkflowSpans,
-  spansOf,
-  whereOf,
-  withCallerSpan,
-  workflowSpansOf,
-} from "./spans";
+import { mintRuntimeId, spansOf, whereOf, withCallerSpan, workflowSpansOf } from "./spans";
 import { takingInput } from "./takingPlain";
 import { makeWorkflows } from "./workflows";
 
@@ -177,6 +170,12 @@ export interface HandleFields<A, E, Ops, P, RefreshFailure> {
    * acquire fetches with. `undefined` for a node that declares none.
    */
   readonly params: Computed<P>;
+  /**
+   * The params the node aims at, a Sorus computed: those of the newest refresh in flight, or else
+   * the node's own `params`. A refresh handed a function counts once its turn has computed them.
+   * Read it, not `params`, to build the next refresh's params while one is still on its way.
+   */
+  readonly aimedParams: Computed<P>;
   /** Where the node's refreshes stand, a Sorus computed, holding the last refresh's failure. */
   readonly refreshState: Computed<RefreshState<RefreshFailure>>;
   /**
@@ -190,6 +189,14 @@ export interface HandleFields<A, E, Ops, P, RefreshFailure> {
    * landed, each stamp later than the one before; `undefined` while the node holds no value.
    */
   readonly landedAt: Computed<number | undefined>;
+  /**
+   * How many times the node's value or part of it has landed, a Sorus computed: moved by the
+   * acquire that committed a value, by each refresh that landed, and by each Journal stage an
+   * operation landed; 0 before any. A body reads it as it starts as `ctx.revision`, so work made
+   * against `peek(handle.revision)` can be refused once the node has moved past it. It never goes
+   * back, an evict included. A direct Sorus write to the result's boxes does not move it.
+   */
+  readonly revision: Computed<number>;
 }
 
 /** A handle as the runtime keeps it, whatever its node declared. */
@@ -268,7 +275,8 @@ export interface Runtime extends AsyncDisposable {
    */
   readonly workflow: <A, F extends ReadError, I>(
     workflow: Workflow<A, F, I>,
-    ...input: undefined extends I ? [input?: I] : [input: I]
+    // The workflow alone fixes the input's type: inferred from the input too, a literal there widens.
+    ...input: undefined extends I ? [input?: NoInfer<I>] : [input: NoInfer<I>]
   ) => Effect.Effect<A, F | ReadError<never>>;
   /**
    * Every instance not at rest, in the order it last left rest, as it stands now: its node, key,
@@ -541,7 +549,7 @@ export const makeRuntime = ({
       context,
       stopping: () => phase._tag !== "Running",
       trace: events.workflows,
-      spans: traced ? workflowSpansOf(id) : noWorkflowSpans,
+      spans: workflowSpansOf(id, traced),
       reports: reports.workflows,
     });
 
@@ -561,9 +569,11 @@ export const makeRuntime = ({
       #instance: Instance<unknown> | undefined = undefined;
       #state: Computed<Projection<unknown>> | undefined = undefined;
       #params: Computed<unknown> | undefined = undefined;
+      #aimedParams: Computed<unknown> | undefined = undefined;
       #refreshState: Computed<RefreshState> | undefined = undefined;
       #busy: Computed<boolean> | undefined = undefined;
       #landedAt: Computed<number | undefined> | undefined = undefined;
+      #revision: Computed<number> | undefined = undefined;
       #validityState: Computed<ValidityState> | undefined = undefined;
       #read: Effect.Effect<unknown, ReadError> | undefined = undefined;
       #evict: Effect.Effect<void> | undefined = undefined;
@@ -636,7 +646,7 @@ export const makeRuntime = ({
             resultValidity,
             channels,
             trace: events.traceOf(name, named.text),
-            spans: traced ? spansOf(where) : noSpans,
+            spans: spansOf(where, traced),
             where,
             reports: reports.instanceOf(name),
             retryTargets: () => retryFrom(this),
@@ -695,6 +705,11 @@ export const makeRuntime = ({
         return this.#params;
       }
 
+      get aimedParams(): Computed<unknown> {
+        this.#aimedParams ??= this.#through<unknown>((each) => each.aimedParams, this.#first.value);
+        return this.#aimedParams;
+      }
+
       get refreshState(): Computed<RefreshState> {
         this.#refreshState ??= this.#through<RefreshState>((each) => each.refreshState, settled);
         return this.#refreshState;
@@ -708,6 +723,11 @@ export const makeRuntime = ({
       get landedAt(): Computed<number | undefined> {
         this.#landedAt ??= this.#through<number | undefined>((each) => each.landedAt, undefined);
         return this.#landedAt;
+      }
+
+      get revision(): Computed<number> {
+        this.#revision ??= this.#through((each) => each.revision, 0);
+        return this.#revision;
       }
 
       get read(): Effect.Effect<unknown, ReadError> {
@@ -832,9 +852,11 @@ export const makeRuntime = ({
       "retry",
       "operations",
       "params",
+      "aimedParams",
       "refreshState",
       "busy",
       "landedAt",
+      "revision",
       "validity",
     ]);
     const refreshingMembers = {

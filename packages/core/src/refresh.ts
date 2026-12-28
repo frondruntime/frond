@@ -33,7 +33,7 @@ export interface RefreshContext<
   Views = DependencyViews<NoDependencies>,
   K = undefined,
   P = undefined,
-> extends Omit<OperationContext<A, Views, K, P>, "validity"> {
+> extends Omit<OperationContext<A, Views, K, P>, "validity" | "revision"> {
   /** The node's live validity, including marks made while the refresh body runs. */
   readonly validity: { readonly state: Computed<ValidityState> };
   /**
@@ -73,14 +73,16 @@ export type Refresh<
 > = (ctx: RefreshContext<A, Views, K, P>) => Effect.Effect<void, Failure, Scope.Scope>;
 
 /**
- * A node's refresh as a consumer calls it: with the whole params it aims at, or with none to fetch
+ * A node's refresh as a consumer calls it: with the whole params it aims at, with none to fetch
  * again at the params in flight, else the landed ones, the only way for a node that declares no
- * params. Answers once the
- * refresh has landed, or why it ended without landing.
+ * params, or with a function of the params that land before its turn, such as the next page. A
+ * function queues behind every refresh in flight and is called as its turn comes; a later refresh
+ * handed whole params supersedes it. Answers once the refresh has landed, or why it ended without
+ * landing.
  */
 export type RefreshCall<P, E = unknown> = [P] extends [undefined]
   ? () => Effect.Effect<void, ReadError<E>>
-  : (params?: P) => Effect.Effect<void, ReadError<E>>;
+  : (params?: P | ((landed: P) => P)) => Effect.Effect<void, ReadError<E>>;
 
 declare const refreshBodyKey: unique symbol;
 declare const refreshTimeoutKey: unique symbol;

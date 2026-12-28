@@ -123,6 +123,12 @@ export interface InstanceState<A> {
   busyBox: Box<boolean> | undefined;
   /** When the value the instance holds last landed; `undefined` while it holds none. */
   landedBox: Box<number | undefined> | undefined;
+  /** How many times a value or a Journal stage has landed on the instance, made on first use. */
+  revisionBox: Box<number> | undefined;
+  /** The params the newest refresh in flight aims at, else the instance's own, made on first use. */
+  aimedBox: Box<Canonical> | undefined;
+  /** The params a consumer reads as aimed at, derived from `aimedBox`. */
+  aimedState: Computed<unknown> | undefined;
   /** The clock the instance stamps its landings with: the one of the context it was made in. */
   readonly clock: Clock.Clock;
   /** How the node's value goes stale. */
@@ -151,6 +157,12 @@ export interface InstanceState<A> {
   lastRefresh: RefreshState;
   /** The stamp of the instance's last landing, kept across incarnations; none before the first. */
   landed: number | undefined;
+  /**
+   * How many values and Journal stages have landed on the instance: each acquire and refresh that
+   * lands, and each root stage an operation's journal lands. It never goes back, an evict
+   * included, so a number read once is never read again for the same instance.
+   */
+  revision: number;
   /** The last id a waiter or caller took: one counter, so no two of either share an id. */
   nextId: number;
   /**
@@ -162,6 +174,13 @@ export interface InstanceState<A> {
   // is `undefined` until then.
   waiting: Map<number, (answer: Effect.Effect<Linked<NodeBase<A>>, ReadError>) => void> | undefined;
   calling: Map<number, Caller> | undefined;
+  /**
+   * The function each refresh handed one computes its params with from the params that landed,
+   * by its call's id, until the call leaves the lane.
+   */
+  deriving: Map<number, (landed: unknown) => unknown> | undefined;
+  /** The params each such refresh computed as its turn came, by its call's id. */
+  resolved: Map<number, Canonical> | undefined;
   /** The dependent incarnations linked to this instance, kept until each has ended and closed. */
   dependents: Set<Link> | undefined;
 }
@@ -290,6 +309,86 @@ export const landedBoxOf = <A>(shared: InstanceState<A>): Box<number | undefined
   return shared.landedBox;
 };
 
+export const revisionBoxOf = <A>(shared: InstanceState<A>): Box<number> => {
+  shared.revisionBox ??= Box.make(shared.realm, shared.revision);
+  return shared.revisionBox;
+};
+
+/**
+ * The params a refresh call aims at, in their canonical form; none for a refresh handed a function
+ * whose turn has not come, since its params are computed from what landed by then.
+ */
+export const callParams = <A>(shared: InstanceState<A>, call: Call): Canonical | undefined => {
+  const resolved = shared.resolved?.get(call.id);
+  if (resolved !== undefined) {
+    return resolved;
+  }
+  return shared.deriving?.has(call.id) === true
+    ? undefined
+    : { text: call.text, value: call.input };
+};
+
+/**
+ * The params the newest refresh in flight aims at, skipping one handed a function whose turn has
+ * not come, or the instance's own when none is in flight.
+ */
+export const aimedOf = <A>(shared: InstanceState<A>): Canonical => {
+  const { phase } = shared.cell;
+  const newest = newestRefresh(phase);
+  if (newest === undefined) {
+    return shared.params;
+  }
+  const inFlight = [
+    ...(phase._tag === "Running" && phase.call.name === refreshName && !phase.call.superseded
+      ? [phase.call]
+      : []),
+    ...("inbox" in phase ? phase.inbox.filter((call) => call.name === refreshName) : []),
+  ];
+  for (let index = inFlight.length - 1; index >= 0; index -= 1) {
+    const params = callParams(shared, inFlight[index] as Call);
+    if (params !== undefined) {
+      return params;
+    }
+  }
+  return shared.params;
+};
+
+export const aimedBoxOf = <A>(shared: InstanceState<A>): Box<Canonical> => {
+  shared.aimedBox ??= Box.make(shared.realm, aimedOf(shared), { equals: sameParams });
+  return shared.aimedBox;
+};
+
+export const aimedParamsOf = <A>(shared: InstanceState<A>): Computed<unknown> => {
+  if (shared.aimedState === undefined) {
+    const box = aimedBoxOf(shared);
+    shared.aimedState = Computed.make(shared.realm, (read) => read(box).value);
+  }
+  return shared.aimedState;
+};
+
+// Forgets the function and the computed params of each refresh that has left the lane.
+const forgetDerived = <A>(shared: InstanceState<A>): void => {
+  if (shared.deriving === undefined || shared.deriving.size === 0) {
+    return;
+  }
+  const { phase } = shared.cell;
+  const held = new Set<number>();
+  if (phase._tag === "Running") {
+    held.add(phase.call.id);
+  }
+  if ("inbox" in phase) {
+    for (const call of phase.inbox) {
+      held.add(call.id);
+    }
+  }
+  for (const id of shared.deriving.keys()) {
+    if (!held.has(id)) {
+      shared.deriving.delete(id);
+      shared.resolved?.delete(id);
+    }
+  }
+};
+
 // The realm's update records can carry the change signal without exposing a writable value.
 class ValidityProjection {
   readonly #changed: Atom;
@@ -332,6 +431,7 @@ export const refreshValidityOf = <A>(shared: InstanceState<A>) =>
 
 /** Writes each box made so far from the fields the job left; see the accessors above. */
 export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => {
+  forgetDerived(shared);
   if (shared.stateBox !== undefined) {
     write(shared.stateBox, projectionOf(shared));
   }
@@ -346,6 +446,12 @@ export const commitBoxes = <A>(shared: InstanceState<A>, write: Write): void => 
   }
   if (shared.landedBox !== undefined) {
     write(shared.landedBox, landedAtOf(shared));
+  }
+  if (shared.revisionBox !== undefined) {
+    write(shared.revisionBox, shared.revision);
+  }
+  if (shared.aimedBox !== undefined) {
+    write(shared.aimedBox, aimedOf(shared));
   }
   if (shared.validityProjection !== undefined) {
     shared.validityProjection.commit(write, validityOf(shared));
@@ -380,6 +486,9 @@ export const makeInstanceState = <A, E>(
     refreshBox: undefined,
     busyBox: undefined,
     landedBox: undefined,
+    revisionBox: undefined,
+    aimedBox: undefined,
+    aimedState: undefined,
     clock: Context.get(context, Clock.Clock),
     rule: options.resultValidity ?? staticValidity,
     validityProjection: undefined,
@@ -391,10 +500,13 @@ export const makeInstanceState = <A, E>(
     params: first,
     lastRefresh: settled,
     landed: undefined,
+    revision: 0,
     nextId: 0,
     unheard: undefined,
     waiting: undefined,
     calling: undefined,
+    deriving: undefined,
+    resolved: undefined,
     dependents: undefined,
   };
 };
@@ -439,25 +551,27 @@ export const addCall = <A>(
   name: string,
   taken: Canonical,
   admission: Admission,
-  incarnation: number | undefined
+  incarnation: number | undefined,
+  supersedesQueued = false
 ): Extract<Intent, { readonly _tag: "Call" }> => {
   const id = newId(shared);
   if (caller !== undefined) {
     shared.calling ??= new Map();
     shared.calling.set(id, caller);
   }
+  const call: Call = {
+    id,
+    name,
+    kind,
+    text: taken.text,
+    input: taken.value,
+    admission,
+    callers: caller === undefined ? noWaiters : waitersOf(id),
+    superseded: false,
+  };
   return {
     _tag: "Call",
-    call: {
-      id,
-      name,
-      kind,
-      text: taken.text,
-      input: taken.value,
-      admission,
-      callers: caller === undefined ? noWaiters : waitersOf(id),
-      superseded: false,
-    },
+    call: supersedesQueued ? { ...call, supersedesQueued: true } : call,
     ...(incarnation === undefined ? {} : { incarnation }),
   };
 };
@@ -505,11 +619,13 @@ export const newestRefresh = (phase: Phase): Call | undefined =>
 
 /**
  * Stamps a landing with the instance's clock, later than the stamp before it, so two landings in
- * one millisecond still move `landedAt` and wake its watchers, and answers the clock's time.
+ * one millisecond still move `landedAt` and wake its watchers, counts it in the revision, and
+ * answers the clock's time.
  */
 export const stampLanding = <A>(shared: InstanceState<A>): number => {
   const now = shared.clock.currentTimeMillisUnsafe();
   shared.landed = shared.landed === undefined ? now : Math.max(now, shared.landed + 1);
+  shared.revision += 1;
   // A value that lands is current from the clock's time, not the stamp: the stamp moves on by a
   // millisecond per landing only so its watchers see each one, which must not push `staleAfter`.
   // Whether the value is current is the landing's own call: an acquire's always is, a refresh's

@@ -31,6 +31,7 @@ import type { Trace } from "./events";
 import { interruptUnstarted, type Link } from "./incarnation";
 import { type InstanceReading, readInstance } from "./inspection";
 import {
+  aimedParamsOf,
   busyBoxOf,
   type InstanceState,
   landedBoxOf,
@@ -38,12 +39,13 @@ import {
   newId,
   paramsOf,
   refreshBoxOf,
+  revisionBoxOf,
   stateOf,
 } from "./instanceState";
 import { type Commits, InstanceJobs } from "./job";
 import { offOwnLane } from "./ownLane";
 import type { Projection } from "./projection";
-import { refreshRequest, routeRefresh } from "./refreshRouting";
+import { type Aim, refreshRequest, routeRefresh } from "./refreshRouting";
 import type { InstanceReports } from "./reports";
 import { demand, place, type Request } from "./request";
 import { type Spans, type Where, withCallerSpan } from "./spans";
@@ -160,12 +162,16 @@ export interface Instance<A> {
    * same job's update as `state`.
    */
   readonly params: Computed<unknown>;
+  /** The params the newest refresh in flight aims at, else `params`, written with `state`. */
+  readonly aimedParams: Computed<unknown>;
   /** Where the instance's refreshes stand, written in the same job's update as `state`. */
   readonly refreshState: Computed<RefreshState>;
   /** Whether an attempt or an admitted call is in flight, written in the same job's update. */
   readonly busy: Computed<boolean>;
   /** When the value the instance holds last landed, written in the same job's update. */
   readonly landedAt: Computed<number | undefined>;
+  /** How many values and Journal stages have landed, written in the same job's update. */
+  readonly revision: Computed<number>;
   /**
    * The instance's validity, its `invalidate` pinned to `incarnation` when one is given: once that
    * incarnation has ended, it does nothing.
@@ -211,10 +217,7 @@ export interface Instance<A> {
     parent: Tracer.AnySpan | undefined
   ) => Request<unknown>;
   /** A refresh as `refresh` makes one, to be issued with `requestOn`, hanging off `parent`. */
-  readonly refreshRequest: (
-    params: Canonical | undefined,
-    parent: Tracer.AnySpan | undefined
-  ) => Request<void>;
+  readonly refreshRequest: (params: Aim, parent: Tracer.AnySpan | undefined) => Request<void>;
   /**
    * Calls as `call` does, pinned to `incarnation`: once that incarnation is closing or ended, the
    * call answers `Interrupted` with `Evicted` at once.
@@ -233,15 +236,12 @@ export interface Instance<A> {
    * Refreshes with `params`, in their canonical form, or with none at the params in flight:
    * answers once the params it aims at have landed, or why it ended without landing.
    */
-  readonly refresh: (params: Canonical | undefined) => Effect.Effect<void, ReadError>;
+  readonly refresh: (params: Aim) => Effect.Effect<void, ReadError>;
   /**
    * Refreshes as `refresh` does, pinned to `incarnation` as `callPinned` is: once that incarnation
    * is closing or ended, the refresh answers `Interrupted` with `Evicted`.
    */
-  readonly refreshPinned: (
-    incarnation: number,
-    params: Canonical | undefined
-  ) => Effect.Effect<void, ReadError>;
+  readonly refreshPinned: (incarnation: number, params: Aim) => Effect.Effect<void, ReadError>;
   /** Reads what the instance holds now, running no author code; see `inspection.ts`. */
   readonly inspect: () => InstanceReading;
 }
@@ -266,6 +266,10 @@ class LiveInstance<A> implements Instance<A> {
     return paramsOf(this.#shared);
   }
 
+  get aimedParams(): Computed<unknown> {
+    return aimedParamsOf(this.#shared);
+  }
+
   get refreshState(): Computed<RefreshState> {
     return refreshBoxOf(this.#shared);
   }
@@ -276,6 +280,10 @@ class LiveInstance<A> implements Instance<A> {
 
   get landedAt(): Computed<number | undefined> {
     return landedBoxOf(this.#shared);
+  }
+
+  get revision(): Computed<number> {
+    return revisionBoxOf(this.#shared);
   }
 
   validity(incarnation?: number): ErasedValidity {
@@ -355,7 +363,7 @@ class LiveInstance<A> implements Instance<A> {
     interruptUnstarted(this.#shared);
   }
 
-  refresh(aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
+  refresh(aimed: Aim): Effect.Effect<void, ReadError> {
     return offOwnLane(
       this,
       "a refresh",
@@ -363,11 +371,11 @@ class LiveInstance<A> implements Instance<A> {
     );
   }
 
-  refreshRequest(aimed: Canonical | undefined, parent: Tracer.AnySpan | undefined): Request<void> {
+  refreshRequest(aimed: Aim, parent: Tracer.AnySpan | undefined): Request<void> {
     return refreshRequest(this.#shared, this.#jobs, aimed, parent);
   }
 
-  refreshPinned(incarnation: number, aimed: Canonical | undefined): Effect.Effect<void, ReadError> {
+  refreshPinned(incarnation: number, aimed: Aim): Effect.Effect<void, ReadError> {
     return offOwnLane(
       this,
       "a refresh",

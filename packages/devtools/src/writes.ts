@@ -39,7 +39,10 @@ export interface WriteLogOptions {
 export interface WriteLog {
   /** Writes one update out, or answers `undefined` for one with nothing to list. */
   readonly lineOf: (record: UpdateRecord) => WriteLine | undefined;
-  /** Has what now stands in that instance's value looked for again, if it was found nowhere. */
+  /**
+   * Has what stands in that instance's value looked for again, if it was found nowhere, before
+   * the next update is written out.
+   */
   readonly landed: (node: string, keyText: string) => void;
 }
 
@@ -177,16 +180,33 @@ export const makeWriteLog = (options: WriteLogOptions): WriteLog => {
       })
     );
 
+  // The instances whose value landed since the last update, by node and key text. They are looked
+  // into at the next update, with one inspection for all of them: an inspection reads every
+  // instance, and an app that starts hundreds of instances would otherwise pay for one per landing.
+  const landedSince = new Map<string, Set<string>>();
+  const lookIntoLanded = (): void => {
+    if (landedSince.size === 0) {
+      return;
+    }
+    for (const entry of runtime.inspect()) {
+      if (entry.state === "Ready" && landedSince.get(entry.node)?.has(entry.keyText) === true) {
+        lookAgain(entry.value);
+      }
+    }
+    landedSince.clear();
+  };
+
   return {
     landed: (node, keyText) => {
-      const landed = runtime
-        .inspect()
-        .find((entry) => entry.node === node && entry.keyText === keyText);
-      if (landed?.state === "Ready") {
-        lookAgain(landed.value);
+      const keys = landedSince.get(node);
+      if (keys === undefined) {
+        landedSince.set(node, new Set([keyText]));
+      } else {
+        keys.add(keyText);
       }
     },
     lineOf: (record) => {
+      lookIntoLanded();
       lookAgain(record.boxes.map(({ after }) => after));
       lookAgain(record.collections.flatMap(({ rows }) => rows.map(({ after }) => after)));
       const placed = placesOf([

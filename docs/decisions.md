@@ -214,6 +214,11 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   admission it names. A change with no I/O is a method on the result that writes its boxes with
   `Realm.update`; agents routed every change through actions, so a change that needs no lane has
   no lane to reach for.
+- A node instance counts its landings in `handle.revision`: the acquire that commits a value, each
+  refresh that lands, and each journal stage that lands, never reset by an evict. An operation body
+  holds the count as it starts in `context.revision`, so an app refuses work made against an older
+  value without comparing values; a direct `Realm.update` does not move it, since the app made
+  that write itself.
 - A node is declared in two parts, `Frond.Node(declaration, behavior)`. The declaration is types
   and data: `name`, `key`, `result: Frond.Result.type<R>()`, `dependencies`, `params`,
   `resultValidity`, `meta`. The behavior is the Effect bodies: `acquire`, `operations`, `refresh`,
@@ -434,8 +439,9 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
 
 - A node class is constructed by its runtime once per incarnation, after the acquire answers and
   before `Ready`; a refresh keeps the instance and an evict ends it. Its base extends Sorus's
-  `Model.Class` and gives `this.name`, `key`, `params`, `result`, `dependencies`, `operations`,
-  `realm`, and a protected, synchronous `addFinalizer` run as the incarnation's scope closes. A
+  `Model.Class` and gives `this.name`, `key`, `params`, `result`, `operations`, `realm`, a
+  protected `dependencies`, and a protected, synchronous `addFinalizer` run as the incarnation's
+  scope closes. A
   constructor that throws fails the acquire with `NodeConstructionFailed`, which every node class's
   failures include, an empty class's too, since no type sees a constructor's body. `read`, `state.value`,
   `useNode`, a dependency view's `node`, and `ctx.self<Room>()` answer the instance; the acquire's
@@ -513,7 +519,7 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   `TypeError` when it is defined.
 - Every call site passes whole params, as 0.x passed args: there is no patch, no merge onto the
   first params, and no field reset by `undefined`. A refresh handed params aims at them; one handed
-  none aims at the params of the newest refresh in flight, or else at the landed params. The first
+  none aims at the params of the refresh in flight that it joins, or else at the landed params. The first
   params serve only an acquire nobody handed params to: a dependent reading the node, or a plain
   `handle.read`. Optional fields inside the params are the author's to reconcile, and so is a host
   value such as a search param that means the same as a field left out; the runtime compares
@@ -523,6 +529,20 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   new incarnation, whose input is the params it aims at: it joins a refresh in flight that aims at
   the same params and supersedes one that aims elsewhere.
   There is no option to force a fetch.
+- A refresh may be handed a function of the landed params instead of whole params, such as
+  `handle.refresh((landed) => ({ ...landed, page: landed.page + 1 }))`, on a handle and on a
+  dependency's view alike. With no refresh in flight it is called at once on the node's params.
+  Otherwise it queues behind every refresh in flight and is called as its turn comes on the params
+  that landed by then, or on the params before them when the refresh ahead of it failed; two such
+  refreshes both run, in order. A refresh handed none joins the running refresh when one runs, else
+  the newest queued, one handed a function included. A later refresh handed whole params supersedes
+  it, as it would any refresh, except that once its turn has computed its params, one handed those
+  same params joins it. A function that throws or answers no plain data ends that refresh in the
+  typed `Defect`, whether it was called at once or in its turn, and leaves the params as they were.
+  Why: a next-page refresh built from the params read before the refresh in flight lands asks for
+  the page that refresh already fetched.
+- `handle.aimedParams` is a read-only Sorus computed of the params the newest refresh in flight aims
+  at, skipping one handed a function whose turn has not come, or else of `handle.params`.
 - On a node with a value, the params a refresh aims at land when it succeeds and was not
   superseded; a failed or interrupted refresh leaves them as they were. A refresh on an `Idle` node,
   on one whose close runs, or on one still acquiring, aimed at the params that acquire fetches
@@ -787,7 +807,8 @@ The starting points are in `AGENTS.md`, and what an app can count on is in `docs
   on fakes is app code, which imports no test harness. `Testing.ready` stays a test helper.
 - Any node can be replaced, and a fake takes no dependencies. Why: a fake's usual job is to stand
   in for a whole subgraph and drop its setup. Reading another node's dependencies from outside is
-  an antipattern, and on a replaced node reading a name from them throws a `TypeError` that names
+  a compile error, since `dependencies` is protected: it ties the reader to how that node is
+  built. Past the type check, on a replaced node reading a name from them throws a `TypeError` that names
   the replacement. So does listing or copying that record, so no copy comes out empty. The record is
   no own property of the instance, so what walks, compares, or serializes the instance still works.
   The original's declaration never runs for a replaced node, and the main entry names no

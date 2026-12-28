@@ -416,6 +416,7 @@ describe("a handle", () => {
 
     expect(Object.keys(copy).sort()).toEqual(
       [
+        "aimedParams",
         "busy",
         "evict",
         "landedAt",
@@ -425,6 +426,7 @@ describe("a handle", () => {
         "refresh",
         "refreshState",
         "retry",
+        "revision",
         "state",
         "validity",
       ].sort()

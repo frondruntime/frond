@@ -209,4 +209,42 @@ describe("the two-part node syntax", () => {
     Frond.Node(declaration, { acquire, operations: { lifted } });
     Frond.Node(declaration, { acquire, operations: { typed } });
   });
+
+  test("dependencies are read inside the node's own class, never from another holder", () => {
+    class Base extends Frond.Node(
+      { name: "Base", key: Frond.Key.singleton(), result: Frond.Result.type<string>() },
+      {
+        acquire: Frond.Acquire(
+          function* () {
+            return yield* Effect.succeed("base");
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {}
+    class Reader extends Frond.Node(
+      {
+        name: "Reader",
+        key: Frond.Key.singleton(),
+        result: Frond.Result.type<string>(),
+        dependencies: Frond.Dependencies(() => ({ base: Frond.Dependency.on(Base) })),
+      },
+      {
+        acquire: Frond.Acquire(
+          function* (ctx) {
+            return yield* Effect.succeed(ctx.dependencies.base.result);
+          },
+          { timeout: "unbounded" }
+        ),
+      }
+    ) {
+      get base(): string {
+        return this.dependencies.base.result;
+      }
+    }
+    const outside = (reader: Reader): unknown =>
+      // @ts-expect-error a node's dependencies belong to its own class
+      reader.dependencies;
+    expect(outside).toBeFunction();
+  });
 });

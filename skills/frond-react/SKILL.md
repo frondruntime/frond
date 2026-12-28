@@ -201,6 +201,7 @@ Open a file under `references/` when its condition holds.
 - `frond-nodes`: declaring a node class, its key, its acquire, its dependencies, or its params and refresh.
 - `frond-operations-and-workflows`: changing a node's state with an operation, live work and channels, validity, or a workflow over several nodes.
 - `frond-failures-and-cleanup`: a failure, a retry, a timeout, an error tag, or closing what an acquire opened.
-- `frond-testing-and-tools`: a test with a test runtime and fakes, reports and events, or attaching devtools.
+- `frond-testing-and-tools`: a test with a test runtime and fakes, or reports and events read in code.
+- `frond-hub`: seeing and driving the running app through the hub while building it or in an end-to-end run.
 
 `node_modules/@frondruntime/core/AGENTS.md` is the same text at the installed version and wins where it differs. Where it and the docs leave a question open, read the TypeScript source every `@frondruntime` package ships, at `node_modules/@frondruntime/<package>/src`: its comments give the reason for each choice.
