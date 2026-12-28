@@ -13,7 +13,7 @@ The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP 
 
 <!-- region devtools.ts#attach -->
 
-A tap collects failure reports and log lines made before the attachment connects.
+A tap collects failure reports and log lines made before the attachment connects. The runtime is started with it, and the attachment is handed it as `tap`.
 
 <!-- region devtools.ts#tap -->
 

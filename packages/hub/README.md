@@ -267,10 +267,10 @@ value with status 200, or its failure's `{ _tag, message }` with a non-2xx statu
 | `/read/runtimes` | What `list_runtimes` answers. |
 | `/read/state?runtime=` | What `read_state` answers. |
 | `/read/node?runtime=&node=&keyText=&sorus=` | What `read_node` answers. |
-| `/read/events?runtime=&limit=&afterIndex=&tag=&node=&instance=&incarnation=&job=` | What `read_events` and `read_timeline` answer; every parameter but `runtime` may be left out. |
+| `/read/events?runtime=&limit=&afterIndex=&tag=&node=&keyText=&incarnation=&job=` | What `read_events` and `read_timeline` answer; every parameter but `runtime` may be left out. |
 | `/read/sorus?runtime=` | What `read_sorus_snapshot` answers. |
 | `/read/actions?runtime=` | What `list_actions` answers; 404 for `CatalogNotSent`. |
-| `/read/log?runtime=&kind=&text=&node=&instance=&code=&level=&afterIndex=&limit=` | What `search_log` answers; every parameter but `runtime` may be left out. |
+| `/read/log?runtime=&kind=&text=&node=&incarnation=&code=&level=&afterIndex=&limit=` | What `search_log` answers; every parameter but `runtime` may be left out. |
 | `POST /act` with `{ runtime, runtimeId, action }` | What a write tool answers; 422 for `ActionRefused`, 400 for a body that is not an action. |
 
 ## Loopback only

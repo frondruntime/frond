@@ -48,7 +48,7 @@ reports and log lines:
 
 <!-- region devtools.ts#tap -->
 
-Once the runtime runs, the app attaches it, offering the node classes the agent may act on:
+Once the runtime runs, the app attaches it with that tap, offering the node classes the agent may act on:
 
 <!-- region devtools.ts#attach -->
 

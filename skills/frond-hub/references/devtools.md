@@ -3,6 +3,8 @@
 <!-- Generated in the Frond repository (github.com/frondruntime/frond) by scripts/skills/build.ts; a change goes there, not in this file. -->
 From docs/public/tools/devtools.md.
 
+Sections: Example, Rules, Answers, See also.
+
 ## Example
 
 The app attaches its runtime to a local hub over a WebSocket. The hub is an MCP server that an agent's client launches as the `frond-hub` command, and the attachment offers only the node classes in `actions.nodes` and the workflows in `actions.workflows`.
@@ -22,18 +24,21 @@ import {
 export function attachLocalChat(
   runtime: Parameters<typeof ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED>[0],
   realm: NonNullable<AttachOptions["realm"]>,
+  // The tap the runtime was started with, whose failure reports and log lines the hub then sees.
+  tap: AttachOptions["tap"],
   nodes: ReadonlyArray<AnyNodeClass> = []
 ) {
   return ATTACH_DEVTOOLS_REMOVE_IN_PRODUCTION_OR_YOU_WILL_BE_FIRED(runtime, {
     url: Protocol.defaultAttachUrl,
     name: "chat",
     realm,
+    tap,
     actions: { nodes },
   });
 }
 ```
 
-A tap collects failure reports and log lines made before the attachment connects.
+A tap collects failure reports and log lines made before the attachment connects. The runtime is started with it, and the attachment is handed it as `tap`.
 
 ```ts
 import { Frond } from "@frondruntime/core";
