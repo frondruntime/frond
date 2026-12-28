@@ -10,7 +10,7 @@ import { createRoom, Lobby, NewRoom, RoomDraft, submitDraft, unwrapped } from ".
 const outcomeOf = (realm: Realm, form: NewRoom) =>
   Realm.untracked(realm, (read) => read(form.$submitOutcome));
 
-test("a taken title ends the submit Invalid, with the issue on the title field", async () => {
+test("a taken title ends the submit Rejected, with the issue on the title field", async () => {
   await using runtime = await Effect.runPromise(Testing.start());
   const lobby = runtime.handle(Lobby);
   const form = NewRoom.make(runtime.realm);
@@ -19,7 +19,7 @@ test("a taken title ends the submit Invalid, with the issue on the title field",
   const exit = await Effect.runPromiseExit(form.submit(createRoom(lobby.operations, form)));
 
   expect(exit._tag).toBe("Failure");
-  expect(outcomeOf(runtime.realm, form)).toEqual({ _tag: "Invalid" });
+  expect(outcomeOf(runtime.realm, form)).toEqual({ _tag: "Rejected" });
   expect(Realm.untracked(runtime.realm, (read) => read(form.fields.title.$issues))).toEqual([
     { code: "taken", params: {}, path: [] },
   ]);
@@ -109,7 +109,7 @@ test("a draft held by a node keeps its text across reads, and empties when its r
   await Effect.runPromise(submitDraft(runtime));
   const again = await Effect.runPromise(runtime.handle(RoomDraft).read);
   expect(again.result).toBe(first.result);
-  expect(outcomeOf(runtime.realm, again.result)).toEqual({ _tag: "Invalid" });
+  expect(outcomeOf(runtime.realm, again.result)).toEqual({ _tag: "Rejected" });
   // A taken title keeps the text and its issue.
   expect(Realm.untracked(runtime.realm, (read) => read(again.result.fields.title.$value))).toBe(
     "general"

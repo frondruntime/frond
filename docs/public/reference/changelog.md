@@ -53,6 +53,9 @@ pages it links show the current API, with no migration guide.
   [Developing with an agent](../start/agent.md), [Agent skills](../start/skills.md)
 - The hub's setup for Claude Code is `claude mcp add --scope project frond -- bunx --no-install frond-hub`,
   which needs no global install. [Developing with an agent](../start/agent.md)
+- Sorus moves to `1.0.0-beta.4`: `@frondruntime/sorus`, `sorus-effect`, and `sorus-react` are peers
+  at exactly `1.0.0-beta.4`, installed with `@next`. The state machine recipe uses
+  `@frondruntime/sorus-machine` at the same version. [Recipes](../work/recipes.md)
 
 ## 1.0.0-beta.2
 

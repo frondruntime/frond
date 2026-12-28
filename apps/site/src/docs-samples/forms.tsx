@@ -185,7 +185,7 @@ export function DraftForm() {
 }
 
 // A submit started outside React, such as from a keyboard shortcut. The form shows its issues
-// and the submit already running goes on, so both refusals end the submit with nothing to do.
+// and the submit already running goes on, so every refusal ends the submit with nothing to do.
 export const submitDraft = (runtime: Frond.Runtime) =>
   Effect.gen(function* () {
     const { result: draft } = yield* runtime.handle(RoomDraft).read;
@@ -193,6 +193,7 @@ export const submitDraft = (runtime: Frond.Runtime) =>
       Effect.asVoid,
       Effect.catchTags({
         FormInvalidError: () => Effect.void,
+        FormRejectedError: () => Effect.void,
         FormSubmittingError: () => Effect.void,
       })
     );
