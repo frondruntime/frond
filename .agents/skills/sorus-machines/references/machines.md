@@ -15,7 +15,7 @@ version, in its 1.0 beta under the `next` dist-tag.
 ## Install
 
 Every package installs with `@next`: `latest` names an older line, which
-the peer range `^1.0.0-beta.1` does not accept.
+the beta packages' peer ranges do not accept.
 
 ```bash
 bun add @frondruntime/sorus@next @frondruntime/sorus-machine@next effect
@@ -59,31 +59,35 @@ const spec = Machine.spec({
 and every event, so a pair nobody thought about does not compile.
 `Machine.reject(reason)` refuses the event and `Machine.ignore(reason)`
 skips it, both with a reason the spec declares. `Machine.handle({ to,
-ignore?, reject?, commands? })` runs a handler, which may move only to a
-state in `to`, skip or refuse only with the reasons listed, and ask only
-for the commands listed.
+ignore?, reject?, ignoreCommands? })` runs a handler, which may move only
+to a state `to` names, skip or refuse only with the reasons listed. `to`
+names, for each state, the commands a move there asks for:
+`{ Submitting: ["SendPassword"] }` is a move that must ask for
+`SendPassword`, `{ SignedIn: [] }` one that asks for nothing. A command
+that is needed on some paths only, or a number of times, is written
+`Machine.optional("Release")`: a move may ask for it, or not.
 
 ```ts
 import { Machine } from "@frondruntime/sorus-machine";
 
 const definition = Machine.definition(spec, {
   Collecting: {
-    Submit: Machine.handle({ to: ["Submitting"], commands: ["SendPassword"] }),
+    Submit: Machine.handle({ to: { Submitting: ["SendPassword"] } }),
     Accepted: Machine.ignore("late"),
     Failed: Machine.ignore("late"),
     SignOut: Machine.ignore("signed-out"),
   },
   Submitting: {
     Submit: Machine.reject("busy"),
-    Accepted: Machine.handle({ to: ["SignedIn"], ignore: ["stale"] }),
-    Failed: Machine.handle({ to: ["Collecting"], ignore: ["stale"] }),
-    SignOut: Machine.handle({ to: ["Collecting"] }),
+    Accepted: Machine.handle({ to: { SignedIn: [] }, ignore: ["stale"] }),
+    Failed: Machine.handle({ to: { Collecting: [] }, ignore: ["stale"] }),
+    SignOut: Machine.handle({ to: { Collecting: [] } }),
   },
   SignedIn: {
     Submit: Machine.reject("signed-in"),
     Accepted: Machine.ignore("late"),
     Failed: Machine.ignore("late"),
-    SignOut: Machine.handle({ to: ["Collecting"] }),
+    SignOut: Machine.handle({ to: { Collecting: [] } }),
   },
 });
 ```
@@ -92,7 +96,19 @@ const definition = Machine.definition(spec, {
 exactly the handle cells: a missing one and one for an `ignore` or `reject`
 cell do not compile. A handler takes the state and the event, narrowed to
 their tags, and a kit typed by its cell: `kit.to(state, ...commands)`,
-`kit.ignore(reason, ...commands)`, `kit.reject(reason)`. An ignore keeps
+`kit.ignore(reason, ...commands)`, `kit.reject(reason)`. `kit.to` takes the
+commands its cell lists for that state first, in the order listed, then any
+number of that state's commands again, optional ones included, so a move
+that leaves a required command out, puts it out of order, or asks for one
+the cell does not list does not compile. A list whose type does not say
+which commands it holds, in order, compiles no move to that state: an
+`Array<"SendPassword">`, an entry chosen by a condition, required or
+optional, lists a condition chose between that name different commands,
+and a cell a condition chose between two cells.
+Write the list inline, or give each case its own cell. A send checks the same at run
+time, for a cell JavaScript built or a cast: a missing or out-of-order
+command throws `sorus-machine/missing-command` and an unlisted one
+`sorus-machine/undeclared-outcome`. An ignore keeps
 the state and reports the ignore in `$last`; the commands it asks for are
 those the cell lists in `ignoreCommands`, such as releasing what a stale
 reply carried, and they do not make the state a waiting one. A class may add members, which

@@ -117,7 +117,8 @@ Pass `{ name }` to `Computed.make`, `Box.make`, `Computed.fn`,
 (`Computed.make(this.realm, (read) => ..., { name: "Todos.remaining" })`)
 and its errors name it. A `Model.boxField` takes no name, so its errors say
 `$observable`. `Source.inspect($x)` reports what a value read and
-why it last recomputed.
+why it last recomputed; its `dependencyIds` match the `id` that
+`Source.inspect` reports for each value read.
 
 ## References
 

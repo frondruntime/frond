@@ -265,10 +265,10 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   `makeFilter` compiles and stores `params: {}`, since a custom filter has
   no representation; that gap is open.
 - Text is the renderer's. `$issue`, `$error`, `$issues`, `Form.bind`'s
-  `error`, and a `FormInvalidError`'s `issues` hold issues; the kit has no
-  catalog and no locale. A server's answer is mapped to registered codes
-  before `reject`, and a reason the application does not know takes a code
-  of its own, such as `server_rejected`, never the server's text.
+  `error`, and the `issues` of `FormInvalidError` and `FormRejectedError`
+  hold issues; the kit has no catalog and no locale. A server's answer is
+  mapped to registered codes before `reject`; an unknown reason takes its
+  own code, such as `server_rejected`, never the server's text.
 - A number typed into a text box is `Form.NumberInput`, and a day from
   `<input type="date">` is `Form.DateInput`. Empty stores
   `sorus-form/required`; text that is not a finite number stores
@@ -313,8 +313,11 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
 - A group's or list's `schema` checks across its parts after each part
   decodes, and may `decodeTo` the shape the form hands on. An issue with a
   path lands on the part it names.
-- An issue placed by `reject` clears on the next change at
-  or below the part it landed on, on `clearIssues`, and on `reset`.
+- A `reject` issue stands until a change at or below its part,
+  `clearIssues()`, or `reset`; until then a submit ends `Invalid`. After a
+  refusal that may go stale, such as a name since freed, `clearIssues()`
+  lets the same input submit; an error a retry may pass, such as a rate
+  limit, is `run`'s own failure, not a `reject`.
 - `Form.checkEffect(field, run, { debounce? })` is a check that answers
   an Effect of issues, such as a request asking whether an email is taken,
   placed as that field's `$issues`. `run` takes the field's `$output`, and
@@ -390,26 +393,23 @@ const refetched = (saved: { readonly country: "us" | "fr"; readonly state?: stri
   later write is not in it. A view that locks its inputs reads
   `$isSubmitting` beside `disabled`.
 - `$submitOutcome`, on a form only, is how the last `submit(run)` ended:
-  `Success` with `value`, `Invalid`, `Failure` with `error`, `Defect` with
-  `defect`, or `Interrupted`, read from the `Exit` of `run`. A typed failure
-  beside a defect is `Failure`. It is `undefined` before the first submit,
-  during one, and after `submit()` or `reset()`; `reset(value, { keepDirty:
-  true })` and a change keep it, so a view that hides "Saved" once the user
-  types reads `$isDirty` beside it. The hold ends and the outcome lands in
-  one update, so no reader sees the form released with no outcome. A
-  disposed realm gets no write. The payloads are `unknown` on the member,
-  because `run` is given at the call; `submit(run)` stays typed for its
-  caller, and a view narrows `error` with `instanceof` or its `_tag`.
-- A `run` that calls `reject`, on the form or any part of it, even with
-  `[]`, ends the submit `Invalid` when it then succeeds or fails with
-  `FormInvalidError`. On success the submit fails with `FormInvalidError`
-  holding the form's issues, whatever `run` answered.
-- A `run` that fails with any other typed error ends the submit `Failure`
-  and fails it with that error, though the issues it placed stay; a
-  `FormInvalidError` with no `reject` call is a `Failure` too. So a
-  refusal's own error is caught inside `run`, such as by `Effect.catchTag`,
-  which calls `reject` and succeeds. A defect ends the submit `Defect` and
-  an interruption `Interrupted`, rejected or not.
+  `Success` with `value`, `Invalid`, `Rejected`, `Failure` with `error`,
+  `Defect` with `defect`, or `Interrupted`, read from the `Exit` of `run`. A
+  typed failure beside a defect is `Failure`. It is `undefined` before the
+  first submit, during one, and after `submit()` or `reset()`; `reset(value,
+  { keepDirty: true })` and a change keep it, so a view that hides "Saved"
+  once the user types reads `$isDirty` beside it. The hold ends and the
+  outcome lands in one update, so no reader sees the form released with no
+  outcome. A disposed realm gets no write. The payloads are `unknown` on the
+  member, because `run` is given at the call; `submit(run)` stays typed for
+  its caller, and a view narrows `error` with `instanceof` or its `_tag`.
+- A `run` that calls `reject`, even with `[]`, then succeeds or fails with
+  `FormInvalidError` or `FormRejectedError` ends the submit `Rejected` with
+  a `FormRejectedError` of the form's issues. Any other typed error, or
+  either of those with no `reject` call, ends it `Failure` with that error,
+  its issues staying; so a refusal's own error is caught inside `run`, such
+  as by `Effect.catchTag`, which calls `reject` and succeeds. A defect ends
+  it `Defect`, an interruption `Interrupted`.
 - Place a rejection inside `run`. A `tapError` around the submit is too late
   for a request's own typed error. A call counts from when the write of
   `$isSubmitting` returns until `run` answers, even if its issues clear. An

@@ -85,12 +85,12 @@ mind while writing code.
       an empty box.
     - Submit with an Effect method of the class that calls
       `this.submit(run)`, or `useSubmit(form, run)` in React: it fails with
-      `FormInvalidError` after showing and focusing the issues, holds
-      `$isSubmitting` until `run` ends, and refuses a second submit with
-      `FormSubmittingError`. A server's refusal goes back through
-      `form.reject(issues)` inside `run`, which then succeeds: the submit
-      ends `Invalid`, or `Failure` if `run` fails with its own error. Read
-      it from `form.$submitOutcome`, never from a box of the application's.
+      `FormInvalidError` after showing the issues, holds `$isSubmitting`
+      until `run` ends, and refuses a second submit. A server's refusal is
+      `form.reject(issues)` inside `run`: the submit ends `Rejected`
+      (`Failure` if `run` then fails another way), and the issue stands
+      (the same input resubmits `Invalid`) until a change or `clearIssues()`.
+      An error a retry may clear, such as a rate limit, is `run`'s own failure. Read it from `form.$submitOutcome`.
     - A saved record's inputs go to `make`, from a static method when
       computed from the dependencies. Take a refetched record with
       `form.reset(form.encode(saved), { keepDirty: true })`; a `$initial`

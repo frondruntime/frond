@@ -62,12 +62,12 @@ mind while writing code.
     - Declare `Machine.spec({ states, events, commands, reject, ignore })`
       with Effect field schemas, then `Machine.definition(spec, table)` with
       a cell for every state and event: `Machine.ignore(reason)`,
-      `Machine.reject(reason)`, or `Machine.handle({ to, ignore, reject,
-      commands, ignoreCommands })`. An impossible pair is `ignore` with a
-      reason, never left out or a do-nothing handler. Write the table in literals with no spread, and test it with `Machine.check`.
-    - `behavior` holds a handler for every handle cell and no other. A
-      handler is pure: it returns `kit.to(state, ...commands)`,
-      `kit.ignore(reason, ...commands)`, or `kit.reject(reason)`, never
+      `Machine.reject(reason)`, or `Machine.handle({ to: { Submitting:
+      ["SendPassword"] }, ignore, reject, ignoreCommands })`, whose `to`
+      lists each state's exact commands (`Machine.optional("X")` for one a move may skip), each list inline: a list or cell a condition chose compiles no move. An impossible pair is `ignore` with a reason, never
+      left out or a do-nothing handler. Write the table in literals with no spread, and test it with `Machine.check`.
+    - `behavior` holds a handler for every handle cell and no other. A handler is pure: it returns `kit.to(state, ...commands)`, the listed
+      ones first and in order, `kit.ignore(reason, ...commands)`, or `kit.reject(reason)`, never
       sends, writes, stages, fetches, or reads the clock (only a send
       throws), and puts data that must match the state in the state.
     - Work a move needs is a command, done by the one runner
