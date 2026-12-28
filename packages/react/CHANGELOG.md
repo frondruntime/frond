@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0-beta.4](https://github.com/frondruntime/frond/compare/react-v1.0.0-beta.2...react-v1.0.0-beta.4) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* code that reads `instance.dependencies` or `view.node.dependencies` from outside the node's class no longer compiles. Read the dependency through your own node's declared dependencies instead.
+
+### Features
+
+* Frond 1.0.0-beta.4 ([#65](https://github.com/frondruntime/frond/issues/65)) ([634540a](https://github.com/frondruntime/frond/commit/634540a65f7366be2060e8d33c209d0635544b26))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-beta.4
+  * peerDependencies
+    * @frondruntime/core bumped from 1.0.0-beta.2 to 1.0.0-beta.4
+
 ## [1.0.0-beta.2](https://github.com/frondruntime/frond/compare/react-v1.0.0-beta.1...react-v1.0.0-beta.2) (2026-12-26)
 
 

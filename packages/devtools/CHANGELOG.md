@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.0-beta.4](https://github.com/frondruntime/frond/compare/devtools-v1.0.0-beta.2...devtools-v1.0.0-beta.4) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* code that reads `instance.dependencies` or `view.node.dependencies` from outside the node's class no longer compiles. Read the dependency through your own node's declared dependencies instead.
+
+### Features
+
+* Frond 1.0.0-beta.4 ([#65](https://github.com/frondruntime/frond/issues/65)) ([634540a](https://github.com/frondruntime/frond/commit/634540a65f7366be2060e8d33c209d0635544b26))
+* **hub:** show Sorus state in depth, and log each Sorus write when the app asks ([#63](https://github.com/frondruntime/frond/issues/63)) ([32e78d7](https://github.com/frondruntime/frond/commit/32e78d73f65e5240a6d3ecb39a3b8b3a42f8cf11))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @frondruntime/core bumped to 1.0.0-beta.4
+  * peerDependencies
+    * @frondruntime/core bumped from 1.0.0-beta.2 to 1.0.0-beta.4
+
 ## [1.0.0-beta.2](https://github.com/frondruntime/frond/compare/devtools-v1.0.0-beta.1...devtools-v1.0.0-beta.2) (2026-12-26)
 
 
