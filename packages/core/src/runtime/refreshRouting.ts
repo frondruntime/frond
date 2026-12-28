@@ -17,7 +17,7 @@ import type { Call, Intent } from "../kernel/cell";
 import { demandOf } from "../kernel/demand";
 import { type Canonical, canonicalOf } from "../key";
 import { refreshName } from "../node";
-import { defectOf, type ReadError } from "./answer";
+import type { ReadError } from "./answer";
 import {
   addCall,
   addWaiter,
@@ -117,31 +117,39 @@ const refreshFrom =
       // flight, else as its turn comes, queued behind every refresh in flight.
       if (typeof aimed === "function") {
         if (newestRefresh(phase) !== undefined) {
-          const marker = { text: `\u0000refresh-from:${newId(shared)}`, value: undefined };
-          const placed = addCall(
-            shared,
-            { resume, parent },
-            "refresh",
-            refreshName,
-            marker,
-            "queue",
-            incarnation
-          );
-          caller = placed.call.id;
-          shared.deriving ??= new Map();
-          shared.deriving.set(placed.call.id, aimed);
-          return placed;
+          return queueDerived(aimed);
         }
         const derived = derivedParams(aimed, shared.params.value);
-        // The same `Defect` a queued function that throws ends in, so the answer does not
-        // depend on whether a refresh was in flight.
+        // A function that throws queues as a refresh that dies in its turn, with the same defect,
+        // so its answer, its report and the refresh state do not depend on whether a refresh was
+        // in flight, and the function is not called again.
         if (derived._tag === "Defect") {
-          resume(Effect.fail(defectOf(derived.defect)));
-          return undefined;
+          const { defect } = derived;
+          return queueDerived(() => {
+            throw defect;
+          });
         }
         return place(derived.params, commits);
       }
       return place(aimed, commits);
+    };
+    // A refresh whose params a function computes as its turn comes, queued behind every refresh
+    // in flight.
+    const queueDerived = (derive: (landed: unknown) => unknown): Intent => {
+      const marker = { text: `\u0000refresh-from:${newId(shared)}`, value: undefined };
+      const placed = addCall(
+        shared,
+        { resume, parent },
+        "refresh",
+        refreshName,
+        marker,
+        "queue",
+        incarnation
+      );
+      caller = placed.call.id;
+      shared.deriving ??= new Map();
+      shared.deriving.set(placed.call.id, derive);
+      return placed;
     };
     const place = (aimed: Canonical | undefined, commits: Commits): Intent | undefined => {
       const { phase } = shared.cell;
@@ -204,7 +212,10 @@ const refreshFrom =
         refreshName,
         joined,
         "latest",
-        incarnation
+        incarnation,
+        // Whole params supersede a refresh handed a function queued behind, even when they join
+        // the running refresh; a refresh handed none joins it ahead of that function.
+        aimed !== undefined
       );
       caller = placed.call.id;
       return placed;

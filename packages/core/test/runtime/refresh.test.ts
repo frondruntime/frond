@@ -1927,6 +1927,31 @@ describe("a refresh handed a function of the landed params", () => {
     expect(failures).toEqual([]);
   });
 
+  test("is superseded by a later refresh handed the running refresh's params, which joins it", async () => {
+    const { realm, runtime, failures } = host();
+    const log: Array<string> = [];
+    const gates: Array<Deferred.Deferred<void>> = [];
+    const orders = runtime.handle(ordersOf(log, gates), { shopId: "a" });
+    await run(orders.read);
+    const first = open();
+    gates.push(first);
+    const filtering = Effect.runFork(orders.refresh({ page: 1, filter: "b" }));
+    await run(turns);
+    const more = Effect.runFork(orders.refresh((landed) => ({ ...landed, page: landed.page + 1 })));
+    await run(turns);
+    const back = Effect.runFork(orders.refresh({ page: 1, filter: "b" }));
+    await run(turns);
+    expect(peek(realm, orders.aimedParams)).toEqual({ page: 1, filter: "b" });
+    release(first);
+    await run(Fiber.join(filtering));
+    await run(Fiber.join(back));
+    expect(await errorOf(Fiber.join(more))).toEqual({ _tag: "Interrupted", reason: "Superseded" });
+    expect(log).toEqual(["acquire all:1", "refresh b:1"]);
+    expect(peek(realm, orders.params)).toEqual({ page: 1, filter: "b" });
+    await run(runtime.stop);
+    expect(failures).toEqual([]);
+  });
+
   test("once its turn computed its params, one aimed at them, or handed none, joins it", async () => {
     const { realm, runtime, failures } = host();
     const log: Array<string> = [];
@@ -2018,6 +2043,9 @@ describe("a refresh handed a function of the landed params", () => {
       })
     );
     expect(thrown._tag).toBe("Defect");
+    // As a function that throws in its turn: one report, and the refresh state holds the defect.
+    expect(Frond.Report.from(thrown)?.code).toBe("frond/defect");
+    expect(peek(realm, orders.refreshState)._tag).toBe("Defect");
     const notPlain = await errorOf(
       orders.refresh(() => ({ page: 2, filter: new Date() as unknown as string }))
     );

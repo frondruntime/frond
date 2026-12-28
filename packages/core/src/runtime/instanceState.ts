@@ -551,25 +551,27 @@ export const addCall = <A>(
   name: string,
   taken: Canonical,
   admission: Admission,
-  incarnation: number | undefined
+  incarnation: number | undefined,
+  supersedesQueued = false
 ): Extract<Intent, { readonly _tag: "Call" }> => {
   const id = newId(shared);
   if (caller !== undefined) {
     shared.calling ??= new Map();
     shared.calling.set(id, caller);
   }
+  const call: Call = {
+    id,
+    name,
+    kind,
+    text: taken.text,
+    input: taken.value,
+    admission,
+    callers: caller === undefined ? noWaiters : waitersOf(id),
+    superseded: false,
+  };
   return {
     _tag: "Call",
-    call: {
-      id,
-      name,
-      kind,
-      text: taken.text,
-      input: taken.value,
-      admission,
-      callers: caller === undefined ? noWaiters : waitersOf(id),
-      superseded: false,
-    },
+    call: supersedesQueued ? { ...call, supersedesQueued: true } : call,
     ...(incarnation === undefined ? {} : { incarnation }),
   };
 };

@@ -95,14 +95,23 @@ export const admit = (
     case "latest": {
       // The newest call of its name still in flight is the one `latest` would run: made with the
       // same input, it is joined rather than restarted; made with another, it is superseded.
-      const newest = newestOf(running, inbox, call.name);
+      // One that supersedes the queued calls meets the last one queued first, since that one is
+      // what would land last.
+      const queued = inbox.filter(same);
+      const newest =
+        call.supersedesQueued === true
+          ? (queued.at(-1) ?? current)
+          : newestOf(running, inbox, call.name);
       if (newest !== undefined && sameInput(newest)) {
         return join(newest);
       }
+      const answers = queued.flatMap((other) =>
+        idsOf(other.callers).map((id) => [id, superseded] as const)
+      );
+      if (call.supersedesQueued === true && current !== undefined && sameInput(current)) {
+        return { ...join(current), inbox: inbox.filter((other) => !same(other)), answers };
+      }
       const named = running !== undefined && same(running) ? running : undefined;
-      const answers = inbox
-        .filter(same)
-        .flatMap((other) => idsOf(other.callers).map((id) => [id, superseded] as const));
       return {
         inbox: [...inbox.filter((other) => !same(other)), call],
         running: named === undefined || named.superseded ? running : { ...named, superseded: true },
